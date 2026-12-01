@@ -295,7 +295,8 @@ impl Engine {
     pub fn expire(&self, id: DecisionId, why: &str) {
         let open = self.read(|s| s.decisions.get(&id).is_some_and(|d| d.is_open()));
         if open {
-            let _ = self.call(&Actor::System, tools::DECISION_RESOLVE, json!({ "decision": id, "answer": "deny", "note": why }));
+            // « expired » vaut pour toute décision ; pour une permission, c'est un refus.
+            let _ = self.call(&Actor::System, tools::DECISION_RESOLVE, json!({ "decision": id, "answer": tools::EXPIRED, "note": why }));
         }
     }
 

@@ -45,6 +45,7 @@ impl Workspace {
                 },
             ),
             ("Permissions", "modifications de fichiers et commits acceptés dans le worktree ; le reste passe par Needs you".to_owned()),
+            ("Vérifications", format!("{} min au plus par commande, une tâche à la fois", config.check_timeout.as_secs() / 60)),
         ];
         div()
             .flex()
@@ -57,7 +58,7 @@ impl Workspace {
                 div()
                     .text_size(u(12.))
                     .text_color(theme::text_tertiary())
-                    .child("Variables d’environnement : ZYVRO_MAX_SESSIONS, ZYVRO_SESSION_MODEL, ZYVRO_AGENTS=off, ZYVRO_REVIEW=off, ZYVRO_CODEX, ZYVRO_CLAUDE."),
+                    .child("Variables d’environnement : ZYVRO_MAX_SESSIONS, ZYVRO_SESSION_MODEL, ZYVRO_AGENTS=off, ZYVRO_REVIEW=off, ZYVRO_CHECK_TIMEOUT (minutes), ZYVRO_CODEX, ZYVRO_CLAUDE."),
             )
             .into_any_element()
     }

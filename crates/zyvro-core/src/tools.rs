@@ -48,6 +48,10 @@ pub const PROJECT_MAP_UPDATE: &str = "zyvro_project_map_update";
 /// Exécuté par le moteur, car il attend la réponse de l'humain.
 pub const PERMISSION_REQUEST: &str = "zyvro_permission_request";
 
+/// La réponse que seul Zyvro peut donner, à n'importe quelle décision : elle
+/// est devenue sans objet (remplacée, abandonnée, réinitialisée).
+pub const EXPIRED: &str = "expired";
+
 /// Limites qui gardent les réponses courtes (et le contexte des agents léger).
 const MAX_PLAN_TASKS: usize = 60;
 /// En dessous, un budget en jetons a sûrement été écrit en milliers.
@@ -956,10 +960,14 @@ fn decision_resolve(state: &ProjectState, actor: &Actor, input: DecisionResolve,
         _ => return Err(ToolError::Forbidden("seuls l’humain et le manager répondent aux décisions".into())),
     }
     let answer = input.answer.trim().to_owned();
-    let label = decision
-        .answer_label(&answer)
-        .ok_or_else(|| ToolError::Invalid(format!("« {answer} » n’est pas une réponse proposée pour {id}")))?
-        .to_owned();
+    let label = if answer == EXPIRED && *actor == Actor::System {
+        "Close par Zyvro".to_owned()
+    } else {
+        decision
+            .answer_label(&answer)
+            .ok_or_else(|| ToolError::Invalid(format!("« {answer} » n’est pas une réponse proposée pour {id}")))?
+            .to_owned()
+    };
     let note = input.note.filter(|n| !n.trim().is_empty());
 
     let mut events = vec![EventKind::DecisionResolved {
@@ -1285,6 +1293,19 @@ mod tests {
         )
         .unwrap();
         s
+    }
+
+    #[test]
+    fn zyvro_can_close_any_decision_that_lost_its_object() {
+        let mut s = ProjectState::default();
+        let ask = json!({ "kind": "quota", "title": "Limite", "actions": [{ "id": "go/claude:seven_day:1", "label": "Continuer" }, { "id": "wait/claude:seven_day:1", "label": "Attendre" }] });
+        run(&mut s, Actor::System, ASK_HUMAN, ask).unwrap();
+        // Seul Zyvro peut la clore ainsi ; l'humain choisit parmi les réponses proposées.
+        let close = json!({ "decision": "D-1", "answer": EXPIRED, "note": "La limite a été réinitialisée." });
+        assert!(matches!(run(&mut s, Actor::Human, DECISION_RESOLVE, close.clone()), Err(ToolError::Invalid(_))));
+        run(&mut s, Actor::System, DECISION_RESOLVE, close).unwrap();
+        let r = s.decisions[&DecisionId(1)].resolution.clone().unwrap();
+        assert_eq!((r.answer.as_str(), r.label.as_str(), r.by), (EXPIRED, "Close par Zyvro", Actor::System));
     }
 
     #[test]

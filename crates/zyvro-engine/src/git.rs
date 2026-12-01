@@ -48,6 +48,12 @@ pub fn branch_exists(root: &Path, branch: &str) -> bool {
     git_text(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok()
 }
 
+/// Les fichiers que la branche d'une tâche a changés depuis son point de départ.
+pub fn changed_files(root: &Path, task: TaskId) -> Result<Vec<String>, String> {
+    let range = format!("HEAD...{}", task_branch(task));
+    git_text(root, &["diff", "--name-only", "--no-renames", &range]).map(|t| t.lines().map(str::to_owned).collect())
+}
+
 /// Le dernier commit de la branche d'une tâche.
 pub fn branch_head(root: &Path, task: TaskId) -> Option<String> {
     git_text(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", task_branch(task))]).ok().map(|s| s.trim().to_owned())

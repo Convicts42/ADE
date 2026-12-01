@@ -386,7 +386,7 @@ fn checks_card(run: Option<&CheckRun>, running: bool) -> impl IntoElement {
                 let tone = match res.status {
                     CheckStatus::Passed => Some(Tone::Success),
                     CheckStatus::Failed | CheckStatus::TimedOut => Some(Tone::Danger),
-                    CheckStatus::Skipped => None,
+                    CheckStatus::Skipped | CheckStatus::Unneeded => None,
                 };
                 let lines: Vec<&str> = res.output.trim().lines().collect();
                 let shown = lines[lines.len().saturating_sub(OUTPUT_LINES)..].join("\n");

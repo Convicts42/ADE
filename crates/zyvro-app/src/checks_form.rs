@@ -177,7 +177,7 @@ impl Workspace {
                             .text_size(u(12.))
                             .line_height(relative(1.5))
                             .text_color(theme::text_secondary())
-                            .child("Zyvro les lance lui-même sur la branche de chaque tâche, avant toute relecture ; les sessions peuvent aussi les lancer sans te demander. Elles exécutent le code écrit par les sessions. Un champ vide : pas de vérification de ce type."),
+                            .child("Zyvro les lance lui-même sur la branche de chaque tâche, avant toute relecture ; les sessions peuvent aussi les lancer sans te demander. Elles exécutent le code écrit par les sessions. Un champ vide : pas de vérification de ce type. Dans un workspace Rust, {packages} devient les crates touchées par la tâche (-p a -p b), ou --workspace si sa configuration change ; la commande n’est pas lancée si aucune crate n’est touchée."),
                     )
                     .children(form.fields.iter().map(|(gate, input)| {
                         let focused = form.focused == Some(*gate);

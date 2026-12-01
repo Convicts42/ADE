@@ -51,6 +51,8 @@ pub struct AgentsConfig {
     pub enabled: bool,
     /// Relecture croisée par Codex avant l'humain ; `ZYVRO_REVIEW=off` la coupe.
     pub cross_review: bool,
+    /// Une commande de vérification au plus (`ZYVRO_CHECK_TIMEOUT`, en minutes).
+    pub check_timeout: std::time::Duration,
 }
 
 impl Default for AgentsConfig {
@@ -63,6 +65,10 @@ impl Default for AgentsConfig {
             session_model: env("ZYVRO_SESSION_MODEL").unwrap_or_else(|| "sonnet".into()),
             enabled: env("ZYVRO_AGENTS").is_none_or(|v| v != "off"),
             cross_review: env("ZYVRO_REVIEW").is_none_or(|v| v != "off"),
+            check_timeout: env("ZYVRO_CHECK_TIMEOUT")
+                .and_then(|m| m.parse::<u64>().ok())
+                .filter(|m| *m > 0)
+                .map_or(CHECK_TIMEOUT, |m| std::time::Duration::from_secs(m * 60)),
         }
     }
 }
@@ -348,6 +354,11 @@ impl Inner {
     }
 
     async fn run(self: Arc<Self>) {
+        // Le journal de Zyvro n'a rien à faire dans les commits du projet, même
+        // avant la première session.
+        if self.git {
+            exclude_data_dir(self.engine.root()).await;
+        }
         // Les réponses déjà données avant ce démarrage ne sont pas rejouées.
         let resolved: Vec<DecisionId> = self.engine.read(|s| {
             s.decisions.values().filter(|d| d.requested_by == Actor::System && !d.is_open()).map(|d| d.id).collect()
@@ -548,6 +559,16 @@ impl Inner {
     /// Propose une fois à l'humain les commandes de vérification devinées dans
     /// le dépôt ; rien ne tourne sans son accord.
     fn maybe_propose_checks(&self) {
+        // Des vérifications choisies (réglages, outil) rendent la proposition sans objet.
+        let stale: Vec<DecisionId> = self.engine.read(|s| {
+            if s.checks.is_none() {
+                return Vec::new();
+            }
+            s.open_decisions().filter(|d| d.actions.iter().any(|a| a.id == action_id("use", CHECKS_TARGET))).map(|d| d.id).collect()
+        });
+        for id in stale {
+            self.engine.expire(id, "Remplacée par les vérifications que tu as choisies.");
+        }
         {
             let mut book = self.book();
             if book.checks_probed {
@@ -775,7 +796,17 @@ impl Inner {
             Some(commit) => Some(match prepare_worktree(&root, task.id).await {
                 Ok(dir) => {
                     let log = log_path(&root, &format!("checks-{}", task.id)).with_extension("log");
-                    check_runner::run(&dir, commit, &checks, &log, CHECK_TIMEOUT).await
+                    // Les crates touchées par la branche, d'après ses manifestes.
+                    let scope = {
+                        let (root, dir, id) = (root.clone(), dir.clone(), task.id);
+                        tokio::task::spawn_blocking(move || {
+                            let changed = git::changed_files(&root, id).unwrap_or_default();
+                            zyvro_core::checks::Scope::of(&changed, |d| std::fs::read_to_string(dir.join(d).join("Cargo.toml")).ok())
+                        })
+                        .await
+                        .unwrap_or(zyvro_core::checks::Scope::Workspace)
+                    };
+                    check_runner::run(&dir, commit, &checks, &scope, &log, self.config.check_timeout).await
                 }
                 Err(e) => CheckRun {
                     commit,
@@ -1833,8 +1864,9 @@ Intention {} : « {} »",
 fn allowed_tools(checks: &Checks) -> Vec<String> {
     let mut tools: Vec<String> = SESSION_ALLOWED_TOOLS.iter().map(|t| (*t).to_owned()).collect();
     for (_, command) in checks.commands() {
-        tools.push(format!("Bash({command}:*)"));
-        tools.push(format!("PowerShell({command}:*)"));
+        let prefix = zyvro_core::checks::command_prefix(command);
+        tools.push(format!("Bash({prefix}:*)"));
+        tools.push(format!("PowerShell({prefix}:*)"));
     }
     tools
 }
@@ -1845,9 +1877,14 @@ fn session_rules(task: &Task, checks: &Checks, map: Option<&ProjectMap>, knowled
     } else {
         let list: Vec<String> = checks.commands().iter().map(|(g, c)| format!("{} : {c}", g.label())).collect();
         format!(
-            "pas les barrières {} : Zyvro lance lui-même ces vérifications sur ta branche quand tu passes en review ({}), sur ce qui est commité. Lance-les avant, elles te sont accordées d’office",
+            "pas les barrières {} : Zyvro lance lui-même ces vérifications sur ta branche quand tu passes en review ({}), sur ce qui est commité. Lance-les avant, elles te sont accordées d’office{}",
             checks.commands().iter().map(|(g, _)| g.label()).collect::<Vec<_>>().join(", "),
-            list.join(" ; ")
+            list.join(" ; "),
+            if checks.commands().iter().any(|(_, c)| c.contains(zyvro_core::checks::PACKAGES)) {
+                " ({packages} : -p suivi du nom de chaque crate que tu as touchée)"
+            } else {
+                ""
+            }
         )
     };
     format!(
@@ -2443,6 +2480,9 @@ mod tests {
         let checks = Checks { build: None, tests: Some("npm test".into()), format: None };
         assert!(session_rules(&task, &checks, None, "").contains("pas les barrières tests : Zyvro lance lui-même"));
         assert!(allowed_tools(&checks).contains(&"Bash(npm test:*)".to_owned()));
+        let kage = Checks { build: None, tests: Some("cargo xtask gate {packages}".into()), format: None };
+        assert!(allowed_tools(&kage).contains(&"Bash(cargo xtask gate:*)".to_owned()));
+        assert!(session_rules(&task, &kage, None, "").contains("{packages} : -p suivi du nom"));
         assert!(session_prompt(&task).starts_with("Tâche T-7 : Ajouter HELLO.md"));
     }
 }

@@ -10,12 +10,13 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use tokio::process::Command;
-use zyvro_core::checks::{self, CheckResult, CheckRun, CheckStatus, Checks};
+use zyvro_core::checks::{self, CheckResult, CheckRun, CheckStatus, Checks, Scope};
 
 use crate::engine::now_ms;
 
-/// Une commande de vérification au plus ; au-delà, elle est arrêtée.
-pub const CHECK_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+/// Une commande de vérification au plus, par défaut ; au-delà, elle est
+/// arrêtée (`ZYVRO_CHECK_TIMEOUT`, en minutes, pour un gros workspace).
+pub const CHECK_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// Les commandes devinées d'après les fichiers à la racine du projet.
 pub fn detect_in(root: &Path) -> Checks {
@@ -23,8 +24,9 @@ pub fn detect_in(root: &Path) -> Checks {
 }
 
 /// Lance les vérifications dans `workdir`, sur le commit `commit` de la
-/// branche ; la sortie complète est ajoutée à `log`.
-pub async fn run(workdir: &Path, commit: String, checks: &Checks, log: &Path, timeout: Duration) -> CheckRun {
+/// branche, limitées à `scope` pour les commandes qui le demandent ; la
+/// sortie complète est ajoutée à `log`.
+pub async fn run(workdir: &Path, commit: String, checks: &Checks, scope: &Scope, log: &Path, timeout: Duration) -> CheckRun {
     let dirty = {
         let dir = workdir.to_path_buf();
         tokio::task::spawn_blocking(move || crate::git::is_dirty(&dir)).await.unwrap_or(true)
@@ -42,14 +44,18 @@ pub async fn run(workdir: &Path, commit: String, checks: &Checks, log: &Path, ti
             results.push(CheckResult { gate, command: command.to_owned(), status: CheckStatus::Skipped, duration_ms: 0, output: String::new() });
             continue;
         }
+        let Some(command) = scope.expand(command) else {
+            results.push(CheckResult { gate, command: command.to_owned(), status: CheckStatus::Unneeded, duration_ms: 0, output: String::new() });
+            continue;
+        };
         let started = Instant::now();
-        let (status, output) = run_one(workdir, command, log, timeout).await;
+        let (status, output) = run_one(workdir, &command, log, timeout).await;
         if gate == zyvro_core::work::GateKind::Build && status != CheckStatus::Passed {
             build_failed = true;
         }
         results.push(CheckResult {
             gate,
-            command: command.to_owned(),
+            command,
             status,
             duration_ms: started.elapsed().as_millis() as u64,
             output: if status == CheckStatus::Passed { String::new() } else { checks::tail(&output) },
@@ -178,7 +184,8 @@ mod tests {
         };
         // Le journal lui-même rendrait le worktree « sale » : on l'ignore comme .zyvro/.
         std::fs::write(dir.join(".git").join("info").join("exclude"), "checks.log\n").unwrap();
-        let first = run(&dir, "abc".into(), &checks, &log, CHECK_TIMEOUT).await;
+        let all = Scope::Workspace;
+        let first = run(&dir, "abc".into(), &checks, &all, &log, CHECK_TIMEOUT).await;
         assert!(!first.dirty);
         assert_eq!(first.results.iter().map(|r| (r.gate, r.status)).collect::<Vec<_>>(), vec![
             (GateKind::Build, CheckStatus::Passed),
@@ -190,15 +197,22 @@ mod tests {
 
         // Un build cassé : les tests ne sont pas lancés. Une commande trop longue est arrêtée.
         let broken = Checks { build: Some("exit 1".into()), tests: Some("echo jamais".into()), format: None };
-        let run2 = run(&dir, "abc".into(), &broken, &log, CHECK_TIMEOUT).await;
+        let run2 = run(&dir, "abc".into(), &broken, &all, &log, CHECK_TIMEOUT).await;
         assert_eq!(run2.results[1].status, CheckStatus::Skipped);
         let slow = Checks { build: None, tests: Some("ping -n 30 127.0.0.1 > nul || sleep 30".into()), format: None };
-        let run3 = run(&dir, "abc".into(), &slow, &log, Duration::from_millis(500)).await;
+        let run3 = run(&dir, "abc".into(), &slow, &all, &log, Duration::from_millis(500)).await;
+        // Une commande limitée aux crates touchées, quand la tâche n'en touche aucune.
+        let scoped = Checks { build: None, tests: Some("echo {packages}".into()), format: None };
+        let none = run(&dir, "abc".into(), &scoped, &Scope::Nothing, &log, CHECK_TIMEOUT).await;
+        assert_eq!(none.results[0].status, CheckStatus::Unneeded);
+        assert!(none.passed());
+        let some = run(&dir, "abc".into(), &scoped, &Scope::Packages(vec!["kage_core".into()]), &log, CHECK_TIMEOUT).await;
+        assert_eq!(some.results[0].command, "echo -p kage_core");
         assert_eq!(run3.results[0].status, CheckStatus::TimedOut);
 
         // Des modifications non commitées : rien n'est lancé.
         std::fs::write(dir.join("a.txt"), "changé").unwrap();
-        let dirty = run(&dir, "abc".into(), &checks, &log, CHECK_TIMEOUT).await;
+        let dirty = run(&dir, "abc".into(), &checks, &all, &log, CHECK_TIMEOUT).await;
         assert!(dirty.dirty && dirty.results.is_empty());
         std::fs::remove_dir_all(dir).ok();
     }

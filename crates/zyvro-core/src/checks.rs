@@ -4,6 +4,11 @@
 //!
 //! Ces commandes exécutent du code écrit par les sessions : elles ne tournent
 //! qu'une fois acceptées par l'humain.
+//!
+//! Dans un gros workspace, une commande peut se limiter à ce que la tâche a
+//! touché : `{packages}` y devient `-p a -p b` (les crates dont un fichier a
+//! changé), `--workspace` si la configuration du workspace a changé ; la
+//! commande n'est pas lancée si aucune crate n'est concernée.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -17,6 +22,97 @@ pub const MAX_CHECK_ROUNDS: usize = 2;
 pub const OUTPUT_TAIL: usize = 3_000;
 /// Passages gardés par tâche.
 pub const RUNS_KEPT: usize = 5;
+/// Marqueur des crates touchées dans une commande.
+pub const PACKAGES: &str = "{packages}";
+
+/// Ce qu'une tâche a touché, en crates Rust.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// Ces crates (noms de paquets Cargo), triées.
+    Packages(Vec<String>),
+    /// La configuration du workspace : tout est concerné.
+    Workspace,
+    /// Aucune crate (documentation, images…).
+    Nothing,
+}
+
+impl Scope {
+    /// Les crates touchées par ces fichiers (chemins relatifs à la racine,
+    /// séparateurs `/`). `manifest(dir)` lit `dir/Cargo.toml` (`""` : la racine),
+    /// tel qu'il est sur la branche de la tâche.
+    pub fn of(changed: &[String], manifest: impl Fn(&str) -> Option<String>) -> Scope {
+        let mut packages = Vec::new();
+        for path in changed {
+            let path = path.replace('\\', "/");
+            let root_config = path == "Cargo.toml" || path == "Cargo.lock" || path.starts_with(".cargo/") || path.starts_with("rust-toolchain");
+            if root_config {
+                return Scope::Workspace;
+            }
+            // Le manifeste le plus proche, en remontant depuis le fichier.
+            let mut dir = path.rsplit_once('/').map_or("", |(d, _)| d).to_owned();
+            loop {
+                if let Some(text) = manifest(&dir) {
+                    if let Some(name) = package_name(&text) {
+                        packages.push(name);
+                    }
+                    // Un manifeste de workspace seul (la racine) : fichier hors crate.
+                    break;
+                }
+                if dir.is_empty() {
+                    break;
+                }
+                dir = dir.rsplit_once('/').map_or("", |(d, _)| d).to_owned();
+            }
+        }
+        packages.sort();
+        packages.dedup();
+        if packages.is_empty() { Scope::Nothing } else { Scope::Packages(packages) }
+    }
+
+    /// La commande à lancer, `{packages}` remplacé ; `None` : rien à vérifier.
+    pub fn expand(&self, command: &str) -> Option<String> {
+        if !command.contains(PACKAGES) {
+            return Some(command.to_owned());
+        }
+        let arg = match self {
+            Scope::Packages(names) => names.iter().map(|n| format!("-p {n}")).collect::<Vec<_>>().join(" "),
+            Scope::Workspace => "--workspace".to_owned(),
+            Scope::Nothing => return None,
+        };
+        Some(command.replace(PACKAGES, &arg))
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Scope::Packages(names) => names.join(", "),
+            Scope::Workspace => "tout le workspace".to_owned(),
+            Scope::Nothing => "aucune crate".to_owned(),
+        }
+    }
+}
+
+/// Le `name` de la section `[package]` d'un Cargo.toml.
+fn package_name(manifest: &str) -> Option<String> {
+    let mut in_package = false;
+    for line in manifest.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+            continue;
+        }
+        if in_package && let Some(rest) = line.strip_prefix("name") {
+            let value = rest.trim_start().strip_prefix('=')?.trim();
+            return Some(value.trim_matches('"').to_owned());
+        }
+    }
+    None
+}
+
+/// Le préfixe fixe d'une commande, avant `{packages}` : ce qu'une session peut
+/// lancer sans demander (« cargo xtask gate »).
+pub fn command_prefix(command: &str) -> &str {
+    command.split(PACKAGES).next().unwrap_or(command).trim_end()
+}
 
 /// Les commandes de vérification du projet ; une commande absente n'est pas lancée.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -65,6 +161,8 @@ pub enum CheckStatus {
     /// Pas lancée : le build avait déjà échoué.
     Skipped,
     TimedOut,
+    /// Pas lancée : la tâche ne touche aucune crate qu'elle vérifie.
+    Unneeded,
 }
 
 impl CheckStatus {
@@ -74,6 +172,7 @@ impl CheckStatus {
             CheckStatus::Failed => "en échec",
             CheckStatus::Skipped => "pas lancé",
             CheckStatus::TimedOut => "délai dépassé",
+            CheckStatus::Unneeded => "rien à vérifier",
         }
     }
 }
@@ -102,7 +201,7 @@ pub struct CheckRun {
 
 impl CheckRun {
     pub fn passed(&self) -> bool {
-        !self.dirty && self.results.iter().all(|r| r.status == CheckStatus::Passed)
+        !self.dirty && self.results.iter().all(|r| matches!(r.status, CheckStatus::Passed | CheckStatus::Unneeded))
     }
 
     /// L'état de la barrière après ce passage.
@@ -111,7 +210,7 @@ impl CheckRun {
             return GateState::Failed;
         }
         match self.results.iter().find(|r| r.gate == gate).map(|r| r.status) {
-            Some(CheckStatus::Passed) => GateState::Passed,
+            Some(CheckStatus::Passed | CheckStatus::Unneeded) => GateState::Passed,
             Some(CheckStatus::Failed | CheckStatus::TimedOut) => GateState::Failed,
             Some(CheckStatus::Skipped) | None => GateState::Pending,
         }
@@ -157,11 +256,13 @@ pub fn tail(output: &str) -> String {
 /// Les commandes devinées d'après les fichiers du dépôt (`read` lit un fichier
 /// à la racine). Rien de deviné n'est lancé sans l'accord de l'humain.
 pub fn detect(read: impl Fn(&str) -> Option<String>) -> Checks {
-    if read("Cargo.toml").is_some() {
+    if let Some(root) = read("Cargo.toml") {
+        // Un workspace : seulement les crates touchées par la tâche.
+        let scoped = if root.contains("[workspace]") { " {packages}" } else { "" };
         return Checks {
-            build: Some("cargo build".into()),
-            tests: Some("cargo test".into()),
-            format: Some("cargo fmt --check".into()),
+            build: Some(format!("cargo build{scoped}")),
+            tests: Some(format!("cargo test{scoped}")),
+            format: Some(format!("cargo fmt --check{scoped}")),
         };
     }
     if let Some(package) = read("package.json") {
@@ -215,6 +316,8 @@ mod tests {
     fn detects_the_usual_projects() {
         let rust = detect(repo(&[("Cargo.toml", "[package]")]));
         assert_eq!(rust.commands(), vec![(GateKind::Build, "cargo build"), (GateKind::Tests, "cargo test"), (GateKind::Format, "cargo fmt --check")]);
+        let workspace = detect(repo(&[("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]")]));
+        assert_eq!(workspace.tests.as_deref(), Some("cargo test {packages}"));
 
         let node = detect(repo(&[("package.json", r#"{"scripts":{"test":"node test.js","lint":"eslint ."}}"#), ("pnpm-lock.yaml", "")]));
         assert_eq!(node, Checks { build: None, tests: Some("pnpm test".into()), format: Some("pnpm run lint".into()) });
@@ -248,6 +351,31 @@ mod tests {
         let dirty = CheckRun { dirty: true, results: Vec::new(), ..run };
         assert_eq!(dirty.gate_state(GateKind::Build), GateState::Failed);
         assert!(dirty.feedback().contains("non commitées"));
+    }
+
+    #[test]
+    fn only_the_crates_a_task_touched_are_checked() {
+        // Le workspace de kage, en miniature.
+        let manifests = |dir: &str| match dir {
+            "" => Some("[workspace]\nmembers = [\"crates/*\"]\n[workspace.package]\nname = \"pas-un-paquet\"".to_owned()),
+            "crates/kage_core" => Some("[package]\nname = \"kage_core\"\nversion.workspace = true".to_owned()),
+            "crates/kage_render3d" => Some("[package]\nname = \"kage_render3d\"".to_owned()),
+            "games/hollowfield/app" => Some("[package]\nname = \"hollowfield\"".to_owned()),
+            _ => None,
+        };
+        let changed = |files: &[&str]| files.iter().map(|f| (*f).to_owned()).collect::<Vec<_>>();
+        let scope = Scope::of(
+            &changed(&["crates/kage_render3d/src/shadow/mod.rs", "crates/kage_core/src/time.rs", "crates/kage_core/CLAUDE.md", "games/hollowfield/app/src/main.rs"]),
+            manifests,
+        );
+        assert_eq!(scope, Scope::Packages(vec!["hollowfield".into(), "kage_core".into(), "kage_render3d".into()]));
+        assert_eq!(scope.expand("cargo xtask gate {packages}").as_deref(), Some("cargo xtask gate -p hollowfield -p kage_core -p kage_render3d"));
+        assert_eq!(Scope::of(&changed(&["docs/WORKFLOW.md", "README.md"]), manifests), Scope::Nothing);
+        assert_eq!(Scope::Nothing.expand("cargo test {packages}"), None);
+        assert_eq!(Scope::Nothing.expand("npm test").as_deref(), Some("npm test"));
+        assert_eq!(Scope::of(&changed(&["crates/kage_core/src/a.rs", "Cargo.lock"]), manifests), Scope::Workspace);
+        assert_eq!(Scope::Workspace.expand("cargo xtask gate {packages}").as_deref(), Some("cargo xtask gate --workspace"));
+        assert_eq!(command_prefix("cargo xtask gate {packages} --full"), "cargo xtask gate");
     }
 
     #[test]

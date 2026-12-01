@@ -14,8 +14,16 @@ sont conservés pour les agents qui viennent après.
 cargo run -p zyvro -- <dossier du projet>
 ```
 
-Sans argument, Zyvro ouvre le dossier courant. Il range son journal dans `<projet>/.zyvro/`.
-Il faut `codex` (manager) et `claude` (sessions) dans le PATH, connectés à leurs comptes.
+Sans argument, Zyvro ouvre le dossier courant. Il range son journal dans `<projet>/.zyvro/`
+(exclu de Git dès l'ouverture). Il faut `codex` (manager) et `claude` (sessions) dans le PATH,
+connectés à leurs comptes.
+
+Sur un gros dépôt existant, par exemple un moteur de jeu en workspace Rust, une session à la fois
+et des vérifications plus longues pour commencer :
+
+```powershell
+$env:ZYVRO_MAX_SESSIONS = "1"; $env:ZYVRO_CHECK_TIMEOUT = "45"; .\target\release\zyvro.exe D:\Projects\kage
+```
 
 ```powershell
 cargo test --workspace
@@ -65,7 +73,14 @@ constate. Toute nouvelle session sur une tâche remet ces barrières à zéro.
 projet (Cargo, npm/pnpm/yarn, Go, pytest et ruff) et te les propose une fois, puisqu'elles
 exécutent le code écrit par les sessions. Rien ne tourne sans ton accord ; une fois acceptées, les
 sessions peuvent aussi les lancer sans te demander. Tu les changes dans les Réglages (ou par
-`zyvro_checks_set`, réservé à l'humain) ; enregistrer remplace la proposition si elle attendait.
+`zyvro_checks_set`, réservé à l'humain) ; la proposition, si elle attendait, est close.
+
+Dans un workspace Rust, une commande peut se limiter à ce que la tâche a touché : `{packages}` y
+devient `-p a -p b` (les crates dont un fichier a changé, d'après leurs manifestes sur la branche),
+`--workspace` si `Cargo.toml`, `Cargo.lock` ou `.cargo/` ont changé, et la commande n'est pas
+lancée si aucune crate n'est touchée (« rien à vérifier »). Zyvro le propose de lui-même pour un
+workspace (`cargo test {packages}`…) ; pour kage, c'est son propre gate :
+`cargo xtask gate {packages}`. Chaque commande a 30 minutes au plus (`ZYVRO_CHECK_TIMEOUT`).
 
 Accordé d'office aux sessions : les modifications de fichiers dans leur worktree, Git en lecture,
 en commit et en fusion, les outils Zyvro. « Pour la session » accorde un outil pour toute la
@@ -241,7 +256,8 @@ La RAM se joue donc sur les sessions. Ce qui la tient :
 
 Variables d'environnement : `ZYVRO_MAX_SESSIONS` (2), `ZYVRO_SESSION_MODEL` (`sonnet`),
 `ZYVRO_AGENTS=off` (aucun lancement au démarrage), `ZYVRO_REVIEW=off` (pas de relecture croisée :
-tu relis seul), `ZYVRO_CODEX`, `ZYVRO_CLAUDE` (chemins des CLI). La palette propose aussi « Suspendre ou reprendre les agents ». Sans dépôt Git, les
+tu relis seul), `ZYVRO_CHECK_TIMEOUT` (minutes par commande de vérification, 30),
+`ZYVRO_CODEX`, `ZYVRO_CLAUDE` (chemins des CLI). La palette propose aussi « Suspendre ou reprendre les agents ». Sans dépôt Git, les
 sessions sont désactivées (chaque session a besoin de son worktree) ; le manager fonctionne.
 
 En build de debug, `zyvro` affiche au démarrage l'URL MCP et un jeton manager, pour brancher un
