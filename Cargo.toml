@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["crates/zyvro-core", "crates/zyvro-engine", "crates/zyvro-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[workspace.dependencies]
+zyvro-core = { path = "crates/zyvro-core" }
+zyvro-engine = { path = "crates/zyvro-engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "1"
+# Moteur : un seul thread tokio, serveur MCP local (SDK officiel) servi par axum.
+tokio = { version = "1", default-features = false, features = ["rt", "net", "sync", "time", "macros", "process", "io-util", "fs"] }
+rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+http = "1"
+# GPUI (le moteur d'interface de Zed, celui de la réécriture de Discord) et
+# gpui-base (comportements sans style) : rendu natif sur GPU, sans WebView.
+# Sans les fonctionnalités par défaut : Zyvro a son propre design system.
+gpui-kit = { version = "0.11.0", default-features = false }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

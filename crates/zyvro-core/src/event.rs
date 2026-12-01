@@ -1,0 +1,163 @@
+//! Le journal : tout ce qui arrive dans un projet est un événement, ajouté à
+//! la fin et jamais réécrit. L'état se reconstruit en les rejouant.
+
+use serde::{Deserialize, Serialize};
+
+use crate::actor::Actor;
+use crate::checks::{CheckRun, Checks};
+use crate::cost::{Run, UsageLimit, format_tokens};
+use crate::decision::{Decision, Resolution};
+use crate::ids::{DecisionId, IntentId, TaskId};
+use crate::knowledge::Knowledge;
+use crate::review::AgentReview;
+use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Stage, Task};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Event {
+    /// Numéro d'ordre dans le journal, à partir de 1.
+    pub seq: u64,
+    /// Horodatage, en millisecondes depuis l'epoch Unix.
+    pub at: u64,
+    pub actor: Actor,
+    /// Outil qui a produit l'événement (`zyvro_plan_commit`…).
+    #[serde(default)]
+    pub tool: Option<String>,
+    #[serde(flatten)]
+    pub kind: EventKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum EventKind {
+    IntentSubmitted { intent: Intent },
+    IntentStatusChanged { intent: IntentId, status: IntentStatus },
+    PlanCommitted { intent: IntentId, tasks: Vec<Task> },
+    TaskUpdated { task: TaskId, patch: TaskPatch },
+    DecisionRequested { decision: Decision },
+    DecisionResolved { decision: DecisionId, resolution: Resolution },
+    KnowledgeRecorded { entry: Knowledge },
+    /// Un lancement d'agent terminé et ce qu'il a consommé (constaté par Zyvro).
+    RunRecorded { run: Run },
+    /// Une limite d'abonnement, telle qu'une CLI l'a rapportée.
+    UsageObserved { limit: UsageLimit },
+    /// La relecture croisée d'une tâche, rendue par un agent.
+    ReviewSubmitted { task: TaskId, review: AgentReview },
+    /// Les commandes de vérification du projet, acceptées par l'humain.
+    ChecksConfigured { checks: Checks },
+    /// Un passage des vérifications sur la branche d'une tâche (constaté par Zyvro).
+    ChecksRan { task: TaskId, run: CheckRun },
+}
+
+/// Ce qui change sur une tâche ; les champs absents ne changent pas.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TaskPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<Stage>,
+    /// `Some(None)` efface l'exception ; écrit `null` dans le journal, qui doit
+    /// se relire comme « présent et vide », pas comme « absent ».
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub flag: Option<Option<Flag>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gates: Vec<(GateKind, GateState)>,
+    /// Consommation ajoutée, dans l'unité de la voie.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spent_add: Option<u64>,
+    /// Budget ajouté, dans l'unité de la voie.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_add: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// La session est détachée : la tâche peut être reprise par une autre.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub release_agent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+}
+
+/// Un champ présent dans le JSON, même `null`, donne `Some(…)`.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+impl EventKind {
+    /// Une phrase pour le journal du manager.
+    pub fn summary(&self) -> String {
+        match self {
+            EventKind::IntentSubmitted { intent } => format!("Nouvelle intention {} : « {} »", intent.id, intent.text),
+            EventKind::IntentStatusChanged { intent, status } => format!("{intent} : {}", status.label()),
+            EventKind::PlanCommitted { intent, tasks } => {
+                let deps: usize = tasks.iter().map(|t| t.depends_on.len()).sum();
+                format!("Découpage de {intent} en {} tâches et {deps} dépendances.", tasks.len())
+            }
+            EventKind::TaskUpdated { task, patch } => {
+                let mut parts = Vec::new();
+                if let Some(stage) = patch.stage {
+                    parts.push(format!("passe en « {} »", stage.label()));
+                }
+                if let Some(flag) = patch.flag {
+                    parts.push(match flag {
+                        Some(f) => format!("signale « {} »", f.label()),
+                        None => "lève son exception".to_owned(),
+                    });
+                }
+                if let Some(activity) = &patch.activity {
+                    parts.push(activity.clone());
+                }
+                if parts.is_empty() {
+                    format!("{task} mise à jour")
+                } else {
+                    format!("{task} {}", parts.join(", "))
+                }
+            }
+            EventKind::DecisionRequested { decision } => format!("Demande {} : {}", decision.id, decision.title),
+            EventKind::DecisionResolved { decision, resolution } => {
+                format!("{decision} : « {} » ({})", resolution.label, resolution.by.label())
+            }
+            EventKind::KnowledgeRecorded { entry } => format!("Savoir {} : {}", entry.id, entry.title),
+            EventKind::RunRecorded { run } => format!(
+                "{} : {} jetons hors cache",
+                run.agent,
+                format_tokens(run.tokens.billable())
+            ),
+            EventKind::UsageObserved { limit } => {
+                format!("{} · {} : {} %", limit.provider.label(), limit.window_label(), limit.percent)
+            }
+            EventKind::ChecksConfigured { checks } => {
+                let list: Vec<&str> = checks.commands().into_iter().map(|(_, c)| c).collect();
+                if list.is_empty() {
+                    "Pas de vérifications du projet".to_owned()
+                } else {
+                    format!("Vérifications du projet : {}", list.join(", "))
+                }
+            }
+            EventKind::ChecksRan { task, run } => format!("Vérifications de {task} : {}", run.summary()),
+            EventKind::ReviewSubmitted { task, review } => {
+                format!("Relecture de {task} par {} : {}", review.by, review.verdict.label().to_lowercase())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clearing_a_flag_survives_the_journal() {
+        let cleared = TaskPatch { flag: Some(None), ..Default::default() };
+        let json = serde_json::to_string(&cleared).unwrap();
+        assert_eq!(json, r#"{"flag":null}"#);
+        assert_eq!(serde_json::from_str::<TaskPatch>(&json).unwrap(), cleared);
+
+        let untouched: TaskPatch = serde_json::from_str("{}").unwrap();
+        assert_eq!(untouched.flag, None);
+
+        let set = TaskPatch { flag: Some(Some(Flag::Failed)), release_agent: true, ..Default::default() };
+        let json = serde_json::to_string(&set).unwrap();
+        assert_eq!(serde_json::from_str::<TaskPatch>(&json).unwrap(), set);
+    }
+}

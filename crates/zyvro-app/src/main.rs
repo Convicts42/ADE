@@ -1,0 +1,104 @@
+//! Zyvro : la passerelle humaine.
+//!
+//! Interface native en GPUI (le moteur de rendu GPU de Zed, celui de la
+//! réécriture de Discord) : un seul processus, pas de WebView. Le moteur du
+//! projet (journal, état, serveur MCP local) tourne dans le même processus.
+//!
+//! `zyvro [dossier du projet]` : sans argument, le dossier courant.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod actions;
+mod assets;
+mod checks_form;
+mod icons;
+mod intent;
+mod overlays;
+mod palette;
+mod rail;
+mod review;
+mod screens;
+mod status_bar;
+mod theme;
+mod title_bar;
+mod ui;
+mod workspace;
+
+use gpui_kit::base::{Theme, ThemeAppearance};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Bounds, Hsla, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size};
+use zyvro_engine::{AgentsConfig, Engine, McpServer, Orchestrator};
+
+use crate::workspace::Workspace;
+
+fn main() {
+    let root = std::env::args().nth(1).unwrap_or_else(|| ".".into());
+    let engine = match Engine::open(&root) {
+        Ok(engine) => engine,
+        Err(e) => {
+            eprintln!("Zyvro ne peut pas ouvrir le projet « {root} » : {e}");
+            std::process::exit(1);
+        }
+    };
+    let mcp = match McpServer::start(engine.clone()) {
+        Ok(server) => server,
+        Err(e) => {
+            eprintln!("Zyvro ne peut pas démarrer son serveur MCP : {e}");
+            std::process::exit(1);
+        }
+    };
+    let agents = Orchestrator::start(engine.clone(), &mcp, AgentsConfig::default());
+    // En développement seulement : de quoi brancher un agent à la main.
+    if cfg!(debug_assertions) {
+        println!("projet   {}", engine.root().display());
+        println!("url      {}", mcp.url());
+        println!("manager  {}", mcp.grant(zyvro_core::Actor::Manager));
+        println!("agent    {}", mcp.grant(zyvro_core::Actor::Agent("essai".into())));
+    }
+
+    gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
+        gpui_kit::init(cx);
+        apply_base_theme(cx);
+        actions::bind_keys(cx);
+
+        let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Zyvro".into()),
+                appears_transparent: true,
+                traffic_light_position: None,
+            }),
+            window_min_size: Some(size(px(960.), px(600.))),
+            window_background: WindowBackgroundAppearance::Opaque,
+            app_id: Some("zyvro".into()),
+            ..Default::default()
+        };
+
+        gpui_kit::open_window(options, cx, |window, cx| {
+            let workspace = cx.new(|cx| Workspace::new(engine, mcp, agents, cx));
+            let focus = workspace.read(cx).focus.clone();
+            window.focus(&focus, cx);
+            workspace
+        })
+        .expect("ouverture de la fenêtre Zyvro");
+        cx.activate(true);
+    });
+}
+
+/// Les comportements de gpui-base (champs de saisie…) lisent quelques tokens :
+/// on leur donne ceux de Zyvro.
+fn apply_base_theme(cx: &mut App) {
+    let theme = Theme::global_mut(cx);
+    theme.appearance = ThemeAppearance::Dark;
+    let colors = &mut theme.tokens.colors;
+    *colors = gpui_kit::base::theme_tokens::ColorTokens::dark();
+    colors.background = Hsla::from(theme::bg_app());
+    colors.foreground = Hsla::from(theme::text_primary());
+    colors.muted_foreground = Hsla::from(theme::text_tertiary());
+    colors.border = Hsla::from(theme::border_subtle());
+    colors.input = Hsla::from(theme::border_default());
+    colors.ring = Hsla::from(theme::focus_ring());
+    colors.primary = Hsla::from(theme::focus_ring());
+    colors.selection = Hsla::from(theme::bg_selected());
+}

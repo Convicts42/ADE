@@ -1,0 +1,1334 @@
+//! Les outils : les opérations du cœur, typées et appelables par un agent
+//! (via MCP) comme par l'interface. « Ce que voit l'humain, un agent sait le
+//! faire » : l'interface n'invente rien qu'elle seule saurait faire.
+//!
+//! [`execute`] est pur : il lit l'état, valide, et renvoie les événements à
+//! ajouter au journal avec la réponse de l'outil. Le moteur s'occupe du disque.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::actor::Actor;
+use crate::checks::Checks;
+use crate::decision::{Choice, Decision, DecisionAction, DecisionKind, Fact, Resolution};
+use crate::event::{EventKind, TaskPatch};
+use crate::ids::{DecisionId, IntentId, TaskId};
+use crate::knowledge::{Knowledge, KnowledgeKind};
+use crate::review::{AgentReview, Finding, Verdict};
+use crate::state::ProjectState;
+use crate::text::fold;
+use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Lane, Role, Stage, Task};
+
+pub const INTENT_SUBMIT: &str = "zyvro_intent_submit";
+pub const INTENTS_LIST: &str = "zyvro_intents_list";
+pub const INTENT_UPDATE: &str = "zyvro_intent_update";
+pub const PLAN_COMMIT: &str = "zyvro_plan_commit";
+pub const TASK_UPDATE: &str = "zyvro_task_update";
+pub const TASKS_LIST: &str = "zyvro_tasks_list";
+pub const ASK_HUMAN: &str = "zyvro_ask_human";
+pub const DECISION_RESOLVE: &str = "zyvro_decision_resolve";
+pub const DECISION_GET: &str = "zyvro_decision_get";
+pub const DECISION_WAIT: &str = "zyvro_decision_wait";
+pub const KNOWLEDGE_RECORD: &str = "zyvro_knowledge_record";
+pub const KNOWLEDGE_SEARCH: &str = "zyvro_knowledge_search";
+pub const PROJECT_STATUS: &str = "zyvro_project_status";
+pub const COSTS: &str = "zyvro_costs";
+pub const REVIEW_SUBMIT: &str = "zyvro_review_submit";
+pub const CHECKS_SET: &str = "zyvro_checks_set";
+/// Outil de permission des sessions Claude Code (`--permission-prompt-tool`).
+/// Exécuté par le moteur, car il attend la réponse de l'humain.
+pub const PERMISSION_REQUEST: &str = "zyvro_permission_request";
+
+/// Limites qui gardent les réponses courtes (et le contexte des agents léger).
+const MAX_PLAN_TASKS: usize = 60;
+/// En dessous, un budget en jetons a sûrement été écrit en milliers.
+const MIN_TOKEN_BUDGET: u64 = 20_000;
+const DEFAULT_SEARCH_LIMIT: usize = 10;
+
+// ---------------------------------------------------------------- entrées
+
+/// Donner une intention : un objectif en langage courant.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct IntentSubmit {
+    /// L'intention, en une ou quelques phrases.
+    pub text: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct IntentsList {
+    /// Filtre facultatif sur le statut.
+    #[serde(default)]
+    pub status: Option<IntentStatus>,
+}
+
+/// Changer le statut d'une intention (close, abandonnée, rouverte).
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct IntentUpdate {
+    /// L'intention (« I-3 »).
+    pub intent: String,
+    pub status: IntentStatus,
+}
+
+/// Une tâche proposée dans un plan.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PlannedTask {
+    /// Clé locale au plan (« io-queue »), utilisée par `depends_on`.
+    pub key: String,
+    pub title: String,
+    /// Ce que l'agent doit faire, ses limites et comment vérifier.
+    pub brief: String,
+    pub role: Role,
+    /// Voie de facturation ; abonnement par défaut.
+    #[serde(default)]
+    pub lane: Option<Lane>,
+    /// Budget dans l'unité de la voie, en unités entières (pas en milliers) :
+    /// des jetons pour l'abonnement (400 k jetons s'écrit 400000), des cents
+    /// de dollar pour l'API (4 $ s'écrit 400).
+    pub budget: u64,
+    /// Clés d'autres tâches du plan, ou identifiants de tâches existantes (« T-12 »).
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+}
+
+/// Engager le découpage d'une intention en tâches (réservé au manager).
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PlanCommit {
+    /// L'intention découpée (« I-3 »).
+    pub intent: String,
+    pub tasks: Vec<PlannedTask>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GateUpdate {
+    pub gate: GateKind,
+    pub state: GateState,
+}
+
+/// Rendre compte de l'avancement d'une tâche.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct TaskUpdate {
+    /// La tâche (« T-12 »).
+    pub task: String,
+    #[serde(default)]
+    pub stage: Option<Stage>,
+    /// Signaler une exception (la plus grave seulement).
+    #[serde(default)]
+    pub flag: Option<Flag>,
+    /// Lever l'exception en cours.
+    #[serde(default)]
+    pub clear_flag: bool,
+    #[serde(default)]
+    pub gates: Vec<GateUpdate>,
+    /// Consommation à ajouter, dans l'unité de la voie de la tâche.
+    #[serde(default)]
+    pub spent_add: Option<u64>,
+    /// Budget à ajouter (réservé à l'humain et à Zyvro).
+    #[serde(default)]
+    pub budget_add: Option<u64>,
+    /// Session qui porte la tâche.
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// Détacher la session de la tâche, pour qu'une autre la reprenne (réservé à Zyvro).
+    #[serde(default)]
+    pub release_agent: bool,
+    /// Ce que fait l'agent en ce moment, en une ligne.
+    #[serde(default)]
+    pub activity: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct TasksList {
+    #[serde(default)]
+    pub stage: Option<Stage>,
+    /// Ne garder que les tâches d'une intention (« I-3 »).
+    #[serde(default)]
+    pub intent: Option<String>,
+}
+
+/// Demander une décision à l'humain. À n'utiliser que quand la décision lui
+/// revient vraiment : il n'est sollicité que pour ça.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AskHuman {
+    pub kind: DecisionKind,
+    /// La décision, en une ligne.
+    pub title: String,
+    /// Le contexte utile, court.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// Tâche concernée (« T-12 »).
+    #[serde(default)]
+    pub task: Option<String>,
+    /// Pourquoi, quoi, quel risque.
+    #[serde(default)]
+    pub facts: Vec<Fact>,
+    /// Commande exacte, pour une permission shell.
+    #[serde(default)]
+    pub command: Option<String>,
+    /// Réponses possibles à une question (au moins deux).
+    #[serde(default)]
+    pub choices: Vec<Choice>,
+    /// Actions en un clic ; des actions par défaut sont fournies selon le genre.
+    #[serde(default)]
+    pub actions: Vec<DecisionAction>,
+}
+
+/// Répondre à une décision.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DecisionResolve {
+    /// La décision (« D-4 »).
+    pub decision: String,
+    /// Clé du choix ou identifiant de l'action.
+    pub answer: String,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DecisionGet {
+    pub decision: String,
+}
+
+/// Attendre la réponse à une décision.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DecisionWait {
+    pub decision: String,
+    /// Attente maximale, en secondes (600 au plus, 120 par défaut).
+    #[serde(default)]
+    pub timeout_seconds: Option<u32>,
+}
+
+/// Enregistrer ce qui doit servir aux agents suivants.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct KnowledgeRecord {
+    pub kind: KnowledgeKind,
+    pub title: String,
+    pub body: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// Chercher dans le savoir du projet avant de redécouvrir quelque chose.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct KnowledgeSearch {
+    /// Mots à chercher (sans tenir compte des accents) ; vide pour les plus récents.
+    #[serde(default)]
+    pub query: String,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct ProjectStatus {}
+
+/// Rendre la relecture croisée d’une tâche (relecteur seulement, une fois par relecture demandée).
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReviewSubmit {
+    /// Tâche relue (« T-12 »).
+    pub task: String,
+    /// approve : rien de bloquant, l’humain peut relire ; changes : à corriger avant lui.
+    pub verdict: Verdict,
+    /// Une à trois phrases : ce que tu as vérifié et ce que tu en conclus.
+    pub summary: String,
+    /// Points précis, les plus graves d’abord ; au moins un pour « changes ».
+    #[serde(default)]
+    pub findings: Vec<Finding>,
+}
+
+/// Consommation des agents et limites des abonnements.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct Costs {
+    /// Détailler aussi les tâches qui ont consommé (les plus coûteuses d’abord).
+    #[serde(default)]
+    pub by_task: bool,
+}
+
+/// Demande de permission d'une session Claude Code : l'outil qu'elle veut
+/// utiliser et son entrée. La réponse humaine revient au format de Claude Code.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PermissionRequest {
+    pub tool_name: String,
+    #[serde(default)]
+    pub input: Value,
+    #[serde(default)]
+    pub tool_use_id: Option<String>,
+}
+
+/// Retire un `cd "<dossier>" && ` (ou `;`) en tête : le titre dit ce qui est
+/// lancé, la commande complète reste affichée telle quelle.
+fn strip_cd(line: &str) -> &str {
+    let trimmed = line.trim_start();
+    if !(trimmed.starts_with("cd ") || trimmed.starts_with("Set-Location ")) {
+        return line;
+    }
+    for sep in ["&&", ";"] {
+        if let Some((_, rest)) = trimmed.split_once(sep) {
+            return rest.trim_start();
+        }
+    }
+    line
+}
+
+impl PermissionRequest {
+    pub fn kind(&self) -> DecisionKind {
+        match self.tool_name.as_str() {
+            "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => DecisionKind::PermEdit,
+            "WebFetch" | "WebSearch" => DecisionKind::PermWeb,
+            _ => DecisionKind::PermShell,
+        }
+    }
+
+    fn field(&self, name: &str) -> Option<&str> {
+        self.input.get(name).and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+    }
+
+    /// L'entrée de `zyvro_ask_human` qui pose la question à l'humain.
+    pub fn ask(&self, task: Option<TaskId>) -> Value {
+        let tool = self.tool_name.as_str();
+        let (title, command, what) = match tool {
+            "Bash" | "PowerShell" => {
+                let cmd = self.field("command").unwrap_or("");
+                let first = strip_cd(cmd.lines().next().unwrap_or("")).chars().take(80).collect::<String>();
+                (format!("Lancer « {first} »"), Some(cmd.to_owned()), self.field("description").map(str::to_owned))
+            }
+            "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
+                let path = self.field("file_path").or_else(|| self.field("notebook_path")).unwrap_or("un fichier");
+                (format!("Modifier {path}"), None, None)
+            }
+            "WebFetch" => (format!("Lire {}", self.field("url").unwrap_or("une page web")), None, self.field("prompt").map(str::to_owned)),
+            "WebSearch" => (format!("Chercher « {} » sur le web", self.field("query").unwrap_or("")), None, None),
+            other => {
+                let mut input = self.input.to_string();
+                if input.len() > 400 {
+                    input = input.chars().take(400).collect::<String>() + "…";
+                }
+                (format!("Utiliser l’outil {other}"), None, Some(input))
+            }
+        };
+        let mut facts = vec![json!({ "label": "Outil", "text": tool })];
+        if let Some(what) = what {
+            facts.push(json!({ "label": "Pourquoi", "text": what }));
+        }
+        json!({
+            "kind": self.kind(),
+            "title": title,
+            "task": task.map(|t| t.to_string()),
+            "facts": facts,
+            "command": command,
+        })
+    }
+
+    /// La réponse attendue par Claude Code, selon la réponse de l'humain
+    /// (actions par défaut des permissions : « once », « session », « deny »).
+    pub fn reply(&self, answer: &str, note: Option<&str>) -> Value {
+        match answer {
+            "once" | "session" => json!({ "behavior": "allow", "updatedInput": self.input }),
+            _ => json!({
+                "behavior": "deny",
+                "message": match note {
+                    Some(note) => format!("Refusé par l’humain : {note}"),
+                    None => "Refusé par l’humain. Cherche une autre voie ou demande-lui avec zyvro_ask_human.".to_owned(),
+                },
+            }),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- catalogue
+
+pub struct ToolSpec {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub read_only: bool,
+    schema: fn() -> Value,
+}
+
+impl ToolSpec {
+    /// Schéma JSON de l'entrée, tel qu'un agent le lit.
+    pub fn input_schema(&self) -> serde_json::Map<String, Value> {
+        match (self.schema)() {
+            Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        }
+    }
+}
+
+fn schema<T: JsonSchema>() -> Value {
+    serde_json::to_value(schemars::schema_for!(T)).unwrap_or(Value::Null)
+}
+
+pub fn catalog() -> Vec<ToolSpec> {
+    vec![
+        ToolSpec {
+            name: INTENT_SUBMIT,
+            title: "Donner une intention",
+            description: "Enregistre une intention (un objectif en langage courant). L’agent chef la découpera en tâches.",
+            read_only: false,
+            schema: schema::<IntentSubmit>,
+        },
+        ToolSpec {
+            name: INTENTS_LIST,
+            title: "Lister les intentions",
+            description: "Liste les intentions, avec leur statut et leurs tâches.",
+            read_only: true,
+            schema: schema::<IntentsList>,
+        },
+        ToolSpec {
+            name: INTENT_UPDATE,
+            title: "Changer le statut d’une intention",
+            description: "Clôt, abandonne ou rouvre une intention.",
+            read_only: false,
+            schema: schema::<IntentUpdate>,
+        },
+        ToolSpec {
+            name: PLAN_COMMIT,
+            title: "Engager un plan",
+            description: "Réservé au manager. Découpe une intention en tâches avec leurs dépendances, rôles, voies et budgets. Les tâches sont créées prêtes ; celles dont une dépendance n’est pas approuvée apparaissent bloquées.",
+            read_only: false,
+            schema: schema::<PlanCommit>,
+        },
+        ToolSpec {
+            name: TASK_UPDATE,
+            title: "Mettre à jour une tâche",
+            description: "Rend compte de l’avancement : étape, barrières (build, tests, format, revue, approbation, fusion), consommation, activité, exception.",
+            read_only: false,
+            schema: schema::<TaskUpdate>,
+        },
+        ToolSpec {
+            name: TASKS_LIST,
+            title: "Lister les tâches",
+            description: "Liste les tâches (forme compacte), filtrées par étape ou par intention.",
+            read_only: true,
+            schema: schema::<TasksList>,
+        },
+        ToolSpec {
+            name: ASK_HUMAN,
+            title: "Demander une décision à l’humain",
+            description: "Crée une décision dans « Needs you ». À n’utiliser que si la décision revient vraiment à l’humain. Donne pourquoi, quoi et le risque ; pour une question, propose au moins deux réponses et marque celle que tu recommandes. Renvoie tout de suite l’identifiant : appelle ensuite zyvro_decision_wait.",
+            read_only: false,
+            schema: schema::<AskHuman>,
+        },
+        ToolSpec {
+            name: DECISION_RESOLVE,
+            title: "Répondre à une décision",
+            description: "Répond à une décision ouverte. Le manager ne peut trancher seul que les permissions ; les questions reviennent à l’humain. Une réponse humaine à une question est ajoutée au savoir du projet.",
+            read_only: false,
+            schema: schema::<DecisionResolve>,
+        },
+        ToolSpec {
+            name: DECISION_GET,
+            title: "Lire une décision",
+            description: "Renvoie une décision et sa réponse, si elle en a une.",
+            read_only: true,
+            schema: schema::<DecisionGet>,
+        },
+        ToolSpec {
+            name: DECISION_WAIT,
+            title: "Attendre une décision",
+            description: "Attend la réponse à une décision, jusqu’au délai donné. Si le délai expire, rappelle l’outil plus tard ; la décision reste ouverte.",
+            read_only: true,
+            schema: schema::<DecisionWait>,
+        },
+        ToolSpec {
+            name: KNOWLEDGE_RECORD,
+            title: "Enregistrer du savoir",
+            description: "Ajoute au savoir du projet une convention, un fait établi ou une leçon, pour les agents qui viendront après. Court et vérifiable.",
+            read_only: false,
+            schema: schema::<KnowledgeRecord>,
+        },
+        ToolSpec {
+            name: KNOWLEDGE_SEARCH,
+            title: "Chercher dans le savoir",
+            description: "Cherche dans le savoir du projet (décisions de l’humain, conventions, faits, leçons). À consulter avant de redécouvrir quelque chose.",
+            read_only: true,
+            schema: schema::<KnowledgeSearch>,
+        },
+        ToolSpec {
+            name: PERMISSION_REQUEST,
+            title: "Demander une permission",
+            description: "Outil de permission des sessions lancées par Zyvro : la demande devient une décision pour l’humain, et la réponse revient au format attendu (allow ou deny). Les sessions l’appellent automatiquement ; inutile de l’appeler à la main.",
+            read_only: false,
+            schema: schema::<PermissionRequest>,
+        },
+        ToolSpec {
+            name: CHECKS_SET,
+            title: "Définir les vérifications",
+            description: "Définit les commandes de vérification du projet (build, tests, format) que Zyvro lance lui-même sur la branche de chaque tâche avant sa relecture. Réservé à l’humain : ces commandes exécutent le code écrit par les sessions. Toutes absentes : pas de vérifications.",
+            read_only: false,
+            schema: schema::<Checks>,
+        },
+        ToolSpec {
+            name: REVIEW_SUBMIT,
+            title: "Rendre une relecture",
+            description: "Rend la relecture croisée d’une tâche que Zyvro t’a confiée : verdict (approve ou changes), résumé, points précis. « changes » renvoie la tâche à sa session avec tes points ; « approve » la passe à l’humain. Réservé au relecteur, jamais à l’auteur de la tâche.",
+            read_only: false,
+            schema: schema::<ReviewSubmit>,
+        },
+        ToolSpec {
+            name: COSTS,
+            title: "Coûts et limites",
+            description: "Jetons consommés par les agents (aujourd’hui, 7 et 30 jours), coût équivalent au prix de l’API, et limites des abonnements telles que les CLI les rapportent (utilisation, réinitialisation). À lire avant de fixer des budgets : quand une limite est haute, découpe plus court.",
+            read_only: true,
+            schema: schema::<Costs>,
+        },
+        ToolSpec {
+            name: PROJECT_STATUS,
+            title: "État du projet",
+            description: "Résumé chiffré : intentions ouvertes, tâches par étape, décisions en attente, entrées de savoir.",
+            read_only: true,
+            schema: schema::<ProjectStatus>,
+        },
+    ]
+}
+
+// ---------------------------------------------------------------- exécution
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolError {
+    UnknownTool(String),
+    BadArguments(String),
+    NotFound(String),
+    Invalid(String),
+    Forbidden(String),
+}
+
+impl fmt::Display for ToolError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ToolError::UnknownTool(name) => write!(f, "outil inconnu : {name}"),
+            ToolError::BadArguments(msg) => write!(f, "arguments invalides : {msg}"),
+            ToolError::NotFound(msg) => write!(f, "introuvable : {msg}"),
+            ToolError::Invalid(msg) => write!(f, "refusé : {msg}"),
+            ToolError::Forbidden(msg) => write!(f, "non autorisé : {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for ToolError {}
+
+/// Ce qu'un appel d'outil produit.
+#[derive(Debug)]
+pub struct Outcome {
+    pub events: Vec<EventKind>,
+    pub output: Value,
+}
+
+impl Outcome {
+    fn read(output: Value) -> Self {
+        Self { events: Vec::new(), output }
+    }
+}
+
+fn args<T: DeserializeOwned>(value: Value) -> Result<T, ToolError> {
+    let value = if value.is_null() { Value::Object(Default::default()) } else { value };
+    serde_json::from_value(value).map_err(|e| ToolError::BadArguments(e.to_string()))
+}
+
+fn parse_id<T: std::str::FromStr<Err = String>>(s: &str) -> Result<T, ToolError> {
+    s.parse().map_err(ToolError::BadArguments)
+}
+
+fn require(cond: bool, msg: impl Into<String>) -> Result<(), ToolError> {
+    if cond { Ok(()) } else { Err(ToolError::Invalid(msg.into())) }
+}
+
+/// Exécute un outil pour `actor`, au temps `now` (millisecondes Unix).
+pub fn execute(state: &ProjectState, actor: &Actor, tool: &str, input: Value, now: u64) -> Result<Outcome, ToolError> {
+    match tool {
+        INTENT_SUBMIT => intent_submit(state, actor, args(input)?, now),
+        INTENTS_LIST => Ok(intents_list(state, args(input)?)),
+        INTENT_UPDATE => intent_update(state, actor, args(input)?),
+        PLAN_COMMIT => plan_commit(state, actor, args(input)?, now),
+        TASK_UPDATE => task_update(state, actor, args(input)?),
+        TASKS_LIST => tasks_list(state, args(input)?),
+        ASK_HUMAN => ask_human(state, actor, args(input)?, now),
+        DECISION_RESOLVE => decision_resolve(state, actor, args(input)?, now),
+        DECISION_GET | DECISION_WAIT => {
+            let id = match tool {
+                DECISION_GET => args::<DecisionGet>(input)?.decision,
+                _ => args::<DecisionWait>(input)?.decision,
+            };
+            let id: DecisionId = parse_id(&id)?;
+            let decision = state.decisions.get(&id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
+            Ok(Outcome::read(decision_view(decision)))
+        }
+        KNOWLEDGE_RECORD => knowledge_record(state, actor, args(input)?, now),
+        KNOWLEDGE_SEARCH => Ok(knowledge_search(state, args(input)?)),
+        PROJECT_STATUS => Ok(project_status(state)),
+        COSTS => Ok(costs(state, args(input)?, now)),
+        REVIEW_SUBMIT => review_submit(state, actor, args(input)?, now),
+        CHECKS_SET => checks_set(actor, args(input)?),
+        PERMISSION_REQUEST => Err(ToolError::Invalid("cet outil attend l’humain : il est exécuté par le moteur".into())),
+        other => Err(ToolError::UnknownTool(other.to_owned())),
+    }
+}
+
+fn intent_submit(state: &ProjectState, actor: &Actor, input: IntentSubmit, now: u64) -> Result<Outcome, ToolError> {
+    if !matches!(actor, Actor::Human | Actor::Manager) {
+        return Err(ToolError::Forbidden("seuls l’humain et le manager donnent des intentions".into()));
+    }
+    let text = input.text.trim().to_owned();
+    require(!text.is_empty(), "l’intention est vide")?;
+    let id = state.next_intent_id();
+    let intent = Intent { id, text, author: actor.clone(), status: IntentStatus::Open, created_at: now, tasks: Vec::new() };
+    Ok(Outcome {
+        events: vec![EventKind::IntentSubmitted { intent }],
+        output: json!({ "intent": id, "status": "open" }),
+    })
+}
+
+fn intents_list(state: &ProjectState, input: IntentsList) -> Outcome {
+    let rows: Vec<Value> = state
+        .intents
+        .values()
+        .filter(|i| input.status.is_none_or(|s| s == i.status))
+        .map(|i| json!({ "id": i.id, "text": i.text, "status": i.status, "tasks": i.tasks }))
+        .collect();
+    Outcome::read(json!({ "intents": rows }))
+}
+
+fn intent_update(state: &ProjectState, actor: &Actor, input: IntentUpdate) -> Result<Outcome, ToolError> {
+    if !matches!(actor, Actor::Human | Actor::Manager | Actor::System) {
+        return Err(ToolError::Forbidden("seuls l’humain, le manager et Zyvro changent une intention".into()));
+    }
+    let id: IntentId = parse_id(&input.intent)?;
+    let intent = state.intents.get(&id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
+    require(intent.status != input.status, format!("{id} a déjà ce statut"))?;
+    Ok(Outcome {
+        events: vec![EventKind::IntentStatusChanged { intent: id, status: input.status }],
+        output: json!({ "intent": id, "status": input.status }),
+    })
+}
+
+fn plan_commit(state: &ProjectState, actor: &Actor, input: PlanCommit, now: u64) -> Result<Outcome, ToolError> {
+    if *actor != Actor::Manager {
+        return Err(ToolError::Forbidden("seul le manager engage un plan".into()));
+    }
+    let intent_id: IntentId = parse_id(&input.intent)?;
+    let intent = state.intents.get(&intent_id).ok_or_else(|| ToolError::NotFound(intent_id.to_string()))?;
+    require(
+        matches!(intent.status, IntentStatus::Open | IntentStatus::Planned),
+        format!("{intent_id} est close"),
+    )?;
+    require(!input.tasks.is_empty(), "le plan ne contient aucune tâche")?;
+    require(input.tasks.len() <= MAX_PLAN_TASKS, format!("au plus {MAX_PLAN_TASKS} tâches par plan"))?;
+
+    // Clés uniques, identifiants attribués dans l'ordre du plan.
+    let mut ids: HashMap<&str, TaskId> = HashMap::new();
+    for (i, t) in input.tasks.iter().enumerate() {
+        let key = t.key.trim();
+        require(!key.is_empty(), format!("la tâche n° {} n’a pas de clé", i + 1))?;
+        require(!t.title.trim().is_empty(), format!("la tâche « {key} » n’a pas de titre"))?;
+        match t.lane.unwrap_or_default() {
+            Lane::Subscription => require(
+                t.budget >= MIN_TOKEN_BUDGET,
+                format!(
+                    "le budget de « {key} » est en jetons entiers : {} jetons, c’est trop peu (400 k s’écrit 400000)",
+                    t.budget
+                ),
+            )?,
+            Lane::Api => require(t.budget >= 10, format!("le budget de « {key} » est en cents : au moins 10"))?,
+        }
+        let previous = ids.insert(key, state.next_task_id(i as u32));
+        require(previous.is_none(), format!("la clé « {key} » apparaît deux fois"))?;
+    }
+
+    // Dépendances : une clé du plan ou une tâche existante.
+    let mut deps: Vec<Vec<TaskId>> = Vec::with_capacity(input.tasks.len());
+    for t in &input.tasks {
+        let mut list = Vec::new();
+        for dep in &t.depends_on {
+            let dep = dep.trim();
+            let id = match ids.get(dep) {
+                Some(id) => *id,
+                None => {
+                    let id: TaskId = dep.parse().map_err(|_| {
+                        ToolError::Invalid(format!("« {} » dépend de « {dep} », inconnue dans ce plan", t.key))
+                    })?;
+                    require(state.tasks.contains_key(&id), format!("{id} n’existe pas"))?;
+                    id
+                }
+            };
+            require(id != ids[t.key.trim()], format!("« {} » dépend d’elle-même", t.key))?;
+            list.push(id);
+        }
+        deps.push(list);
+    }
+    require(!has_cycle(&input.tasks, &ids, &deps), "les dépendances du plan forment un cycle")?;
+
+    let tasks: Vec<Task> = input
+        .tasks
+        .iter()
+        .zip(deps)
+        .map(|(t, depends_on)| Task {
+            id: ids[t.key.trim()],
+            intent: intent_id,
+            title: t.title.trim().to_owned(),
+            brief: t.brief.trim().to_owned(),
+            role: t.role,
+            lane: t.lane.unwrap_or_default(),
+            budget: t.budget,
+            spent: 0,
+            depends_on,
+            stage: Stage::Ready,
+            flag: None,
+            gates: Default::default(),
+            agent: None,
+            activity: None,
+            created_at: now,
+            updated_at: now,
+        })
+        .collect();
+
+    let created: Vec<Value> = tasks.iter().map(|t| json!({ "key": key_of(&ids, t.id), "id": t.id })).collect();
+    Ok(Outcome {
+        events: vec![EventKind::PlanCommitted { intent: intent_id, tasks }],
+        output: json!({ "intent": intent_id, "tasks": created }),
+    })
+}
+
+fn key_of<'a>(ids: &HashMap<&'a str, TaskId>, id: TaskId) -> &'a str {
+    ids.iter().find(|(_, v)| **v == id).map(|(k, _)| *k).unwrap_or("")
+}
+
+/// Détecte un cycle parmi les dépendances internes au plan (parcours en profondeur).
+fn has_cycle(tasks: &[PlannedTask], ids: &HashMap<&str, TaskId>, deps: &[Vec<TaskId>]) -> bool {
+    let index: HashMap<TaskId, usize> = tasks.iter().enumerate().map(|(i, t)| (ids[t.key.trim()], i)).collect();
+    // 0 : pas vu, 1 : en cours, 2 : fini.
+    let mut mark = vec![0u8; tasks.len()];
+    fn visit(i: usize, deps: &[Vec<TaskId>], index: &HashMap<TaskId, usize>, mark: &mut [u8]) -> bool {
+        match mark[i] {
+            1 => return true,
+            2 => return false,
+            _ => {}
+        }
+        mark[i] = 1;
+        for dep in &deps[i] {
+            if let Some(&j) = index.get(dep)
+                && visit(j, deps, index, mark) {
+                    return true;
+                }
+        }
+        mark[i] = 2;
+        false
+    }
+    (0..tasks.len()).any(|i| visit(i, deps, &index, &mut mark))
+}
+
+fn task_update(state: &ProjectState, actor: &Actor, input: TaskUpdate) -> Result<Outcome, ToolError> {
+    let id: TaskId = parse_id(&input.task)?;
+    let task = state.tasks.get(&id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
+
+    if let Some(stage) = input.stage
+        && stage >= Stage::Running && task.stage < Stage::Running {
+            let missing: Vec<String> = task
+                .depends_on
+                .iter()
+                .filter(|d| state.tasks.get(d).is_none_or(|t| !t.stage.satisfies_dependents()))
+                .map(ToString::to_string)
+                .collect();
+            require(missing.is_empty(), format!("{id} attend encore {}", missing.join(", ")))?;
+        }
+
+    let privileged = matches!(actor, Actor::Human | Actor::System);
+    if (input.budget_add.is_some() || input.release_agent) && !privileged {
+        return Err(ToolError::Forbidden("seuls l’humain et Zyvro changent le budget ou détachent une session".into()));
+    }
+    // Une session ne valide pas elle-même sa revue, son approbation ou sa fusion.
+    let protected = input.gates.iter().any(|g| matches!(g.gate, GateKind::Review | GateKind::Approval | GateKind::Merge));
+    if protected && !privileged {
+        return Err(ToolError::Forbidden(
+            "les barrières revue, approbation et fusion passent par la relecture (zyvro_review_submit), l’humain et Zyvro".into(),
+        ));
+    }
+    // Les barrières vérifiées par Zyvro ne se déclarent pas.
+    let checks = state.checks.clone().unwrap_or_default();
+    if !privileged && input.gates.iter().any(|g| checks.owns(g.gate)) {
+        return Err(ToolError::Forbidden(
+            "Zyvro lance lui-même les vérifications du projet sur ta branche quand tu passes en review : ne déclare pas ces barrières".into(),
+        ));
+    }
+
+    let patch = TaskPatch {
+        stage: input.stage,
+        flag: if input.clear_flag { Some(None) } else { input.flag.map(Some) },
+        gates: input.gates.iter().map(|g| (g.gate, g.state)).collect(),
+        spent_add: input.spent_add,
+        budget_add: input.budget_add,
+        agent: input.agent.or_else(|| match actor {
+            Actor::Agent(name) if task.agent.is_none() => Some(name.clone()),
+            _ => None,
+        }),
+        release_agent: input.release_agent,
+        activity: input.activity,
+    };
+    require(patch != TaskPatch::default(), "rien à mettre à jour")?;
+    Ok(Outcome {
+        events: vec![EventKind::TaskUpdated { task: id, patch }],
+        output: json!({ "task": id, "updated": true }),
+    })
+}
+
+fn task_row(state: &ProjectState, t: &Task) -> Value {
+    json!({
+        "id": t.id,
+        "intent": t.intent,
+        "title": t.title,
+        "role": t.role,
+        "stage": t.stage,
+        "flag": state.effective_flag(t),
+        "lane": t.lane,
+        "budget": t.budget_label(),
+        "gates": t.gates,
+        "agent": t.agent,
+        "depends_on": t.depends_on,
+    })
+}
+
+fn tasks_list(state: &ProjectState, input: TasksList) -> Result<Outcome, ToolError> {
+    let intent: Option<IntentId> = input.intent.as_deref().map(parse_id).transpose()?;
+    let rows: Vec<Value> = state
+        .tasks
+        .values()
+        .filter(|t| input.stage.is_none_or(|s| s == t.stage))
+        .filter(|t| intent.is_none_or(|i| i == t.intent))
+        .map(|t| task_row(state, t))
+        .collect();
+    Ok(Outcome::read(json!({ "tasks": rows })))
+}
+
+fn ask_human(state: &ProjectState, actor: &Actor, input: AskHuman, now: u64) -> Result<Outcome, ToolError> {
+    if *actor == Actor::Human {
+        return Err(ToolError::Forbidden("l’humain ne se pose pas de question à lui-même".into()));
+    }
+    let title = input.title.trim().to_owned();
+    require(!title.is_empty(), "la décision n’a pas de titre")?;
+    let task: Option<TaskId> = input.task.as_deref().map(parse_id).transpose()?;
+    if let Some(task) = task {
+        require(state.tasks.contains_key(&task), format!("{task} n’existe pas"))?;
+    }
+
+    let mut actions = input.actions;
+    if input.choices.is_empty() && actions.is_empty() {
+        actions = input.kind.default_actions();
+    }
+    if input.kind == DecisionKind::Question {
+        require(
+            input.choices.len() + actions.len() >= 2,
+            "une question doit proposer au moins deux réponses (choices)",
+        )?;
+    }
+    let mut seen = HashSet::new();
+    for key in input.choices.iter().map(|c| c.key.as_str()).chain(actions.iter().map(|a| a.id.as_str())) {
+        require(!key.trim().is_empty(), "une réponse n’a pas de clé")?;
+        require(seen.insert(key), format!("la réponse « {key} » apparaît deux fois"))?;
+    }
+
+    let id = state.next_decision_id();
+    let decision = Decision {
+        id,
+        kind: input.kind,
+        title,
+        body: input.body.filter(|b| !b.trim().is_empty()),
+        task,
+        requested_by: actor.clone(),
+        facts: input.facts,
+        command: input.command,
+        choices: input.choices,
+        actions,
+        created_at: now,
+        resolution: None,
+    };
+    Ok(Outcome {
+        events: vec![EventKind::DecisionRequested { decision }],
+        output: json!({
+            "decision": id,
+            "status": "open",
+            "next": format!("Appelle {DECISION_WAIT} avec \"decision\": \"{id}\" pour attendre la réponse."),
+        }),
+    })
+}
+
+fn decision_resolve(state: &ProjectState, actor: &Actor, input: DecisionResolve, now: u64) -> Result<Outcome, ToolError> {
+    let id: DecisionId = parse_id(&input.decision)?;
+    let decision = state.decisions.get(&id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
+    require(decision.is_open(), format!("{id} a déjà une réponse"))?;
+    match actor {
+        Actor::Human | Actor::System => {}
+        Actor::Manager if decision.kind.is_permission() && decision.requested_by != Actor::System => {}
+        Actor::Manager => {
+            return Err(ToolError::Forbidden(format!(
+                "{id} est une « {} » : elle revient à l’humain",
+                decision.kind.label()
+            )));
+        }
+        _ => return Err(ToolError::Forbidden("seuls l’humain et le manager répondent aux décisions".into())),
+    }
+    let answer = input.answer.trim().to_owned();
+    let label = decision
+        .answer_label(&answer)
+        .ok_or_else(|| ToolError::Invalid(format!("« {answer} » n’est pas une réponse proposée pour {id}")))?
+        .to_owned();
+    let note = input.note.filter(|n| !n.trim().is_empty());
+
+    let mut events = vec![EventKind::DecisionResolved {
+        decision: id,
+        resolution: Resolution { answer: answer.clone(), label: label.clone(), note: note.clone(), by: actor.clone(), at: now },
+    }];
+    let mut recorded = None;
+    // Une réponse humaine à une question devient du savoir, relu par les agents suivants.
+    if *actor == Actor::Human && decision.kind == DecisionKind::Question {
+        let kid = state.next_knowledge_id();
+        let mut body = format!("Réponse : {label}.");
+        if let Some(choice) = decision.choices.iter().find(|c| c.key == answer).filter(|c| !c.text.is_empty()) {
+            body.push_str(&format!(" {}", choice.text));
+        }
+        if let Some(note) = &note {
+            body.push_str(&format!("\nPrécision : {note}"));
+        }
+        if let Some(context) = &decision.body {
+            body.push_str(&format!("\nContexte : {context}"));
+        }
+        events.push(EventKind::KnowledgeRecorded {
+            entry: Knowledge {
+                id: kid,
+                kind: KnowledgeKind::Decision,
+                title: decision.title.clone(),
+                body,
+                tags: Vec::new(),
+                source: Some(id),
+                by: Actor::Human,
+                at: now,
+            },
+        });
+        recorded = Some(kid);
+    }
+    Ok(Outcome {
+        events,
+        output: json!({ "decision": id, "answer": answer, "label": label, "knowledge": recorded }),
+    })
+}
+
+fn decision_view(d: &Decision) -> Value {
+    json!({
+        "id": d.id,
+        "kind": d.kind,
+        "title": d.title,
+        "task": d.task,
+        "status": if d.is_open() { "open" } else { "resolved" },
+        "answer": d.resolution.as_ref().map(|r| json!({ "answer": r.answer, "label": r.label, "note": r.note, "by": r.by })),
+    })
+}
+
+fn knowledge_record(state: &ProjectState, actor: &Actor, input: KnowledgeRecord, now: u64) -> Result<Outcome, ToolError> {
+    let title = input.title.trim().to_owned();
+    let body = input.body.trim().to_owned();
+    require(!title.is_empty() && !body.is_empty(), "une entrée de savoir a un titre et un texte")?;
+    let id = state.next_knowledge_id();
+    let entry = Knowledge { id, kind: input.kind, title, body, tags: input.tags, source: None, by: actor.clone(), at: now };
+    Ok(Outcome { events: vec![EventKind::KnowledgeRecorded { entry }], output: json!({ "knowledge": id }) })
+}
+
+fn knowledge_search(state: &ProjectState, input: KnowledgeSearch) -> Outcome {
+    let words: Vec<String> = fold(&input.query).split_whitespace().map(str::to_owned).collect();
+    let limit = input.limit.map_or(DEFAULT_SEARCH_LIMIT, |l| l.clamp(1, 50) as usize);
+    let rows: Vec<Value> = state
+        .knowledge
+        .iter()
+        .rev()
+        .filter(|k| k.matches(&words))
+        .take(limit)
+        .map(|k| json!({ "id": k.id, "kind": k.kind, "title": k.title, "body": k.body, "tags": k.tags, "source": k.source }))
+        .collect();
+    Outcome::read(json!({ "results": rows }))
+}
+
+fn project_status(state: &ProjectState) -> Outcome {
+    let mut by_stage = serde_json::Map::new();
+    for stage in Stage::ALL {
+        let n = state.tasks_in(stage).count();
+        if n > 0 {
+            by_stage.insert(serde_json::to_value(stage).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(), n.into());
+        }
+    }
+    Outcome::read(json!({
+        "intents_open": state.open_intents().count(),
+        "tasks": by_stage,
+        "decisions_open": state.waiting_count(),
+        "knowledge": state.knowledge.len(),
+        "checks": state.checks,
+    }))
+}
+
+fn checks_set(actor: &Actor, input: Checks) -> Result<Outcome, ToolError> {
+    if !matches!(actor, Actor::Human | Actor::System) {
+        return Err(ToolError::Forbidden("seul l’humain choisit les commandes que Zyvro exécute".into()));
+    }
+    let checks = input.normalized();
+    let output = json!({ "checks": checks });
+    Ok(Outcome { events: vec![EventKind::ChecksConfigured { checks }], output })
+}
+
+fn review_submit(state: &ProjectState, actor: &Actor, input: ReviewSubmit, now: u64) -> Result<Outcome, ToolError> {
+    let Actor::Agent(name) = actor else {
+        return Err(ToolError::Forbidden("seul l’agent relecteur rend une relecture".into()));
+    };
+    let id: TaskId = parse_id(&input.task)?;
+    let task = state.tasks.get(&id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
+    if task.agent.as_deref() == Some(name.as_str()) {
+        return Err(ToolError::Forbidden("une session ne relit pas son propre travail".into()));
+    }
+    require(
+        task.stage == Stage::Review && task.gates.get(GateKind::Review) == GateState::Running,
+        format!("aucune relecture n’est demandée pour {id}"),
+    )?;
+    let summary = input.summary.trim().to_owned();
+    require(!summary.is_empty(), "le résumé est vide")?;
+    require(
+        input.verdict == Verdict::Approve || !input.findings.is_empty(),
+        "« changes » demande au moins un point précis",
+    )?;
+    let passed = input.verdict == Verdict::Approve;
+    let review = AgentReview { by: name.clone(), verdict: input.verdict, summary, findings: input.findings, at: now };
+    Ok(Outcome {
+        events: vec![
+            EventKind::ReviewSubmitted { task: id, review },
+            EventKind::TaskUpdated {
+                task: id,
+                // L'activité reste le compte rendu de la session ; l'avis du relecteur est à part.
+                patch: TaskPatch {
+                    gates: vec![(GateKind::Review, if passed { GateState::Passed } else { GateState::Failed })],
+                    ..Default::default()
+                },
+            },
+        ],
+        output: json!({ "task": id, "recorded": true }),
+    })
+}
+
+fn costs(state: &ProjectState, input: Costs, now: u64) -> Outcome {
+    let ledger = &state.costs;
+    let totals = |t: crate::cost::Totals| {
+        json!({
+            "runs": t.runs,
+            "tokens": t.tokens.billable(),
+            "cache_read_tokens": t.tokens.cache_read,
+            "claude_tokens": t.claude_tokens,
+            "codex_tokens": t.codex_tokens,
+            "api_equivalent_usd": t.cost_cents as f64 / 100.0,
+        })
+    };
+    let limits: Vec<Value> = ledger
+        .limits
+        .values()
+        .filter(|l| l.current(now))
+        .map(|l| {
+            json!({
+                "provider": l.provider,
+                "window": l.window,
+                "percent": l.percent,
+                "status": l.status,
+                "resets_in_hours": l.resets_at.map(|r| r.saturating_sub(now) / 3_600_000),
+                "exhausted": l.exhausted(),
+            })
+        })
+        .collect();
+    let mut output = json!({
+        "note": "« tokens » compte tout sauf les relectures de cache. Les limites viennent du dernier lancement ; Codex ne rapporte pas les siennes.",
+        "today": totals(ledger.since(now, 1)),
+        "last_7_days": totals(ledger.since(now, 7)),
+        "last_30_days": totals(ledger.since(now, 30)),
+        "limits": limits,
+    });
+    if input.by_task {
+        let mut tasks: Vec<_> = ledger.tasks.iter().collect();
+        tasks.sort_by_key(|(_, t)| std::cmp::Reverse(t.tokens.billable()));
+        output["tasks"] = tasks
+            .into_iter()
+            .take(30)
+            .map(|(id, t)| {
+                let task = state.tasks.get(id);
+                json!({
+                    "task": id,
+                    "title": task.map(|t| t.title.as_str()),
+                    "runs": t.runs,
+                    "tokens": t.tokens.billable(),
+                    "budget": task.map(|t| t.budget_label()),
+                })
+            })
+            .collect();
+    }
+    Outcome::read(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::Event;
+
+    /// Exécute et applique, comme le moteur.
+    fn run(state: &mut ProjectState, actor: Actor, tool: &str, input: Value) -> Result<Value, ToolError> {
+        let now = 1_000 + state.seq;
+        let outcome = execute(state, &actor, tool, input, now)?;
+        for kind in outcome.events {
+            let event = Event { seq: state.seq + 1, at: now, actor: actor.clone(), tool: Some(tool.into()), kind };
+            state.apply(&event);
+        }
+        Ok(outcome.output)
+    }
+
+    fn planned_state() -> ProjectState {
+        let mut s = ProjectState::default();
+        run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "Streaming de textures" })).unwrap();
+        run(
+            &mut s,
+            Actor::Manager,
+            PLAN_COMMIT,
+            json!({
+                "intent": "I-1",
+                "tasks": [
+                    { "key": "queue", "title": "File d’E/S asynchrone", "brief": "…", "role": "implementer", "budget": 800000 },
+                    { "key": "tests", "title": "Tests de charge", "brief": "…", "role": "implementer", "lane": "api", "budget": 400, "depends_on": ["queue"] }
+                ]
+            }),
+        )
+        .unwrap();
+        s
+    }
+
+    #[test]
+    fn only_the_human_chooses_the_checks_and_zyvro_owns_their_gates() {
+        let mut s = planned_state();
+        let session = Actor::Agent("t-1".into());
+        let checks = json!({ "build": "cargo build", "tests": " cargo test ", "format": "" });
+        assert!(matches!(run(&mut s, Actor::Manager, CHECKS_SET, checks.clone()), Err(ToolError::Forbidden(_))));
+        assert!(matches!(run(&mut s, session.clone(), CHECKS_SET, checks.clone()), Err(ToolError::Forbidden(_))));
+        // Avant : la session déclare ses tests elle-même.
+        run(&mut s, session.clone(), TASK_UPDATE, json!({ "task": "T-1", "gates": [{ "gate": "tests", "state": "passed" }] })).unwrap();
+
+        run(&mut s, Actor::Human, CHECKS_SET, checks).unwrap();
+        let set = s.checks.clone().unwrap();
+        assert_eq!((set.tests.as_deref(), set.format), (Some("cargo test"), None));
+        // Après : Zyvro les tient ; le format, non configuré, reste à la session.
+        let tests = json!({ "task": "T-1", "gates": [{ "gate": "tests", "state": "passed" }] });
+        assert!(matches!(run(&mut s, session.clone(), TASK_UPDATE, tests.clone()), Err(ToolError::Forbidden(_))));
+        run(&mut s, session, TASK_UPDATE, json!({ "task": "T-1", "gates": [{ "gate": "format", "state": "passed" }] })).unwrap();
+        run(&mut s, Actor::System, TASK_UPDATE, tests).unwrap();
+    }
+
+    #[test]
+    fn a_second_agent_reviews_and_never_the_author() {
+        let mut s = planned_state();
+        let session = Actor::Agent("t-1".into());
+        let reviewer = Actor::Agent("relecture-t-1".into());
+        run(&mut s, Actor::System, TASK_UPDATE, json!({ "task": "T-1", "stage": "review", "agent": "t-1", "activity": "Fait et vérifié." })).unwrap();
+        let verdict = json!({ "task": "T-1", "verdict": "approve", "summary": "Le brief est rempli." });
+
+        // Pas de relecture sans demande de Zyvro.
+        assert!(matches!(run(&mut s, reviewer.clone(), REVIEW_SUBMIT, verdict.clone()), Err(ToolError::Invalid(_))));
+        // La session ne valide pas sa revue elle-même.
+        let self_pass = json!({ "task": "T-1", "gates": [{ "gate": "review", "state": "passed" }] });
+        assert!(matches!(run(&mut s, session.clone(), TASK_UPDATE, self_pass), Err(ToolError::Forbidden(_))));
+
+        run(&mut s, Actor::System, TASK_UPDATE, json!({ "task": "T-1", "gates": [{ "gate": "review", "state": "running" }] })).unwrap();
+        assert!(matches!(run(&mut s, session, REVIEW_SUBMIT, verdict.clone()), Err(ToolError::Forbidden(_))));
+        assert!(matches!(run(&mut s, Actor::Human, REVIEW_SUBMIT, verdict), Err(ToolError::Forbidden(_))));
+        let vague = json!({ "task": "T-1", "verdict": "changes", "summary": "Bof." });
+        assert!(matches!(run(&mut s, reviewer.clone(), REVIEW_SUBMIT, vague), Err(ToolError::Invalid(_))));
+
+        let changes = json!({
+            "task": "T-1", "verdict": "changes", "summary": "Une ligne en trop.",
+            "findings": [{ "file": "NOTES.md", "line": 2, "severity": "blocking", "text": "Retirer la deuxième ligne." }]
+        });
+        run(&mut s, reviewer.clone(), REVIEW_SUBMIT, changes.clone()).unwrap();
+        let task = &s.tasks[&TaskId(1)];
+        assert_eq!(task.gates.get(GateKind::Review), GateState::Failed);
+        assert_eq!(s.reviews[&TaskId(1)][0].findings[0].line, Some(2));
+        assert_eq!(task.activity.as_deref(), Some("Fait et vérifié."), "le compte rendu de la session reste");
+        // Une relecture par demande.
+        assert!(matches!(run(&mut s, reviewer, REVIEW_SUBMIT, changes), Err(ToolError::Invalid(_))));
+    }
+
+    #[test]
+    fn catalog_schemas_are_objects() {
+        for tool in catalog() {
+            let schema = tool.input_schema();
+            assert_eq!(schema.get("type"), Some(&json!("object")), "{}", tool.name);
+        }
+    }
+
+    #[test]
+    fn plan_assigns_ids_and_blocks_dependents() {
+        let s = planned_state();
+        assert_eq!(s.intents[&IntentId(1)].status, IntentStatus::Planned);
+        let queue = &s.tasks[&TaskId(1)];
+        let tests = &s.tasks[&TaskId(2)];
+        assert_eq!(tests.depends_on, vec![TaskId(1)]);
+        assert_eq!(s.effective_flag(queue), None);
+        assert_eq!(s.effective_flag(tests), Some(Flag::Blocked));
+        assert_eq!(tests.budget_label(), "0 $ / 4 $");
+    }
+
+    #[test]
+    fn only_the_manager_commits_plans() {
+        let mut s = ProjectState::default();
+        run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "x" })).unwrap();
+        let err = run(&mut s, Actor::Human, PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [] })).unwrap_err();
+        assert!(matches!(err, ToolError::Forbidden(_)));
+    }
+
+    #[test]
+    fn plan_rejects_cycles_and_unknown_dependencies() {
+        let mut s = ProjectState::default();
+        run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "x" })).unwrap();
+        let task = |key: &str, dep: &str| json!({ "key": key, "title": key, "brief": "", "role": "explorer", "budget": 100000, "depends_on": [dep] });
+        let cycle = run(&mut s, Actor::Manager, PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("a", "b"), task("b", "a")] }));
+        assert!(matches!(cycle, Err(ToolError::Invalid(m)) if m.contains("cycle")));
+        let unknown = run(&mut s, Actor::Manager, PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("a", "zzz")] }));
+        assert!(matches!(unknown, Err(ToolError::Invalid(_))));
+        assert!(s.tasks.is_empty());
+    }
+
+    #[test]
+    fn a_task_cannot_start_before_its_dependencies() {
+        let mut s = planned_state();
+        let err = run(&mut s, Actor::Agent("load-tester".into()), TASK_UPDATE, json!({ "task": "T-2", "stage": "running" })).unwrap_err();
+        assert!(matches!(err, ToolError::Invalid(m) if m.contains("T-1")));
+        run(&mut s, Actor::Agent("streamer".into()), TASK_UPDATE, json!({ "task": "T-1", "stage": "approved" })).unwrap();
+        run(&mut s, Actor::Agent("load-tester".into()), TASK_UPDATE, json!({ "task": "T-2", "stage": "running", "spent_add": 120 })).unwrap();
+        let t2 = &s.tasks[&TaskId(2)];
+        assert_eq!(t2.stage, Stage::Running);
+        assert_eq!(t2.agent.as_deref(), Some("load-tester"));
+        assert_eq!(t2.budget_label(), "1,20 $ / 4 $");
+        assert_eq!(s.active_agents(), 1);
+    }
+
+    #[test]
+    fn human_answer_to_a_question_becomes_knowledge() {
+        let mut s = planned_state();
+        let out = run(
+            &mut s,
+            Actor::Manager,
+            ASK_HUMAN,
+            json!({
+                "kind": "question",
+                "title": "Quel filtre pour réduire les mips ?",
+                "task": "T-1",
+                "choices": [
+                    { "key": "1", "label": "Kaiser", "text": "Le plus net.", "recommended": true },
+                    { "key": "2", "label": "Box", "text": "4 fois plus rapide." }
+                ]
+            }),
+        )
+        .unwrap();
+        assert_eq!(out["decision"], json!("D-1"));
+        assert_eq!(s.waiting_count(), 1);
+        assert_eq!(s.effective_flag(&s.tasks[&TaskId(1)]), Some(Flag::Waiting));
+
+        // Le manager ne tranche pas une question.
+        let err = run(&mut s, Actor::Manager, DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "1" })).unwrap_err();
+        assert!(matches!(err, ToolError::Forbidden(_)));
+        // Une réponse hors liste est refusée.
+        assert!(run(&mut s, Actor::Human, DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "9" })).is_err());
+
+        let out = run(&mut s, Actor::Human, DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "1", "note": "garder la netteté" })).unwrap();
+        assert_eq!(out["knowledge"], json!("K-1"));
+        assert_eq!(s.waiting_count(), 0);
+        let k = &s.knowledge[0];
+        assert!(k.body.contains("Kaiser") && k.body.contains("garder la netteté"));
+
+        let found = run(&mut s, Actor::Agent("mip".into()), KNOWLEDGE_SEARCH, json!({ "query": "filtre MIPS" })).unwrap();
+        assert_eq!(found["results"][0]["id"], json!("K-1"));
+    }
+
+    #[test]
+    fn permissions_get_default_actions_and_the_manager_may_decide_them() {
+        let mut s = planned_state();
+        run(&mut s, Actor::Agent("streamer".into()), ASK_HUMAN, json!({ "kind": "perm_shell", "title": "Recompiler job_system", "command": "cmake --build build" })).unwrap();
+        let d = &s.decisions[&DecisionId(1)];
+        assert_eq!(d.actions.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["once", "session", "deny"]);
+        run(&mut s, Actor::Manager, DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "once" })).unwrap();
+        assert!(s.knowledge.is_empty());
+        assert!(s.journal.iter().any(|j| j.tool.as_deref() == Some(DECISION_RESOLVE)));
+    }
+
+    #[test]
+    fn a_token_budget_written_in_thousands_is_rejected() {
+        let mut s = ProjectState::default();
+        run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "x" })).unwrap();
+        let err = run(
+            &mut s,
+            Actor::Manager,
+            PLAN_COMMIT,
+            json!({ "intent": "I-1", "tasks": [{ "key": "a", "title": "a", "brief": "", "role": "implementer", "budget": 800 }] }),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ToolError::Invalid(m) if m.contains("400000")));
+    }
+
+    #[test]
+    fn permission_requests_become_readable_decisions() {
+        let bash: PermissionRequest = serde_json::from_value(json!({
+            "tool_name": "Bash",
+            "input": { "command": "git commit -m \"Ajoute HELLO.md\"", "description": "Committer le travail" }
+        }))
+        .unwrap();
+        let ask = bash.ask(Some(TaskId(3)));
+        assert_eq!(ask["kind"], json!("perm_shell"));
+        assert_eq!(ask["title"], json!("Lancer « git commit -m \"Ajoute HELLO.md\" »"));
+        assert_eq!(ask["task"], json!("T-3"));
+        assert_eq!(bash.reply("once", None)["behavior"], json!("allow"));
+        assert_eq!(bash.reply("once", None)["updatedInput"]["command"], bash.input["command"]);
+        let deny = bash.reply("deny", Some("pas sur main"));
+        assert_eq!(deny["behavior"], json!("deny"));
+        assert!(deny["message"].as_str().unwrap().contains("pas sur main"));
+
+        let cd: PermissionRequest = serde_json::from_value(json!({
+            "tool_name": "Bash",
+            "input": { "command": "cd \"C:/x/worktrees/T-2\" && git --version > VERSIONS.md" }
+        }))
+        .unwrap();
+        assert_eq!(cd.ask(None)["title"], json!("Lancer « git --version > VERSIONS.md »"));
+
+        let edit: PermissionRequest =
+            serde_json::from_value(json!({ "tool_name": "Write", "input": { "file_path": "C:/x/HELLO.md" } })).unwrap();
+        assert_eq!(edit.kind(), DecisionKind::PermEdit);
+        assert_eq!(edit.ask(None)["title"], json!("Modifier C:/x/HELLO.md"));
+
+        // La demande se pose avec les outils ordinaires.
+        let mut s = planned_state();
+        run(&mut s, Actor::Agent("t-1".into()), ASK_HUMAN, bash.ask(Some(TaskId(1)))).unwrap();
+        assert_eq!(s.decisions[&DecisionId(1)].command.as_deref(), Some("git commit -m \"Ajoute HELLO.md\""));
+    }
+
+    #[test]
+    fn questions_need_two_answers() {
+        let mut s = planned_state();
+        let err = run(&mut s, Actor::Manager, ASK_HUMAN, json!({ "kind": "question", "title": "Et alors ?" })).unwrap_err();
+        assert!(matches!(err, ToolError::Invalid(_)));
+    }
+
+    #[test]
+    fn events_round_trip_through_json() {
+        let mut s = ProjectState::default();
+        let outcome = execute(&s, &Actor::Human, INTENT_SUBMIT, json!({ "text": "Bonjour" }), 5).unwrap();
+        let event = Event { seq: 1, at: 5, actor: Actor::Human, tool: Some(INTENT_SUBMIT.into()), kind: outcome.events.into_iter().next().unwrap() };
+        let line = serde_json::to_string(&event).unwrap();
+        let back: Event = serde_json::from_str(&line).unwrap();
+        assert_eq!(back, event);
+        s.apply(&back);
+        assert_eq!(s.intents[&IntentId(1)].text, "Bonjour");
+    }
+
+    #[test]
+    fn unknown_tools_and_bad_arguments_are_reported() {
+        let s = ProjectState::default();
+        assert!(matches!(execute(&s, &Actor::Human, "nope", Value::Null, 0), Err(ToolError::UnknownTool(_))));
+        assert!(matches!(execute(&s, &Actor::Human, INTENT_SUBMIT, json!({ "txt": 1 }), 0), Err(ToolError::BadArguments(_))));
+    }
+}
