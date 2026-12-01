@@ -154,6 +154,9 @@ impl Engine {
         for event in &events {
             inner.state.apply(event);
         }
+        if inner.state.seq / crate::log::ARCHIVE_EVERY > (first_seq - 1) / crate::log::ARCHIVE_EVERY {
+            inner.state.archive(now);
+        }
         let seq = inner.state.seq;
         drop(inner);
         self.changes.send_replace(seq);

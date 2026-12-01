@@ -17,6 +17,14 @@ impl Workspace {
         let project = [
             ("Projet", root.clone()),
             ("Journal", format!("{root}\\.zyvro\\events.jsonl · {} événements rejoués", replay.events)),
+            ("Archivé", {
+                let a = self.engine.read(|s| s.archived);
+                if a.tasks + a.decisions == 0 {
+                    "rien encore : le travail terminé quitte la mémoire au bout d’une semaine, et reste dans le journal".to_owned()
+                } else {
+                    format!("{} tâches, {} décisions, {} intentions terminées : hors mémoire, toujours dans le journal", a.tasks, a.decisions, a.intents)
+                }
+            }),
             ("Serveur MCP", self.mcp.url()),
         ];
         let sessions = if self.agents.sessions_possible() {

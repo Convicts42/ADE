@@ -366,7 +366,8 @@ impl Ledger {
 pub fn format_tokens(n: u64) -> String {
     match n {
         0..=999 => n.to_string(),
-        1_000..=999_999 => format!("{} k", (n + 500) / 1000),
+        // 999 500 et plus s'arrondissent au million, pas à « 1000 k ».
+        1_000..=999_499 => format!("{} k", (n + 500) / 1000),
         _ => {
             let tenths = (n + 50_000) / 100_000;
             if tenths.is_multiple_of(10) { format!("{} M", tenths / 10) } else { format!("{},{} M", tenths / 10, tenths % 10) }
@@ -502,6 +503,8 @@ mod tests {
     fn formats() {
         assert_eq!(format_tokens(812), "812");
         assert_eq!(format_tokens(340_400), "340 k");
+        assert_eq!(format_tokens(999_499), "999 k");
+        assert_eq!(format_tokens(999_999), "1 M");
         assert_eq!(format_tokens(1_250_000), "1,3 M");
         assert_eq!(format_tokens(2_000_000), "2 M");
         assert_eq!(format_cents(20), "0,20 $");

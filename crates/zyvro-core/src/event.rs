@@ -8,7 +8,7 @@ use crate::checks::{CheckRun, Checks};
 use crate::cost::{Run, UsageLimit, format_tokens};
 use crate::decision::{Decision, Resolution};
 use crate::ids::{DecisionId, IntentId, TaskId};
-use crate::knowledge::Knowledge;
+use crate::knowledge::{Knowledge, ProjectMap};
 use crate::review::AgentReview;
 use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Stage, Task};
 
@@ -46,6 +46,8 @@ pub enum EventKind {
     ChecksConfigured { checks: Checks },
     /// Un passage des vérifications sur la branche d'une tâche (constaté par Zyvro).
     ChecksRan { task: TaskId, run: CheckRun },
+    /// La carte du projet, réécrite en entier.
+    ProjectMapUpdated { map: ProjectMap },
 }
 
 /// Ce qui change sur une tâche ; les champs absents ne changent pas.
@@ -135,6 +137,10 @@ impl EventKind {
                 }
             }
             EventKind::ChecksRan { task, run } => format!("Vérifications de {task} : {}", run.summary()),
+            EventKind::ProjectMapUpdated { map } => match &map.note {
+                Some(note) => format!("Carte du projet, version {} : {note}", map.version),
+                None => format!("Carte du projet, version {}", map.version),
+            },
             EventKind::ReviewSubmitted { task, review } => {
                 format!("Relecture de {task} par {} : {}", review.by, review.verdict.label().to_lowercase())
             }

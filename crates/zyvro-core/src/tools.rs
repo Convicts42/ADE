@@ -18,7 +18,7 @@ use crate::checks::Checks;
 use crate::decision::{Choice, Decision, DecisionAction, DecisionKind, Fact, Resolution};
 use crate::event::{EventKind, TaskPatch};
 use crate::ids::{DecisionId, IntentId, TaskId};
-use crate::knowledge::{Knowledge, KnowledgeKind};
+use crate::knowledge::{Knowledge, KnowledgeKind, MAP_MAX_CHARS, ProjectMap};
 use crate::review::{AgentReview, Finding, Verdict};
 use crate::state::ProjectState;
 use crate::text::fold;
@@ -40,6 +40,8 @@ pub const PROJECT_STATUS: &str = "zyvro_project_status";
 pub const COSTS: &str = "zyvro_costs";
 pub const REVIEW_SUBMIT: &str = "zyvro_review_submit";
 pub const CHECKS_SET: &str = "zyvro_checks_set";
+pub const PROJECT_MAP: &str = "zyvro_project_map";
+pub const PROJECT_MAP_UPDATE: &str = "zyvro_project_map_update";
 /// Outil de permission des sessions Claude Code (`--permission-prompt-tool`).
 /// Exécuté par le moteur, car il attend la réponse de l'humain.
 pub const PERMISSION_REQUEST: &str = "zyvro_permission_request";
@@ -237,6 +239,20 @@ pub struct ReviewSubmit {
     /// Points précis, les plus graves d’abord ; au moins un pour « changes ».
     #[serde(default)]
     pub findings: Vec<Finding>,
+}
+
+/// Lire la carte du projet.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct ProjectMapRead {}
+
+/// Réécrire la carte du projet, en entier.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ProjectMapUpdate {
+    /// La carte complète, courte (6 000 caractères au plus) : modules et où vit
+    /// quoi, fichiers clés, commandes de build et de test, conventions qui comptent.
+    pub text: String,
+    /// Ce qui change par rapport à la version précédente, en une phrase.
+    pub note: String,
 }
 
 /// Consommation des agents et limites des abonnements.
@@ -456,6 +472,20 @@ pub fn catalog() -> Vec<ToolSpec> {
             schema: schema::<PermissionRequest>,
         },
         ToolSpec {
+            name: PROJECT_MAP,
+            title: "Carte du projet",
+            description: "La carte du projet : où vivent les choses, comment on construit et teste, les conventions qui comptent. Zyvro la donne déjà au manager et aux sessions à leur lancement ; cet outil la relit.",
+            read_only: true,
+            schema: schema::<ProjectMapRead>,
+        },
+        ToolSpec {
+            name: PROJECT_MAP_UPDATE,
+            title: "Mettre à jour la carte du projet",
+            description: "Réécrit la carte du projet en entier quand elle manque, est fausse ou incomplète (nouveau module, fichier clé déplacé, nouvelle commande, convention). Courte : elle est lue à chaque lancement d’agent. Garde ce qui reste vrai, corrige le reste.",
+            read_only: false,
+            schema: schema::<ProjectMapUpdate>,
+        },
+        ToolSpec {
             name: CHECKS_SET,
             title: "Définir les vérifications",
             description: "Définit les commandes de vérification du projet (build, tests, format) que Zyvro lance lui-même sur la branche de chaque tâche avant sa relecture. Réservé à l’humain : ces commandes exécutent le code écrit par les sessions. Toutes absentes : pas de vérifications.",
@@ -563,6 +593,8 @@ pub fn execute(state: &ProjectState, actor: &Actor, tool: &str, input: Value, no
         COSTS => Ok(costs(state, args(input)?, now)),
         REVIEW_SUBMIT => review_submit(state, actor, args(input)?, now),
         CHECKS_SET => checks_set(actor, args(input)?),
+        PROJECT_MAP => Ok(project_map_read(state)),
+        PROJECT_MAP_UPDATE => project_map_update(state, actor, args(input)?, now),
         PERMISSION_REQUEST => Err(ToolError::Invalid("cet outil attend l’humain : il est exécuté par le moteur".into())),
         other => Err(ToolError::UnknownTool(other.to_owned())),
     }
@@ -650,7 +682,7 @@ fn plan_commit(state: &ProjectState, actor: &Actor, input: PlanCommit, now: u64)
                     let id: TaskId = dep.parse().map_err(|_| {
                         ToolError::Invalid(format!("« {} » dépend de « {dep} », inconnue dans ce plan", t.key))
                     })?;
-                    require(state.tasks.contains_key(&id), format!("{id} n’existe pas"))?;
+                    require(state.task_known(id), format!("{id} n’existe pas"))?;
                     id
                 }
             };
@@ -729,7 +761,7 @@ fn task_update(state: &ProjectState, actor: &Actor, input: TaskUpdate) -> Result
             let missing: Vec<String> = task
                 .depends_on
                 .iter()
-                .filter(|d| state.tasks.get(d).is_none_or(|t| !t.stage.satisfies_dependents()))
+                .filter(|d| !state.task_done(**d))
                 .map(ToString::to_string)
                 .collect();
             require(missing.is_empty(), format!("{id} attend encore {}", missing.join(", ")))?;
@@ -965,6 +997,31 @@ fn project_status(state: &ProjectState) -> Outcome {
     }))
 }
 
+fn project_map_read(state: &ProjectState) -> Outcome {
+    Outcome::read(match &state.project_map {
+        Some(map) => json!({ "text": map.text, "version": map.version, "by": map.by.label(), "at": map.at, "note": map.note }),
+        None => json!({ "text": null, "hint": "Pas encore de carte : écris-la avec zyvro_project_map_update après avoir exploré le dépôt." }),
+    })
+}
+
+fn project_map_update(state: &ProjectState, actor: &Actor, input: ProjectMapUpdate, now: u64) -> Result<Outcome, ToolError> {
+    if *actor == Actor::System {
+        return Err(ToolError::Forbidden("la carte est écrite par ceux qui connaissent le code".into()));
+    }
+    let text = input.text.trim().to_owned();
+    require(!text.is_empty(), "la carte est vide")?;
+    let chars = text.chars().count();
+    require(
+        chars <= MAP_MAX_CHARS,
+        format!("carte trop longue ({chars} caractères, {MAP_MAX_CHARS} au plus) : garde l’essentiel, elle est lue à chaque lancement d’agent"),
+    )?;
+    require(state.project_map.as_ref().is_none_or(|m| m.text != text), "la carte n’a pas changé")?;
+    let note = Some(input.note.trim().to_owned()).filter(|n| !n.is_empty());
+    let version = state.project_map.as_ref().map_or(1, |m| m.version + 1);
+    let map = ProjectMap { text, by: actor.clone(), at: now, note, version };
+    Ok(Outcome { events: vec![EventKind::ProjectMapUpdated { map }], output: json!({ "version": version }) })
+}
+
 fn checks_set(actor: &Actor, input: Checks) -> Result<Outcome, ToolError> {
     if !matches!(actor, Actor::Human | Actor::System) {
         return Err(ToolError::Forbidden("seul l’humain choisit les commandes que Zyvro exécute".into()));
@@ -1099,6 +1156,56 @@ mod tests {
         )
         .unwrap();
         s
+    }
+
+    #[test]
+    fn the_project_map_stays_short_and_versioned() {
+        let mut s = ProjectState::default();
+        assert!(run(&mut s, Actor::Manager, PROJECT_MAP, json!({})).unwrap()["text"].is_null());
+        let write = |text: &str| json!({ "text": text, "note": "première carte" });
+        assert!(matches!(run(&mut s, Actor::System, PROJECT_MAP_UPDATE, write("x")), Err(ToolError::Forbidden(_))));
+        assert!(matches!(run(&mut s, Actor::Manager, PROJECT_MAP_UPDATE, write(&"é".repeat(MAP_MAX_CHARS + 1))), Err(ToolError::Invalid(_))));
+        assert_eq!(run(&mut s, Actor::Manager, PROJECT_MAP_UPDATE, write("crates/ : le code")).unwrap()["version"], 1);
+        assert!(matches!(run(&mut s, Actor::Agent("t-1".into()), PROJECT_MAP_UPDATE, write("crates/ : le code")), Err(ToolError::Invalid(_))), "inchangée");
+        run(&mut s, Actor::Agent("t-1".into()), PROJECT_MAP_UPDATE, json!({ "text": "crates/ : le code\ndocs/ : la doc", "note": "ajout de docs/" })).unwrap();
+        let read = run(&mut s, Actor::Manager, PROJECT_MAP, json!({})).unwrap();
+        assert_eq!((read["version"].as_u64(), read["by"].as_str(), read["note"].as_str()), (Some(2), Some("t-1"), Some("ajout de docs/")));
+    }
+
+    #[test]
+    fn finished_work_leaves_memory_but_not_the_project() {
+        let mut s = planned_state();
+        let day = 86_400_000;
+        // T-1 fusionnée, avec une décision close ; T-2 attend encore T-1.
+        run(&mut s, Actor::System, TASK_UPDATE, json!({ "task": "T-1", "stage": "merged" })).unwrap();
+        run(&mut s, Actor::System, ASK_HUMAN, json!({ "kind": "review", "title": "T-1", "task": "T-1", "actions": [{ "id": "approve/T-1", "label": "Oui" }] })).unwrap();
+        run(&mut s, Actor::Human, DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "approve/T-1" })).unwrap();
+        // Une question de quota répondue : elle doit tenir toute la fenêtre.
+        run(&mut s, Actor::System, ASK_HUMAN, json!({ "kind": "quota", "title": "Limite", "actions": [{ "id": "go/claude:seven_day:1", "label": "Oui" }] })).unwrap();
+        run(&mut s, Actor::Human, DECISION_RESOLVE, json!({ "decision": "D-2", "answer": "go/claude:seven_day:1" })).unwrap();
+        let now = s.tasks[&TaskId(1)].updated_at;
+
+        assert!(!s.archive(now + day), "trop récent");
+        assert!(s.archive(now + 8 * day));
+        assert!(!s.tasks.contains_key(&TaskId(1)) && s.tasks.contains_key(&TaskId(2)));
+        assert!(!s.decisions.contains_key(&DecisionId(1)) && s.decisions.contains_key(&DecisionId(2)));
+        assert_eq!((s.archived.tasks, s.archived.decisions), (1, 1));
+        // L'intention garde une tâche vivante : elle reste.
+        assert!(s.intents.contains_key(&IntentId(1)));
+
+        // Archivée, T-1 compte toujours comme faite : T-2 n'est pas bloquée, et un
+        // nouveau plan peut en dépendre ; une tâche qui n'a jamais existé, non.
+        assert_eq!(s.effective_flag(&s.tasks[&TaskId(2)].clone()), None);
+        run(&mut s, Actor::System, TASK_UPDATE, json!({ "task": "T-2", "stage": "running" })).unwrap();
+        run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "suite" })).unwrap();
+        let plan = |dep: &str| json!({ "intent": "I-2", "tasks": [{ "key": "a", "title": "A", "brief": "", "role": "implementer", "budget": 100000, "depends_on": [dep] }] });
+        assert!(matches!(run(&mut s, Actor::Manager, PLAN_COMMIT, plan("T-99")), Err(ToolError::Invalid(_))));
+        run(&mut s, Actor::Manager, PLAN_COMMIT, plan("T-1")).unwrap();
+        // Les identifiants continuent après les archivés.
+        assert!(s.tasks.contains_key(&TaskId(3)));
+
+        assert!(s.archive(now + 50 * day), "la réponse de quota part après sa fenêtre");
+        assert!(!s.decisions.contains_key(&DecisionId(2)));
     }
 
     #[test]

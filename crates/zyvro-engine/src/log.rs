@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 use zyvro_core::ProjectState;
 use zyvro_core::event::Event;
 
+/// Tous les combien d'événements le travail terminé quitte la mémoire : pendant
+/// le rejeu, la mémoire ne monte jamais au-delà du travail vivant.
+pub const ARCHIVE_EVERY: u64 = 1_000;
+
 pub struct EventLog {
     path: PathBuf,
     writer: BufWriter<File>,
@@ -43,11 +47,16 @@ impl EventLog {
                     Ok(event) => {
                         state.apply(&event);
                         replay.events += 1;
+                        // L'horloge du rejeu est celle du journal.
+                        if replay.events.is_multiple_of(ARCHIVE_EVERY) {
+                            state.archive(event.at);
+                        }
                     }
                     Err(_) => replay.skipped += 1,
                 }
             }
         }
+        state.archive(crate::engine::now_ms());
 
         let mut file = OpenOptions::new().create(true).read(true).append(true).open(path)?;
         // Une ligne interrompue ne doit pas se coller au prochain événement.

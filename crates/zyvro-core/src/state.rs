@@ -1,10 +1,11 @@
 //! L'état d'un projet, reconstruit en rejouant son journal.
 //!
-//! Sobre en mémoire : seul l'état courant est gardé, pas l'historique. Le
-//! journal du manager ne garde en mémoire que ses dernières entrées ; le reste
-//! est sur disque.
+//! Sobre en mémoire, même au bout d'années : seul le travail vivant est
+//! gardé. Une tâche fusionnée depuis une semaine, ses décisions closes, ses
+//! relectures et ses vérifications quittent la mémoire ([`ProjectState::archive`]) ;
+//! elles restent dans le journal sur disque. Le savoir du projet, lui, reste.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use crate::actor::Actor;
 use crate::checks::{CheckRun, Checks, RUNS_KEPT};
@@ -12,12 +13,27 @@ use crate::cost::Ledger;
 use crate::decision::Decision;
 use crate::event::{Event, EventKind};
 use crate::ids::{DecisionId, IntentId, KnowledgeId, TaskId};
-use crate::knowledge::Knowledge;
+use crate::knowledge::{Knowledge, ProjectMap};
 use crate::review::AgentReview;
+use crate::decision::DecisionKind;
 use crate::work::{Flag, Intent, IntentStatus, Stage, Task};
 
 /// Nombre d'entrées du journal du manager gardées en mémoire.
 pub const JOURNAL_IN_MEMORY: usize = 200;
+const DAY_MS: u64 = 86_400_000;
+/// Le travail terminé depuis plus longtemps quitte la mémoire.
+pub const ARCHIVE_AFTER_MS: u64 = 7 * DAY_MS;
+/// Une réponse à une question de quota vaut pour toute la fenêtre de limite
+/// (jusqu'à 30 jours) : elle reste plus longtemps.
+const QUOTA_KEPT_MS: u64 = 45 * DAY_MS;
+
+/// Ce qui a quitté la mémoire (et reste dans le journal).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Archived {
+    pub intents: u64,
+    pub tasks: u64,
+    pub decisions: u64,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct JournalEntry {
@@ -45,6 +61,9 @@ pub struct ProjectState {
     pub checks: Option<Checks>,
     /// Derniers passages des vérifications, par tâche.
     pub check_runs: BTreeMap<TaskId, Vec<CheckRun>>,
+    pub archived: Archived,
+    /// La carte du projet, si un agent l'a écrite.
+    pub project_map: Option<ProjectMap>,
     last_intent: u32,
     last_task: u32,
     last_decision: u32,
@@ -138,6 +157,7 @@ impl ProjectState {
             EventKind::UsageObserved { limit } => self.costs.observe(limit),
             EventKind::ReviewSubmitted { task, review } => self.reviews.entry(*task).or_default().push(review.clone()),
             EventKind::ChecksConfigured { checks } => self.checks = Some(checks.clone()),
+            EventKind::ProjectMapUpdated { map } => self.project_map = Some(map.clone()),
             EventKind::ChecksRan { task, run } => {
                 let runs = self.check_runs.entry(*task).or_default();
                 runs.push(run.clone());
@@ -158,6 +178,71 @@ impl ProjectState {
                 self.journal.pop_front();
             }
         }
+    }
+
+    /// Une tâche qui a existé dans ce projet, en mémoire ou archivée.
+    pub fn task_known(&self, id: TaskId) -> bool {
+        self.tasks.contains_key(&id) || (1..=self.last_task).contains(&id.0)
+    }
+
+    /// Une dépendance satisfaite : approuvée, fusionnée, ou archivée (seul le
+    /// travail fusionné est archivé).
+    pub fn task_done(&self, id: TaskId) -> bool {
+        match self.tasks.get(&id) {
+            Some(t) => t.stage.satisfies_dependents(),
+            None => self.task_known(id),
+        }
+    }
+
+    /// Fait quitter la mémoire au travail terminé depuis plus d'une semaine à
+    /// `now` : tâches fusionnées (ou d'intentions abandonnées) sans décision
+    /// ouverte, leurs décisions closes, relectures et vérifications ; puis les
+    /// intentions closes dont plus aucune tâche n'est en mémoire. Le journal
+    /// garde tout. Renvoie vrai si quelque chose a été archivé.
+    pub fn archive(&mut self, now: u64) -> bool {
+        let old = |at: u64| at.saturating_add(ARCHIVE_AFTER_MS) <= now;
+        let dropped: HashSet<IntentId> =
+            self.intents.values().filter(|i| i.status == IntentStatus::Dropped).map(|i| i.id).collect();
+        let waiting: HashSet<TaskId> = self.open_decisions().filter_map(|d| d.task).collect();
+        let tasks: Vec<TaskId> = self
+            .tasks
+            .values()
+            .filter(|t| old(t.updated_at) && !waiting.contains(&t.id))
+            .filter(|t| {
+                t.stage == Stage::Merged
+                    || (dropped.contains(&t.intent) && !matches!(t.stage, Stage::Running | Stage::Verifying))
+            })
+            .map(|t| t.id)
+            .collect();
+        for id in &tasks {
+            self.tasks.remove(id);
+            self.reviews.remove(id);
+            self.check_runs.remove(id);
+            self.costs.tasks.remove(id);
+        }
+        let before = self.decisions.len();
+        let live = &self.tasks;
+        self.decisions.retain(|_, d| {
+            let Some(r) = &d.resolution else { return true };
+            let kept = if d.kind == DecisionKind::Quota { QUOTA_KEPT_MS } else { ARCHIVE_AFTER_MS };
+            let recent = r.at.saturating_add(kept) > now;
+            recent || d.task.is_some_and(|t| live.contains_key(&t))
+        });
+        let decisions = (before - self.decisions.len()) as u64;
+        let intents: Vec<IntentId> = self
+            .intents
+            .values()
+            .filter(|i| matches!(i.status, IntentStatus::Done | IntentStatus::Dropped) && old(i.created_at))
+            .filter(|i| i.tasks.iter().all(|t| !self.tasks.contains_key(t)))
+            .map(|i| i.id)
+            .collect();
+        for id in &intents {
+            self.intents.remove(id);
+        }
+        self.archived.tasks += tasks.len() as u64;
+        self.archived.decisions += decisions;
+        self.archived.intents += intents.len() as u64;
+        !(tasks.is_empty() && decisions == 0 && intents.is_empty())
     }
 
     pub fn open_decisions(&self) -> impl Iterator<Item = &Decision> {
@@ -184,7 +269,7 @@ impl ProjectState {
                 && task
                     .depends_on
                     .iter()
-                    .any(|dep| self.tasks.get(dep).is_none_or(|d| !d.stage.satisfies_dependents()));
+                    .any(|dep| !self.task_done(*dep));
             blocked.then_some(Flag::Blocked)
         })
     }

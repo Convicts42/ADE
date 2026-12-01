@@ -26,7 +26,8 @@ cargo test --workspace
 1. **Tu donnes une intention** (Ctrl N).
 2. **Le manager** (Codex CLI, sur ton forfait ChatGPT) la découpe en tâches avec
    `zyvro_plan_commit` : brief, rôle, budget en jetons, dépendances. Il tourne en lecture seule
-   et s'arrête dès le plan engagé.
+   et s'arrête dès le plan engagé. Il part de la **carte du projet** (voir plus bas) et n'explore
+   le dépôt que pour ce qu'elle ne couvre pas.
 3. **Les sessions** (Claude Code) prennent les tâches prêtes dont les dépendances sont
    satisfaites, chacune dans son worktree Git (`.zyvro/worktrees/T-n`, branche `zyvro/T-n`).
    Elles rendent compte par les outils Zyvro, enregistrent ce qu'elles apprennent dans le savoir,
@@ -137,9 +138,30 @@ visible. Rien n'est réécrit : l'état se reconstruit en rejouant le fichier. U
 par un arrêt brutal est ignorée sans abîmer la suite. Un verrou empêche deux instances d'écrire
 dans le même projet. Zyvro y consigne aussi ce qu'il constate lui-même, hors de tout outil : la
 consommation de chaque lancement d'agent et les limites rapportées par les abonnements. En
-mémoire, il n'en garde que des totaux par jour et par tâche et les 200 derniers lancements. Les sorties complètes des agents vont dans `.zyvro/logs/`, jamais en
-mémoire ni dans le contexte d'un agent. `.zyvro/` est exclu de Git localement
-(`.git/info/exclude`), sans toucher au `.gitignore` du projet.
+mémoire, il n'en garde que des totaux par jour et par tâche et les 200 derniers lancements. Les
+sorties complètes des agents vont dans `.zyvro/logs/`, jamais en mémoire ni dans le contexte
+d'un agent. `.zyvro/` est exclu de Git localement (`.git/info/exclude`), sans toucher au
+`.gitignore` du projet.
+
+**Au long cours.** Le travail terminé quitte la mémoire au bout d'une semaine : tâche fusionnée
+(ou d'une intention abandonnée) sans décision ouverte, ses décisions closes, ses relectures et
+vérifications, puis l'intention close dont plus aucune tâche n'est en mémoire. Il reste dans le
+journal ; une tâche archivée compte toujours comme faite pour ses dépendances, et les numéros
+continuent après elle. Les réponses aux questions de quota restent le temps de leur fenêtre, et le
+savoir du projet reste entier. L'archivage se fait aussi pendant le rejeu, tous les 1 000
+événements : la mémoire ne monte jamais au-delà du travail vivant.
+
+Mesuré sur un journal fabriqué de deux ans de travail intensif (15 000 tâches passées chacune par
+session, permission, vérifications, relecture, revue et fusion ; 287 000 événements, 107 Mo) :
+ouverture en 0,46 s, **+4 Mo** de mémoire au lieu de +88 Mo sans archivage. Le banc d'essai :
+`cargo run --release -p zyvro-engine --example journal_bench -- <dossier> [tâches]`.
+
+**La carte du projet.** Un texte court (6 000 caractères au plus) qui dit où vivent les choses,
+comment on construit et teste, et les conventions qui comptent. Zyvro la donne d'office au manager
+et à chaque session ; le manager l'écrit après sa première exploration, et les agents la
+réécrivent quand leur travail la rend fausse (`zyvro_project_map_update`, versionnée). Essayé sur
+le dépôt de Zyvro : la première intention (sans carte) a coûté au manager 40 k jetons hors cache
+et 3 commandes d'exploration, la suivante (avec carte) 31 k et 2 commandes ciblées.
 
 ### Les outils : la même surface pour l'humain et les agents
 
@@ -160,6 +182,7 @@ entrée typée dont le schéma JSON est publié aux agents.
 | `zyvro_costs`             | tous                     | Jetons consommés (jour, 7 et 30 jours, par tâche) et limites des abonnements |
 | `zyvro_review_submit`     | relecteur (jamais l'auteur) | Rend la relecture croisée demandée : verdict, résumé, points précis |
 | `zyvro_checks_set`        | humain, Zyvro sur ton accord | Commandes de vérification du projet (build, tests, format) |
+| `zyvro_project_map` / `_update` | tous (lecture) ; agents, humain (écriture) | La carte du projet, lue et réécrite en entier |
 | `zyvro_tasks_list`, `zyvro_intents_list`, `zyvro_decision_get`, `zyvro_project_status` | tous | Lecture |
 
 Le serveur MCP écoute sur `127.0.0.1` (port choisi par le système). Chaque agent reçoit un jeton
@@ -212,7 +235,9 @@ agent à la main ; `zyvro-serve` fait de même sans interface.
   la décision en cours avec ses touches (A, C, F ; Échap pour revenir).
 - **Agents** : ceux qui travaillent (manager, sessions, relecteurs ; jetons, cible, depuis quand),
   puis le journal du manager.
-- **Savoir** : décisions de l'humain, conventions, faits, leçons.
+- **Savoir** : la carte du projet en tête (version, auteur, dernier changement), puis les
+  décisions de l'humain, conventions, faits, leçons.
+- Les **Réglages** disent aussi combien de travail terminé a été archivé.
 - **Réglages** : projet, serveur MCP, façon dont les agents sont lancés, et les vérifications du
   projet à modifier (un champ par commande ; Entrée enregistre, Échap quitte le champ ; « Proposer
   d'après le dépôt » remplit les champs sans enregistrer). Pendant la saisie, les raccourcis à
@@ -238,3 +263,6 @@ agent à la main ; `zyvro-serve` fait de même sans interface.
 
 1. Mesurer la RAM d'une session au travail (et pas seulement au repos) pour régler le plafond,
    une fois la limite Claude de la semaine réinitialisée.
+2. Un instantané de l'état quand le journal deviendra vraiment gros : à deux ans de travail
+   intensif l'ouverture prend 0,46 s, elle en prendrait environ 2,5 à dix ans.
+3. Montrer l'historique archivé (lu depuis le journal sur disque) à qui veut remonter le temps.
