@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::actor::Actor;
-use crate::ids::{DecisionId, TaskId};
+use crate::ids::{DecisionId, IntentId, TaskId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -27,9 +27,17 @@ pub enum DecisionKind {
     Budget,
     /// Échec répété.
     Fail,
-    /// Seuil d'usage d'un abonnement.
+    /// Seuil d'usage d'un abonnement (ancien : remplacé par un réglage).
     Quota,
+    /// Un plan proposé par le manager, à lancer.
+    Plan,
+    /// Une intention livrée, à valider.
+    Delivery,
 }
+
+/// Réponse à une permission shell : la commande est ajoutée aux réglages du
+/// projet, et les sessions la lancent ensuite sans demander.
+pub const ALWAYS: &str = "always";
 
 impl DecisionKind {
     pub fn label(self) -> &'static str {
@@ -43,6 +51,8 @@ impl DecisionKind {
             DecisionKind::Budget => "Budget dépassé",
             DecisionKind::Fail => "Échec répété",
             DecisionKind::Quota => "Usage Claude",
+            DecisionKind::Plan => "Plan à lancer",
+            DecisionKind::Delivery => "Livraison",
         }
     }
 
@@ -54,7 +64,13 @@ impl DecisionKind {
     pub fn default_actions(self) -> Vec<DecisionAction> {
         let a = DecisionAction::new;
         match self {
-            DecisionKind::PermShell | DecisionKind::PermEdit | DecisionKind::PermWeb => vec![
+            DecisionKind::PermShell => vec![
+                a("once", "Autoriser une fois", Some("A"), Variant::Primary),
+                a("session", "Pour la session", Some("S"), Variant::Secondary),
+                a(ALWAYS, "Toujours dans ce projet", Some("T"), Variant::Secondary),
+                a("deny", "Refuser", Some("R"), Variant::Danger),
+            ],
+            DecisionKind::PermEdit | DecisionKind::PermWeb => vec![
                 a("once", "Autoriser une fois", Some("A"), Variant::Primary),
                 a("session", "Pour la session", Some("S"), Variant::Secondary),
                 a("deny", "Refuser", Some("R"), Variant::Danger),
@@ -79,8 +95,9 @@ impl DecisionKind {
                 a("accept", "Accepter la proposition", Some("B"), Variant::Primary),
                 a("ignore", "Ignorer", Some("L"), Variant::Ghost),
             ],
-            // Une question doit proposer ses propres réponses.
-            DecisionKind::Question => Vec::new(),
+            // Une question propose ses propres réponses ; plan et livraison
+            // reçoivent celles de Zyvro.
+            DecisionKind::Question | DecisionKind::Plan | DecisionKind::Delivery => Vec::new(),
         }
     }
 }
@@ -153,6 +170,9 @@ pub struct Decision {
     pub body: Option<String>,
     #[serde(default)]
     pub task: Option<TaskId>,
+    /// L'intention dont la décision fait partie (déduite de la tâche).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<IntentId>,
     pub requested_by: Actor,
     #[serde(default)]
     pub facts: Vec<Fact>,

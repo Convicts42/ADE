@@ -126,6 +126,11 @@ pub struct Checks {
     /// Vérifier le format ou le lint (« cargo fmt --check »).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// Après chaque fusion, sur la branche principale, dans le dossier du
+    /// projet (« cargo xtask gate --workspace ») ; `{packages}` y désigne les
+    /// crates que la fusion a touchées.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_merge: Option<String>,
 }
 
 impl Checks {
@@ -149,7 +154,7 @@ impl Checks {
     /// Sans espaces superflus ; une commande vide n'en est pas une.
     pub fn normalized(self) -> Self {
         let clean = |c: Option<String>| c.map(|c| c.trim().to_owned()).filter(|c| !c.is_empty());
-        Self { build: clean(self.build), tests: clean(self.tests), format: clean(self.format) }
+        Self { build: clean(self.build), tests: clean(self.tests), format: clean(self.format), after_merge: clean(self.after_merge) }
     }
 }
 
@@ -244,6 +249,40 @@ impl CheckRun {
     }
 }
 
+/// La vérification de la branche principale après la fusion d'une tâche.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MainCheck {
+    pub task: crate::ids::TaskId,
+    /// La branche qui a reçu la fusion.
+    pub into: String,
+    /// Le passage, sur le commit de fusion (une seule commande, barrière « fusion »).
+    pub run: CheckRun,
+    /// Le commit qui a annulé la fusion, si l'humain l'a demandé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverted_by: Option<String>,
+}
+
+impl MainCheck {
+    /// Ce que la session reçoit si la fusion est annulée.
+    pub fn feedback(&self) -> String {
+        let into = &self.into;
+        let merge = &self.run.commit[..self.run.commit.len().min(7)];
+        let revert = self.reverted_by.as_deref().unwrap_or("?");
+        // Après l'annulation d'une fusion, refusionner la branche ne ramène pas
+        // ce qui a été annulé : il faut annuler l'annulation sur la branche.
+        let mut text = format!(
+            "après la fusion de ta branche dans {into} (commit {merge}), la vérification de {into} échoue ; la fusion a été annulée (commit {revert}). Sur ta branche : intègre {into} (git merge {into}), puis rétablis ton travail annulé (git revert --no-edit {revert}), corrige ce qui casse, vérifie, committe, puis repasse en review."
+        );
+        for r in self.run.results.iter().filter(|r| matches!(r.status, CheckStatus::Failed | CheckStatus::TimedOut)) {
+            text.push_str(&format!("\n\n`{}` : {}.", r.command, r.status.label()));
+            if !r.output.trim().is_empty() {
+                text.push_str(&format!(" Fin de la sortie :\n```\n{}\n```", r.output.trim_end()));
+            }
+        }
+        text
+    }
+}
+
 /// Garde la fin d'une sortie, sur une limite de caractère.
 pub fn tail(output: &str) -> String {
     if output.len() <= OUTPUT_TAIL {
@@ -263,6 +302,7 @@ pub fn detect(read: impl Fn(&str) -> Option<String>) -> Checks {
             build: Some(format!("cargo build{scoped}")),
             tests: Some(format!("cargo test{scoped}")),
             format: Some(format!("cargo fmt --check{scoped}")),
+..Default::default()
         };
     }
     if let Some(package) = read("package.json") {
@@ -286,10 +326,11 @@ pub fn detect(read: impl Fn(&str) -> Option<String>) -> Checks {
             build: has("build").then(|| format!("{pm} run build")),
             tests: has("test").then(|| format!("{pm} test")),
             format,
+            after_merge: None,
         };
     }
     if read("go.mod").is_some() {
-        return Checks { build: Some("go build ./...".into()), tests: Some("go test ./...".into()), format: None };
+        return Checks { build: Some("go build ./...".into()), tests: Some("go test ./...".into()), format: None, after_merge: None };
     }
     let pyproject = read("pyproject.toml").unwrap_or_default();
     let pytest = pyproject.contains("pytest") || read("pytest.ini").is_some() || read("conftest.py").is_some();
@@ -298,6 +339,7 @@ pub fn detect(read: impl Fn(&str) -> Option<String>) -> Checks {
             build: None,
             tests: pytest.then(|| "python -m pytest -q".into()),
             format: pyproject.contains("[tool.ruff").then(|| "ruff check .".into()),
+..Default::default()
         };
     }
     Checks::default()
@@ -320,7 +362,7 @@ mod tests {
         assert_eq!(workspace.tests.as_deref(), Some("cargo test {packages}"));
 
         let node = detect(repo(&[("package.json", r#"{"scripts":{"test":"node test.js","lint":"eslint ."}}"#), ("pnpm-lock.yaml", "")]));
-        assert_eq!(node, Checks { build: None, tests: Some("pnpm test".into()), format: Some("pnpm run lint".into()) });
+        assert_eq!(node, Checks { build: None, tests: Some("pnpm test".into()), format: Some("pnpm run lint".into()), after_merge: None });
 
         // Le test par défaut de « npm init » n'est pas un test.
         let placeholder = detect(repo(&[("package.json", r#"{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}"#)]));
@@ -383,6 +425,9 @@ mod tests {
         let long = format!("{}é fin", "x".repeat(10_000));
         let t = tail(&long);
         assert!(t.starts_with('…') && t.ends_with("é fin") && t.len() <= OUTPUT_TAIL + 4);
-        assert_eq!(Checks { build: Some("  ".into()), tests: Some(" cargo test ".into()), format: None }.normalized().commands(), vec![(GateKind::Tests, "cargo test")]);
+        let messy = Checks { build: Some("  ".into()), tests: Some(" cargo test ".into()), format: None, after_merge: Some(" cargo xtask gate --workspace ".into()) };
+        let clean = messy.normalized();
+        assert_eq!(clean.commands(), vec![(GateKind::Tests, "cargo test")], "après fusion n'est pas une vérification de branche");
+        assert_eq!(clean.after_merge.as_deref(), Some("cargo xtask gate --workspace"));
     }
 }

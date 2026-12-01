@@ -8,15 +8,16 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use crate::actor::Actor;
-use crate::checks::{CheckRun, Checks, RUNS_KEPT};
+use crate::checks::{CheckRun, Checks, MainCheck, RUNS_KEPT};
 use crate::cost::Ledger;
 use crate::decision::Decision;
 use crate::event::{Event, EventKind};
 use crate::ids::{DecisionId, IntentId, KnowledgeId, TaskId};
 use crate::knowledge::{Knowledge, ProjectMap};
+use crate::policy::Policy;
 use crate::review::AgentReview;
 use crate::decision::DecisionKind;
-use crate::work::{Flag, Intent, IntentStatus, Stage, Task};
+use crate::work::{Flag, Intent, IntentStatus, Message, Stage, Task};
 
 /// Nombre d'entrées du journal du manager gardées en mémoire.
 pub const JOURNAL_IN_MEMORY: usize = 200;
@@ -26,6 +27,15 @@ pub const ARCHIVE_AFTER_MS: u64 = 7 * DAY_MS;
 /// Une réponse à une question de quota vaut pour toute la fenêtre de limite
 /// (jusqu'à 30 jours) : elle reste plus longtemps.
 const QUOTA_KEPT_MS: u64 = 45 * DAY_MS;
+
+/// Ce que Zyvro a fait seul, gardé pour le fil « Atelier ».
+pub const NOTICES_KEPT: usize = 50;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    pub at: u64,
+    pub text: String,
+}
 
 /// Ce qui a quitté la mémoire (et reste dans le journal).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,9 +71,15 @@ pub struct ProjectState {
     pub checks: Option<Checks>,
     /// Derniers passages des vérifications, par tâche.
     pub check_runs: BTreeMap<TaskId, Vec<CheckRun>>,
+    /// La dernière vérification de la branche principale après une fusion.
+    pub main_check: Option<MainCheck>,
     pub archived: Archived,
     /// La carte du projet, si un agent l'a écrite.
     pub project_map: Option<ProjectMap>,
+    /// Ce que Zyvro fait seul, et jusqu'où.
+    pub policy: Policy,
+    /// Ce que Zyvro a fait seul, les plus récents à la fin.
+    pub notices: VecDeque<Notice>,
     last_intent: u32,
     last_task: u32,
     last_decision: u32,
@@ -94,21 +110,57 @@ impl ProjectState {
         match &event.kind {
             EventKind::IntentSubmitted { intent } => {
                 self.last_intent = self.last_intent.max(intent.id.0);
-                self.intents.insert(intent.id, intent.clone());
+                let mut intent = intent.clone();
+                // Les journaux d'avant le fil : l'intention en est le premier message.
+                if intent.messages.is_empty() {
+                    intent.messages.push(Message { from: intent.author.clone(), text: intent.text.clone(), at: intent.created_at });
+                }
+                self.intents.insert(intent.id, intent);
+            }
+            EventKind::IntentMessage { intent, message } => {
+                if let Some(i) = self.intents.get_mut(intent) {
+                    i.messages.push(message.clone());
+                }
+            }
+            EventKind::IntentRead { intent, upto } => {
+                if let Some(i) = self.intents.get_mut(intent) {
+                    i.manager_read = (*upto).min(i.messages.len());
+                }
+            }
+            EventKind::PolicyChanged { policy } => self.policy = policy.clone(),
+            EventKind::Notice { text } => {
+                self.notices.push_back(Notice { at: event.at, text: text.clone() });
+                while self.notices.len() > NOTICES_KEPT {
+                    self.notices.pop_front();
+                }
             }
             EventKind::IntentStatusChanged { intent, status } => {
                 if let Some(i) = self.intents.get_mut(intent) {
                     i.status = *status;
                 }
             }
-            EventKind::PlanCommitted { intent, tasks } => {
+            EventKind::PlanCommitted { intent, tasks, proposed, replaces } => {
+                // Seules des tâches encore proposées peuvent être remplacées.
+                let replaced: Vec<TaskId> =
+                    replaces.iter().copied().filter(|id| self.tasks.get(id).is_some_and(|t| t.stage == Stage::Draft)).collect();
+                for id in &replaced {
+                    self.tasks.remove(id);
+                }
                 for task in tasks {
                     self.last_task = self.last_task.max(task.id.0);
                     self.tasks.insert(task.id, task.clone());
                 }
                 if let Some(i) = self.intents.get_mut(intent) {
-                    i.status = IntentStatus::Planned;
+                    i.tasks.retain(|t| !replaced.contains(t));
                     i.tasks.extend(tasks.iter().map(|t| t.id));
+                    // Un plan d'avant le fil a répondu à tout ce qui précédait.
+                    if !*proposed {
+                        i.manager_read = i.messages.len();
+                    }
+                    i.status = match (*proposed, i.status) {
+                        (true, IntentStatus::Open | IntentStatus::Proposed) => IntentStatus::Proposed,
+                        _ => IntentStatus::Planned,
+                    };
                 }
             }
             EventKind::TaskUpdated { task, patch } => {
@@ -136,6 +188,10 @@ impl ProjectState {
                     }
                     if let Some(activity) = &patch.activity {
                         t.activity = Some(activity.clone());
+                        // Passer en revue, c'est rendre compte : ce résumé reste.
+                        if patch.stage == Some(Stage::Review) && event.actor != Actor::System {
+                            t.summary = Some(activity.clone());
+                        }
                     }
                     t.updated_at = event.at;
                 }
@@ -177,6 +233,7 @@ impl ProjectState {
             EventKind::UsageObserved { limit } => self.costs.observe(limit),
             EventKind::ReviewSubmitted { task, review } => self.reviews.entry(*task).or_default().push(review.clone()),
             EventKind::ChecksConfigured { checks } => self.checks = Some(checks.clone()),
+            EventKind::MainChecked { check } => self.main_check = Some(check.clone()),
             EventKind::ProjectMapUpdated { map } => self.project_map = Some(map.clone()),
             EventKind::ChecksRan { task, run } => {
                 let runs = self.check_runs.entry(*task).or_default();
@@ -265,12 +322,22 @@ impl ProjectState {
         !(tasks.is_empty() && decisions == 0 && intents.is_empty())
     }
 
+    /// L'intention d'une décision : la sienne, sinon celle de sa tâche.
+    pub fn intent_of(&self, decision: &Decision) -> Option<IntentId> {
+        decision.intent.or_else(|| decision.task.and_then(|t| self.tasks.get(&t)).map(|t| t.intent))
+    }
+
     pub fn open_decisions(&self) -> impl Iterator<Item = &Decision> {
         self.decisions.values().filter(|d| d.is_open())
     }
 
     pub fn waiting_count(&self) -> u32 {
         self.open_decisions().count() as u32
+    }
+
+    /// Les tâches proposées d'une intention, pas encore lancées.
+    pub fn proposed_tasks(&self, intent: crate::ids::IntentId) -> Vec<&Task> {
+        self.tasks.values().filter(|t| t.intent == intent && t.stage == Stage::Draft).collect()
     }
 
     /// Intentions qui attendent d'être découpées.

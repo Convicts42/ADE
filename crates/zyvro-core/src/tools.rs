@@ -15,19 +15,23 @@ use serde_json::{Value, json};
 
 use crate::actor::Actor;
 use crate::checks::Checks;
-use crate::decision::{Choice, Decision, DecisionAction, DecisionKind, Fact, Resolution};
+use crate::decision::{ALWAYS, Choice, Decision, DecisionAction, DecisionKind, Fact, Resolution};
 use crate::event::{EventKind, TaskPatch};
 use crate::ids::{DecisionId, IntentId, KnowledgeId, TaskId};
 use crate::knowledge::{self as kn, Knowledge, KnowledgeKind, MAP_MAX_CHARS, ProjectMap, Retirement};
+use crate::policy::allowable_prefix;
 use crate::review::{AgentReview, Finding, Verdict};
 use crate::state::ProjectState;
 
-use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Lane, Role, Stage, Task};
+use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Lane, Message, Role, Stage, Task};
 
 pub const INTENT_SUBMIT: &str = "zyvro_intent_submit";
 pub const INTENTS_LIST: &str = "zyvro_intents_list";
 pub const INTENT_UPDATE: &str = "zyvro_intent_update";
+pub const INTENT_MESSAGE: &str = "zyvro_intent_message";
+pub const POLICY_SET: &str = "zyvro_policy_set";
 pub const PLAN_COMMIT: &str = "zyvro_plan_commit";
+pub const PLAN_LAUNCH: &str = "zyvro_plan_launch";
 pub const TASK_UPDATE: &str = "zyvro_task_update";
 pub const TASKS_LIST: &str = "zyvro_tasks_list";
 pub const ASK_HUMAN: &str = "zyvro_ask_human";
@@ -82,6 +86,28 @@ pub struct IntentUpdate {
     pub status: IntentStatus,
 }
 
+/// Écrire dans le fil d'une intention.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct IntentMessageInput {
+    /// L'intention (« I-3 »).
+    pub intent: String,
+    pub text: String,
+}
+
+/// Changer les réglages du projet ; les champs absents ne changent pas.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct PolicySet {
+    /// Les tâches vérifiées et approuvées par la relecture croisée fusionnent seules.
+    #[serde(default)]
+    pub auto_merge: Option<bool>,
+    /// Usage d'un abonnement (en %, de 50 à 100) à partir duquel Zyvro ne lance plus d'agent dessus.
+    #[serde(default)]
+    pub pause_at: Option<u8>,
+    /// Débuts de commandes que les sessions lancent sans demander ; remplace la liste.
+    #[serde(default)]
+    pub allowed_commands: Option<Vec<String>>,
+}
+
 /// Une tâche proposée dans un plan.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PlannedTask {
@@ -103,12 +129,19 @@ pub struct PlannedTask {
     pub depends_on: Vec<String>,
 }
 
-/// Engager le découpage d'une intention en tâches (réservé au manager).
+/// Proposer le découpage d'une intention en tâches (réservé au manager).
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PlanCommit {
     /// L'intention découpée (« I-3 »).
     pub intent: String,
     pub tasks: Vec<PlannedTask>,
+}
+
+/// Lancer les tâches proposées d'une intention (réservé à l'humain).
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PlanLaunch {
+    /// L'intention (« I-3 »).
+    pub intent: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -171,6 +204,9 @@ pub struct AskHuman {
     /// Tâche concernée (« T-12 »).
     #[serde(default)]
     pub task: Option<String>,
+    /// Intention concernée (« I-3 »), quand la décision ne porte pas sur une tâche.
+    #[serde(default)]
+    pub intent: Option<String>,
     /// Pourquoi, quoi, quel risque.
     #[serde(default)]
     pub facts: Vec<Fact>,
@@ -384,7 +420,7 @@ impl PermissionRequest {
     /// (actions par défaut des permissions : « once », « session », « deny »).
     pub fn reply(&self, answer: &str, note: Option<&str>) -> Value {
         match answer {
-            "once" | "session" => json!({ "behavior": "allow", "updatedInput": self.input }),
+            "once" | "session" | ALWAYS => json!({ "behavior": "allow", "updatedInput": self.input }),
             _ => json!({
                 "behavior": "deny",
                 "message": match note {
@@ -444,11 +480,32 @@ pub fn catalog() -> Vec<ToolSpec> {
             schema: schema::<IntentUpdate>,
         },
         ToolSpec {
+            name: INTENT_MESSAGE,
+            title: "Écrire dans le fil d’une intention",
+            description: "Ajoute un message au fil d’une intention. Un message de l’humain est remis au manager, qui répond dans le fil et peut ajuster le plan.",
+            read_only: false,
+            schema: schema::<IntentMessageInput>,
+        },
+        ToolSpec {
+            name: POLICY_SET,
+            title: "Changer les réglages du projet",
+            description: "Réservé à l’humain. Fusion automatique des tâches vertes, seuil d’usage où Zyvro s’arrête de lancer des agents, commandes que les sessions lancent sans demander.",
+            read_only: false,
+            schema: schema::<PolicySet>,
+        },
+        ToolSpec {
             name: PLAN_COMMIT,
-            title: "Engager un plan",
-            description: "Réservé au manager. Découpe une intention en tâches avec leurs dépendances, rôles, voies et budgets. Les tâches sont créées prêtes ; celles dont une dépendance n’est pas approuvée apparaissent bloquées.",
+            title: "Proposer un plan",
+            description: "Réservé au manager. Propose le découpage d’une intention en tâches avec leurs dépendances, rôles, voies et budgets. L’humain lance le plan ; jusque-là, un nouveau plan remplace les tâches proposées. Sur une intention déjà lancée, les tâches s’ajoutent et sont proposées à leur tour.",
             read_only: false,
             schema: schema::<PlanCommit>,
+        },
+        ToolSpec {
+            name: PLAN_LAUNCH,
+            title: "Lancer un plan",
+            description: "Réservé à l’humain. Lance les tâches proposées d’une intention : les sessions peuvent les prendre.",
+            read_only: false,
+            schema: schema::<PlanLaunch>,
         },
         ToolSpec {
             name: TASK_UPDATE,
@@ -467,7 +524,7 @@ pub fn catalog() -> Vec<ToolSpec> {
         ToolSpec {
             name: ASK_HUMAN,
             title: "Demander une décision à l’humain",
-            description: "Crée une décision dans « Needs you ». À n’utiliser que si la décision revient vraiment à l’humain. Donne pourquoi, quoi et le risque ; pour une question, propose au moins deux réponses et marque celle que tu recommandes. Renvoie tout de suite l’identifiant : appelle ensuite zyvro_decision_wait.",
+            description: "Crée une décision pour l’humain, dans le fil de son intention (celle de la tâche, ou intent) ou, sans intention, dans l’Atelier. À n’utiliser que si la décision revient vraiment à l’humain. Donne pourquoi, quoi et le risque ; pour une question, propose au moins deux réponses et marque celle que tu recommandes. Renvoie tout de suite l’identifiant : une session appelle ensuite zyvro_decision_wait ; le manager termine son tour (la réponse arrive dans le fil).",
             read_only: false,
             schema: schema::<AskHuman>,
         },
@@ -629,7 +686,10 @@ pub fn execute(state: &ProjectState, actor: &Actor, tool: &str, input: Value, no
         INTENT_SUBMIT => intent_submit(state, actor, args(input)?, now),
         INTENTS_LIST => Ok(intents_list(state, args(input)?)),
         INTENT_UPDATE => intent_update(state, actor, args(input)?),
+        INTENT_MESSAGE => intent_message(state, actor, args(input)?, now),
+        POLICY_SET => policy_set(state, actor, args(input)?),
         PLAN_COMMIT => plan_commit(state, actor, args(input)?, now),
+        PLAN_LAUNCH => plan_launch(state, actor, args(input)?),
         TASK_UPDATE => task_update(state, actor, args(input)?),
         TASKS_LIST => tasks_list(state, args(input)?),
         ASK_HUMAN => ask_human(state, actor, args(input)?, now),
@@ -665,7 +725,17 @@ fn intent_submit(state: &ProjectState, actor: &Actor, input: IntentSubmit, now: 
     let text = input.text.trim().to_owned();
     require(!text.is_empty(), "l’intention est vide")?;
     let id = state.next_intent_id();
-    let intent = Intent { id, text, author: actor.clone(), status: IntentStatus::Open, created_at: now, tasks: Vec::new() };
+    let first = Message { from: actor.clone(), text: text.clone(), at: now };
+    let intent = Intent {
+        id,
+        text,
+        author: actor.clone(),
+        status: IntentStatus::Open,
+        created_at: now,
+        tasks: Vec::new(),
+        messages: vec![first],
+        manager_read: 0,
+    };
     Ok(Outcome {
         events: vec![EventKind::IntentSubmitted { intent }],
         output: json!({ "intent": id, "status": "open" }),
@@ -677,7 +747,7 @@ fn intents_list(state: &ProjectState, input: IntentsList) -> Outcome {
         .intents
         .values()
         .filter(|i| input.status.is_none_or(|s| s == i.status))
-        .map(|i| json!({ "id": i.id, "text": i.text, "status": i.status, "tasks": i.tasks }))
+        .map(|i| json!({ "id": i.id, "text": i.text, "status": i.status, "tasks": i.tasks, "messages": i.messages.len() }))
         .collect();
     Outcome::read(json!({ "intents": rows }))
 }
@@ -695,16 +765,51 @@ fn intent_update(state: &ProjectState, actor: &Actor, input: IntentUpdate) -> Re
     })
 }
 
+fn intent_message(state: &ProjectState, actor: &Actor, input: IntentMessageInput, now: u64) -> Result<Outcome, ToolError> {
+    if !matches!(actor, Actor::Human | Actor::Manager | Actor::System) {
+        return Err(ToolError::Forbidden("le fil d’une intention est celui de l’humain et du manager".into()));
+    }
+    let id: IntentId = parse_id(&input.intent)?;
+    let intent = state.intents.get(&id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
+    require(intent.status != IntentStatus::Dropped, format!("{id} est abandonnée"))?;
+    let text = input.text.trim().to_owned();
+    require(!text.is_empty(), "le message est vide")?;
+    let message = Message { from: actor.clone(), text, at: now };
+    Ok(Outcome {
+        events: vec![EventKind::IntentMessage { intent: id, message }],
+        output: json!({ "intent": id, "messages": intent.messages.len() + 1 }),
+    })
+}
+
+fn policy_set(state: &ProjectState, actor: &Actor, input: PolicySet) -> Result<Outcome, ToolError> {
+    if !matches!(actor, Actor::Human | Actor::System) {
+        return Err(ToolError::Forbidden("les réglages du projet reviennent à l’humain".into()));
+    }
+    let mut policy = state.policy.clone();
+    if let Some(auto) = input.auto_merge {
+        policy.auto_merge = auto;
+    }
+    if let Some(pause) = input.pause_at {
+        policy.pause_at = pause;
+    }
+    if let Some(commands) = input.allowed_commands {
+        policy.allowed_commands = commands;
+    }
+    let policy = policy.normalized();
+    require(policy != state.policy, "ces réglages sont déjà en place")?;
+    let output = serde_json::to_value(&policy).unwrap_or(Value::Null);
+    Ok(Outcome { events: vec![EventKind::PolicyChanged { policy }], output })
+}
+
 fn plan_commit(state: &ProjectState, actor: &Actor, input: PlanCommit, now: u64) -> Result<Outcome, ToolError> {
     if *actor != Actor::Manager {
         return Err(ToolError::Forbidden("seul le manager engage un plan".into()));
     }
     let intent_id: IntentId = parse_id(&input.intent)?;
     let intent = state.intents.get(&intent_id).ok_or_else(|| ToolError::NotFound(intent_id.to_string()))?;
-    require(
-        matches!(intent.status, IntentStatus::Open | IntentStatus::Planned),
-        format!("{intent_id} est close"),
-    )?;
+    require(intent.status != IntentStatus::Dropped, format!("{intent_id} est abandonnée"))?;
+    // Le nouveau plan remplace les tâches encore proposées de cette intention.
+    let replaces: Vec<TaskId> = state.proposed_tasks(intent_id).iter().map(|t| t.id).collect();
     require(!input.tasks.is_empty(), "le plan ne contient aucune tâche")?;
     require(input.tasks.len() <= MAX_PLAN_TASKS, format!("au plus {MAX_PLAN_TASKS} tâches par plan"))?;
 
@@ -741,6 +846,7 @@ fn plan_commit(state: &ProjectState, actor: &Actor, input: PlanCommit, now: u64)
                         ToolError::Invalid(format!("« {} » dépend de « {dep} », inconnue dans ce plan", t.key))
                     })?;
                     require(state.task_known(id), format!("{id} n’existe pas"))?;
+                    require(!replaces.contains(&id), format!("{id} est remplacée par ce plan : redonne-la dans le plan et utilise sa clé"))?;
                     id
                 }
             };
@@ -765,11 +871,12 @@ fn plan_commit(state: &ProjectState, actor: &Actor, input: PlanCommit, now: u64)
             budget: t.budget,
             spent: 0,
             depends_on,
-            stage: Stage::Ready,
+            stage: Stage::Draft,
             flag: None,
             gates: Default::default(),
             agent: None,
             activity: None,
+            summary: None,
             created_at: now,
             updated_at: now,
         })
@@ -777,9 +884,35 @@ fn plan_commit(state: &ProjectState, actor: &Actor, input: PlanCommit, now: u64)
 
     let created: Vec<Value> = tasks.iter().map(|t| json!({ "key": key_of(&ids, t.id), "id": t.id })).collect();
     Ok(Outcome {
-        events: vec![EventKind::PlanCommitted { intent: intent_id, tasks }],
-        output: json!({ "intent": intent_id, "tasks": created }),
+        events: vec![EventKind::PlanCommitted { intent: intent_id, tasks, proposed: true, replaces: replaces.clone() }],
+        output: json!({
+            "intent": intent_id,
+            "tasks": created,
+            "replaced": replaces,
+            "status": "proposed",
+            "next": "L’humain lance le plan ou t’écrit dans le fil. Termine par un court message qui le présente.",
+        }),
     })
+}
+
+fn plan_launch(state: &ProjectState, actor: &Actor, input: PlanLaunch) -> Result<Outcome, ToolError> {
+    if !matches!(actor, Actor::Human | Actor::System) {
+        return Err(ToolError::Forbidden("seul l’humain lance un plan".into()));
+    }
+    let id: IntentId = parse_id(&input.intent)?;
+    let intent = state.intents.get(&id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
+    require(intent.status != IntentStatus::Dropped, format!("{id} est abandonnée"))?;
+    let proposed: Vec<TaskId> = state.proposed_tasks(id).iter().map(|t| t.id).collect();
+    require(!proposed.is_empty(), format!("{id} n’a pas de tâche proposée à lancer"))?;
+    let mut events = Vec::new();
+    if intent.status != IntentStatus::Planned {
+        events.push(EventKind::IntentStatusChanged { intent: id, status: IntentStatus::Planned });
+    }
+    for task in &proposed {
+        let patch = TaskPatch { stage: Some(Stage::Ready), ..Default::default() };
+        events.push(EventKind::TaskUpdated { task: *task, patch });
+    }
+    Ok(Outcome { events, output: json!({ "intent": id, "launched": proposed }) })
 }
 
 fn key_of<'a>(ids: &HashMap<&'a str, TaskId>, id: TaskId) -> &'a str {
@@ -902,6 +1035,13 @@ fn ask_human(state: &ProjectState, actor: &Actor, input: AskHuman, now: u64) -> 
     if let Some(task) = task {
         require(state.tasks.contains_key(&task), format!("{task} n’existe pas"))?;
     }
+    let mut intent: Option<IntentId> = input.intent.as_deref().map(parse_id).transpose()?;
+    if let Some(intent) = intent {
+        require(state.intents.contains_key(&intent), format!("{intent} n’existe pas"))?;
+    }
+    if intent.is_none() {
+        intent = task.and_then(|t| state.tasks.get(&t)).map(|t| t.intent);
+    }
 
     let mut actions = input.actions;
     if input.choices.is_empty() && actions.is_empty() {
@@ -926,6 +1066,7 @@ fn ask_human(state: &ProjectState, actor: &Actor, input: AskHuman, now: u64) -> 
         title,
         body: input.body.filter(|b| !b.trim().is_empty()),
         task,
+        intent,
         requested_by: actor.clone(),
         facts: input.facts,
         command: input.command,
@@ -969,6 +1110,18 @@ fn decision_resolve(state: &ProjectState, actor: &Actor, input: DecisionResolve,
             .to_owned()
     };
     let note = input.note.filter(|n| !n.trim().is_empty());
+    // « Toujours » : la commande rejoint les réglages du projet.
+    if answer == ALWAYS && *actor != Actor::Human {
+        return Err(ToolError::Forbidden("autoriser une commande pour tout le projet revient à l’humain".into()));
+    }
+    let allowed = if answer == ALWAYS && decision.kind == DecisionKind::PermShell {
+        let prefix = decision.command.as_deref().and_then(allowable_prefix).ok_or_else(|| {
+            ToolError::Invalid("cette commande en enchaîne plusieurs : autorise-la une fois ou pour la session".into())
+        })?;
+        Some(state.policy.allowing(&prefix)).filter(|p| *p != state.policy)
+    } else {
+        None
+    };
 
     let mut events = vec![EventKind::DecisionResolved {
         decision: id,
@@ -993,6 +1146,20 @@ fn decision_resolve(state: &ProjectState, actor: &Actor, input: DecisionResolve,
         entry.task = decision.task;
         events.push(EventKind::KnowledgeRecorded { entry });
         recorded = Some(kid);
+        // La question du manager sur une intention : sa réponse rejoint le fil,
+        // et le manager reprend avec elle.
+        if decision.requested_by == Actor::Manager
+            && let Some(intent) = decision.intent.filter(|i| state.intents.contains_key(i))
+        {
+            let mut text = format!("{} → {label}", decision.title);
+            if let Some(note) = &note {
+                text.push_str(&format!(" ({note})"));
+            }
+            events.push(EventKind::IntentMessage { intent, message: Message { from: Actor::Human, text, at: now } });
+        }
+    }
+    if let Some(policy) = allowed {
+        events.push(EventKind::PolicyChanged { policy });
     }
     Ok(Outcome {
         events,
@@ -1006,6 +1173,7 @@ fn decision_view(d: &Decision) -> Value {
         "kind": d.kind,
         "title": d.title,
         "task": d.task,
+        "intent": d.intent,
         "status": if d.is_open() { "open" } else { "resolved" },
         "answer": d.resolution.as_ref().map(|r| json!({ "answer": r.answer, "label": r.label, "note": r.note, "by": r.by })),
     })
@@ -1131,6 +1299,7 @@ fn project_status(state: &ProjectState) -> Outcome {
         "decisions_open": state.waiting_count(),
         "knowledge": state.knowledge.len(),
         "checks": state.checks,
+        "policy": state.policy,
     }))
 }
 
@@ -1292,7 +1461,94 @@ mod tests {
             }),
         )
         .unwrap();
+        run(&mut s, Actor::Human, PLAN_LAUNCH, json!({ "intent": "I-1" })).unwrap();
         s
+    }
+
+    #[test]
+    fn the_thread_goes_to_the_manager_and_comes_back() {
+        let mut s = ProjectState::default();
+        run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "Ajoute les pluriels manquants" })).unwrap();
+        let intent = &s.intents[&IntentId(1)];
+        assert_eq!(intent.messages.len(), 1, "l’intention est le premier message");
+        assert!(intent.awaits_manager());
+        // Le manager lit le fil, puis répond par une question.
+        s.apply(&Event { seq: s.seq + 1, at: 2, actor: Actor::System, tool: None, kind: EventKind::IntentRead { intent: IntentId(1), upto: 1 } });
+        assert!(!s.intents[&IntentId(1)].awaits_manager());
+        let ask = json!({ "kind": "question", "title": "Gallois : catégorie zero ?", "intent": "I-1",
+            "choices": [{ "key": "1", "label": "Ajouter zero" }, { "key": "2", "label": "Replier sur other" }] });
+        run(&mut s, Actor::Manager, ASK_HUMAN, ask).unwrap();
+        assert_eq!(s.decisions[&DecisionId(1)].intent, Some(IntentId(1)));
+        // La réponse de l'humain rejoint le fil : le manager reprend.
+        run(&mut s, Actor::Human, DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "2" })).unwrap();
+        let intent = &s.intents[&IntentId(1)];
+        assert_eq!(intent.messages.last().map(|m| m.text.as_str()), Some("Gallois : catégorie zero ? → Replier sur other"));
+        assert!(intent.awaits_manager());
+        // Les sessions n'écrivent pas dans le fil.
+        let session = run(&mut s, Actor::Agent("t-1".into()), INTENT_MESSAGE, json!({ "intent": "I-1", "text": "coucou" }));
+        assert!(matches!(session, Err(ToolError::Forbidden(_))));
+    }
+
+    #[test]
+    fn a_journal_from_before_the_thread_does_not_wake_the_manager() {
+        // Comme le journal de kage : une intention, puis un plan engagé directement.
+        let mut s = ProjectState::default();
+        let legacy = |seq: u64, kind: EventKind| Event { seq, at: seq, actor: Actor::Manager, tool: None, kind };
+        let intent = Intent {
+            id: IntentId(1),
+            text: "Tests des pluriels".into(),
+            author: Actor::Human,
+            status: IntentStatus::Open,
+            created_at: 1,
+            tasks: Vec::new(),
+            messages: Vec::new(),
+            manager_read: 0,
+        };
+        s.apply(&legacy(1, EventKind::IntentSubmitted { intent }));
+        assert!(s.intents[&IntentId(1)].awaits_manager(), "une intention ouverte attend toujours le manager");
+        let mut task = planned_state().tasks[&TaskId(1)].clone();
+        task.stage = Stage::Ready;
+        s.apply(&legacy(2, EventKind::PlanCommitted { intent: IntentId(1), tasks: vec![task], proposed: false, replaces: Vec::new() }));
+        let i = &s.intents[&IntentId(1)];
+        assert_eq!((i.status, i.messages.len(), i.awaits_manager()), (IntentStatus::Planned, 1, false));
+    }
+
+    #[test]
+    fn a_new_plan_replaces_only_what_was_not_launched() {
+        let mut s = ProjectState::default();
+        run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "x" })).unwrap();
+        let task = |key: &str| json!({ "key": key, "title": key, "brief": "…", "role": "implementer", "budget": 200000 });
+        run(&mut s, Actor::Manager, PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("a"), task("b")] })).unwrap();
+        assert_eq!(s.intents[&IntentId(1)].status, IntentStatus::Proposed);
+        assert!(s.tasks.values().all(|t| t.stage == Stage::Draft), "proposées, pas lancées");
+        // L'humain demande un ajustement : le nouveau plan remplace l'ancien.
+        let replaced = run(&mut s, Actor::Manager, PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("a2")] })).unwrap();
+        assert_eq!(replaced["replaced"], json!(["T-1", "T-2"]));
+        assert_eq!(s.intents[&IntentId(1)].tasks, vec![TaskId(3)]);
+        assert!(run(&mut s, Actor::Manager, PLAN_LAUNCH, json!({ "intent": "I-1" })).is_err(), "c’est l’humain qui lance");
+        run(&mut s, Actor::Human, PLAN_LAUNCH, json!({ "intent": "I-1" })).unwrap();
+        assert_eq!((s.intents[&IntentId(1)].status, s.tasks[&TaskId(3)].stage), (IntentStatus::Planned, Stage::Ready));
+        // Une suite sur une intention lancée : proposée à son tour, sans toucher au reste.
+        run(&mut s, Actor::Manager, PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("c")] })).unwrap();
+        assert_eq!(s.tasks[&TaskId(3)].stage, Stage::Ready);
+        assert_eq!(s.tasks[&TaskId(4)].stage, Stage::Draft);
+        assert_eq!(s.intents[&IntentId(1)].status, IntentStatus::Planned);
+    }
+
+    #[test]
+    fn always_allowing_a_command_goes_to_the_policy() {
+        let mut s = planned_state();
+        let ask = |cmd: &str| json!({ "kind": "perm_shell", "title": "Lancer", "task": "T-1", "command": cmd });
+        run(&mut s, Actor::Agent("t-1".into()), ASK_HUMAN, ask("cargo clippy -p kage_i18n -- -D warnings")).unwrap();
+        run(&mut s, Actor::Human, DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "always" })).unwrap();
+        assert_eq!(s.policy.allowed_commands, vec!["cargo clippy".to_owned()]);
+        run(&mut s, Actor::Agent("t-1".into()), ASK_HUMAN, ask("cargo test && rm -rf target")).unwrap();
+        let chained = run(&mut s, Actor::Human, DECISION_RESOLVE, json!({ "decision": "D-2", "answer": "always" }));
+        assert!(matches!(chained, Err(ToolError::Invalid(_))));
+        // Les réglages restent à l'humain.
+        assert!(run(&mut s, Actor::Manager, POLICY_SET, json!({ "auto_merge": false })).is_err());
+        run(&mut s, Actor::Human, POLICY_SET, json!({ "auto_merge": false, "pause_at": 99 })).unwrap();
+        assert_eq!((s.policy.auto_merge, s.policy.pause_at), (false, 99));
     }
 
     #[test]
@@ -1461,6 +1717,7 @@ mod tests {
     fn plan_assigns_ids_and_blocks_dependents() {
         let s = planned_state();
         assert_eq!(s.intents[&IntentId(1)].status, IntentStatus::Planned);
+        assert!(s.tasks.values().all(|t| t.stage == Stage::Ready));
         let queue = &s.tasks[&TaskId(1)];
         let tests = &s.tasks[&TaskId(2)];
         assert_eq!(tests.depends_on, vec![TaskId(1)]);
@@ -1546,7 +1803,7 @@ mod tests {
         let mut s = planned_state();
         run(&mut s, Actor::Agent("streamer".into()), ASK_HUMAN, json!({ "kind": "perm_shell", "title": "Recompiler job_system", "command": "cmake --build build" })).unwrap();
         let d = &s.decisions[&DecisionId(1)];
-        assert_eq!(d.actions.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["once", "session", "deny"]);
+        assert_eq!(d.actions.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["once", "session", "always", "deny"]);
         run(&mut s, Actor::Manager, DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "once" })).unwrap();
         assert!(s.knowledge.is_empty());
         assert!(s.journal.iter().any(|j| j.tool.as_deref() == Some(DECISION_RESOLVE)));

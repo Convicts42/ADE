@@ -1,52 +1,18 @@
-//! Needs you : chaque décision qui attend un humain, sous la même forme —
-//! pourquoi, quoi, quel risque, puis des réponses en un clic. Les touches
-//! affichées répondent à la première décision.
+//! Les décisions, dans le fil de leur intention ou dans l'Atelier : chacune
+//! sous la même forme — pourquoi, quoi, quel risque, puis des réponses en un
+//! clic. Les touches affichées répondent à la première décision du fil.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, div, relative};
-use zyvro_core::IconName;
 use zyvro_core::decision::{Decision, DecisionKind};
-use zyvro_engine::engine::now_ms;
 
-use super::{empty_state, mono};
+use crate::screens::mono;
 use crate::theme::{self, FONT_MONO, Tone, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
 
 impl Workspace {
-    pub(crate) fn render_needs_you(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let decisions: Vec<Decision> = self.engine.read(|s| s.open_decisions().cloned().collect());
-        if decisions.is_empty() {
-            return empty_state(
-                IconName::Check,
-                Some(Tone::Success),
-                "Rien ne t’attend",
-                "Les agents continuent seuls. Les décisions qui te reviennent apparaîtront ici, avec leurs réponses en un clic.",
-            )
-            .into_any_element();
-        }
-        let titles = self.engine.read(|s| {
-            decisions
-                .iter()
-                .map(|d| d.task.and_then(|t| s.tasks.get(&t)).map(|t| t.title.clone()))
-                .collect::<Vec<_>>()
-        });
-        let now = now_ms();
-        div()
-            .flex()
-            .flex_col()
-            .gap(u(16.))
-            .children(
-                decisions
-                    .iter()
-                    .zip(titles)
-                    .enumerate()
-                    .map(|(i, (d, task_title))| self.decision_card(d, task_title, i == 0, now, cx)),
-            )
-            .into_any_element()
-    }
-
-    fn decision_card(&self, d: &Decision, task_title: Option<String>, focused: bool, now: u64, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn decision_card(&self, d: &Decision, task_title: Option<String>, focused: bool, now: u64, cx: &mut Context<Self>) -> AnyElement {
         let (icon, tone) = ui::decision_style(d.kind);
         let id = d.id;
         let fact_count = d.facts.len().max(1);
@@ -191,4 +157,40 @@ impl Workspace {
             .when(!d.actions.is_empty(), |c| c.child(actions))
             .into_any_element()
     }
+}
+
+/// Une décision tranchée, en une ligne : la question et sa réponse.
+pub(crate) fn resolved_line(d: &Decision, now: u64) -> AnyElement {
+    let Some(r) = &d.resolution else { return div().into_any_element() };
+    let by = match r.by {
+        zyvro_core::Actor::Human => "toi".to_owned(),
+        zyvro_core::Actor::System => "Zyvro".to_owned(),
+        ref other => other.label().to_owned(),
+    };
+    let (icon, tone) = ui::decision_style(d.kind);
+    let expired = r.answer == zyvro_core::tools::EXPIRED;
+    let answer = if expired { "sans objet".to_owned() } else { format!("→ {}", r.label) };
+    div()
+        .flex()
+        .items_start()
+        .gap(u(8.))
+        .py(u(2.))
+        .text_size(u(12.))
+        .text_color(theme::text_tertiary())
+        .child(div().pt(u(1.)).child(ui::icon(icon, 14., if expired { theme::text_tertiary() } else { tone.text() })))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .gap_x(u(6.))
+                .child(div().text_color(theme::text_secondary()).child(d.title.clone()))
+                .child(div().text_color(if expired { theme::text_tertiary() } else { theme::text_primary() }).child(answer))
+                .child(div().child(format!("· {by}, {}", ui::ago(r.at, now))))
+                .when_some(r.note.clone().filter(|_| r.by != zyvro_core::Actor::Human || !expired), |row, note| {
+                    row.child(div().w_full().text_size(u(11.)).child(note))
+                }),
+        )
+        .into_any_element()
 }

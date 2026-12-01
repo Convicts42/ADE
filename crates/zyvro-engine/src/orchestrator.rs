@@ -1,7 +1,8 @@
 //! L'orchestrateur : il lance les agents quand il y a du travail.
 //!
-//! - Une intention ouverte → le manager (Codex CLI, forfait ChatGPT) la
-//!   découpe en tâches via `zyvro_plan_commit`, puis s'arrête.
+//! - L'humain écrit dans le fil d'une intention → le manager (Codex CLI,
+//!   forfait ChatGPT) lit le fil, répond, et propose un plan
+//!   (`zyvro_plan_commit`) que l'humain lance.
 //! - Une tâche prête, dépendances satisfaites → une session Claude Code dans
 //!   un worktree Git dédié (`zyvro/T-n`), qui rend compte par les outils Zyvro.
 //!
@@ -20,14 +21,15 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
-use zyvro_core::checks::{CheckRun, Checks, MAX_CHECK_ROUNDS};
-use zyvro_core::cost::{Provider, QUOTA_ASK_PERCENT, Run, RunOutcome, RunRole, Tokens, UsageLimit};
+use zyvro_core::checks::{CheckResult, CheckRun, CheckStatus, Checks, MAX_CHECK_ROUNDS, MainCheck, Scope};
+use zyvro_core::cost::{Provider, Run, RunOutcome, RunRole, Tokens, UsageLimit, format_tokens};
 use zyvro_core::decision::{Decision, DecisionKind};
 use zyvro_core::diff::{DiffStats, parse_unified};
 use zyvro_core::event::EventKind;
 use zyvro_core::ids::{DecisionId, IntentId, TaskId};
 use zyvro_core::knowledge::{self as kn, KnowledgeKind, ProjectMap};
 use zyvro_core::review::{AgentReview, MAX_REVIEW_ROUNDS, Verdict};
+use zyvro_core::policy::Policy;
 use zyvro_core::text::{format_duration, format_moment};
 use zyvro_core::tools;
 use zyvro_core::work::{GateKind, GateState, Intent, IntentStatus, Lane, Stage, Task};
@@ -103,8 +105,8 @@ struct Book {
     paused: bool,
     manager: Option<Running>,
     sessions: BTreeMap<TaskId, Running>,
-    /// Intentions que le manager n'a pas su découper : en attente de l'humain.
-    failed_intents: HashSet<IntentId>,
+    /// Fenêtres de limite pour lesquelles l'humain a été prévenu de la pause.
+    quota_noticed: HashSet<String>,
     /// Tâches arrêtées (budget, échec) : pas de relance sans l'humain.
     held_tasks: HashSet<TaskId>,
     /// Décisions de Zyvro dont la réponse a déjà été appliquée.
@@ -248,33 +250,61 @@ impl Inner {
         let _ = self.engine.record(fresh);
     }
 
-    /// Peut-on lancer une session Claude Code de plus ? Non si une limite de
-    /// l'abonnement est atteinte ; au-delà de 90 %, seulement si l'humain l'a
-    /// accepté pour cette fenêtre (la question lui est posée une fois).
-    fn claude_allows_sessions(&self, ready: usize) -> bool {
-        let waiting = match ready {
-            1 => "1 tâche prête à lancer".to_owned(),
-            n => format!("{n} tâches prêtes à lancer"),
-        };
-        self.quota(Provider::Claude, &waiting) == QuotaGate::Open
+    /// Peut-on lancer une session Claude Code de plus ? Non quand une limite
+    /// de l'abonnement atteint le seuil des réglages, ou est épuisée.
+    fn claude_allows_sessions(&self) -> bool {
+        self.quota(Provider::Claude) == QuotaGate::Open
     }
 
-    /// Ce que le forfait d'un fournisseur permet ; pose la question à l'humain
-    /// au-delà du seuil (une fois par fenêtre). Jamais `Ask` en retour : une
-    /// question posée donne `Pending`.
-    fn quota(&self, provider: Provider, waiting: &str) -> QuotaGate {
+    /// Ce que le forfait d'un fournisseur permet, d'après les limites observées
+    /// et le seuil des réglages. L'humain est prévenu une fois par fenêtre.
+    fn quota(&self, provider: Provider) -> QuotaGate {
         let now = now_ms();
-        let (gate, stale) = self.engine.read(|s| quota_gate(s, provider, now));
+        let (gate, stale, held, pause_at) = self.engine.read(|s| {
+            let (gate, stale) = quota_gate(s, provider, now);
+            let held = (gate == QuotaGate::Hold).then(|| s.costs.tightest(provider, now).cloned()).flatten();
+            (gate, stale, held, s.policy.pause_at)
+        });
         for (id, why) in stale {
             self.engine.expire(id, why);
         }
-        match gate {
-            QuotaGate::Ask(limit) => {
-                self.ask_quota(&limit, waiting, now);
-                QuotaGate::Pending
-            }
-            other => other,
+        if let Some(limit) = held
+            && self.book().quota_noticed.insert(limit.key())
+        {
+            let reset = limit.resets_at.map_or_else(
+                || "à sa réinitialisation".to_owned(),
+                |r| format!("à sa réinitialisation, {} (dans {})", format_moment(r, now, local_offset_minutes()), format_duration(r.saturating_sub(now))),
+            );
+            let why = if limit.exhausted() { "la limite est atteinte".to_owned() } else { format!("ton réglage met les agents en pause à {pause_at} %") };
+            self.notice(format!(
+                "{} à {} % ({}) : {why}. Zyvro ne lance plus d’agent sur cet abonnement et reprendra {reset}. Le seuil se règle dans les Réglages.",
+                limit.provider.label(),
+                limit.percent,
+                limit.window_label()
+            ));
         }
+        gate
+    }
+
+    /// Ce que Zyvro a fait seul : dans le fil « Atelier ».
+    fn notice(&self, text: String) {
+        let _ = self.engine.record(vec![EventKind::Notice { text }]);
+    }
+
+    /// Répond tout de suite, au nom des réglages, à une décision que Zyvro
+    /// vient de poser : elle reste dans l'historique avec sa raison. Avec
+    /// `applied_here`, l'appelant applique la réponse lui-même : le passage
+    /// suivant ne doit pas l'appliquer une seconde fois.
+    fn answer_now(&self, asked: Option<Value>, answer: String, why: &str, applied_here: bool) -> Option<DecisionId> {
+        let id: DecisionId = asked.as_ref()?["decision"].as_str()?.parse().ok()?;
+        if applied_here {
+            self.book().handled.insert(id);
+        }
+        if self.system(tools::DECISION_RESOLVE, json!({ "decision": id, "answer": answer, "note": why })).is_none() {
+            self.book().handled.remove(&id);
+            return None;
+        }
+        Some(id)
     }
 
     /// Lit les limites de Codex auprès de son app-server et les journalise si
@@ -309,34 +339,6 @@ impl Inner {
             book.codex_error = error;
         }
         self.engine.poke();
-    }
-
-    fn ask_quota(&self, limit: &UsageLimit, waiting: &str, now: u64) {
-        let key = limit.key();
-        let reset = limit.resets_at.map_or_else(
-            || "inconnue".to_owned(),
-            |r| format!("{} (dans {})", format_moment(r, now, local_offset_minutes()), format_duration(r.saturating_sub(now))),
-        );
-        self.system(
-            tools::ASK_HUMAN,
-            json!({
-                "kind": "quota",
-                "title": format!("Limite {} ({}) à {} %", limit.provider.label(), limit.window_label(), limit.percent),
-                "body": match limit.provider {
-                    Provider::Claude => "Chaque session Claude Code consomme cette limite ; une fois atteinte, les sessions échouent jusqu’à sa réinitialisation. Les sessions en cours continuent ; Zyvro attend ta réponse pour en lancer d’autres.",
-                    Provider::Codex => "Le manager et le relecteur (Codex) consomment cette limite de ton forfait ChatGPT, comme ton propre usage de Codex ; une fois atteinte, ils ne peuvent plus travailler jusqu’à sa réinitialisation. Zyvro attend ta réponse pour les relancer.",
-                },
-                "facts": [
-                    { "label": "Utilisation", "text": format!("{} % de la limite {}", limit.percent, limit.window_label()) },
-                    { "label": "Réinitialisation", "text": reset },
-                    { "label": "En attente", "text": waiting }
-                ],
-                "actions": [
-                    { "id": action_id("go", &key), "label": "Continuer jusqu’à la limite", "key": "C", "variant": "primary" },
-                    { "id": action_id("wait", &key), "label": "Attendre la réinitialisation", "key": "W", "variant": "secondary" }
-                ]
-            }),
-        );
     }
 
     /// La note sur les limites que le manager doit connaître pour découper.
@@ -421,8 +423,10 @@ impl Inner {
     fn tick(self: &Arc<Self>) {
         self.apply_system_answers();
         if self.git {
-            self.maybe_propose_checks();
+            self.maybe_adopt_checks();
         }
+        self.maybe_propose_plans();
+        self.maybe_deliver();
         // Les revues continuent même quand les lancements sont suspendus.
         if self.git {
             self.advance_reviews();
@@ -466,11 +470,21 @@ impl Inner {
             }
             if let Ok(intent) = target.parse::<IntentId>() {
                 match verb {
+                    // Le fil est remis au manager depuis sa dernière réponse.
                     "retry" => {
-                        self.book().failed_intents.remove(&intent);
+                        let upto = self.engine.read(|s| s.intents.get(&intent).map(Intent::after_last_reply));
+                        if let Some(upto) = upto {
+                            let _ = self.engine.record(vec![EventKind::IntentRead { intent, upto }]);
+                        }
                     }
                     "drop" => {
                         self.system(tools::INTENT_UPDATE, json!({ "intent": intent, "status": "dropped" }));
+                    }
+                    "launch" => {
+                        self.system(tools::PLAN_LAUNCH, json!({ "intent": intent }));
+                    }
+                    "accept" => {
+                        self.system(tools::INTENT_UPDATE, json!({ "intent": intent, "status": "done" }));
                     }
                     _ => {}
                 }
@@ -550,16 +564,27 @@ impl Inner {
                         );
                     }
                     "merge" => self.start_merge(task),
+                    // La branche principale cassée après une fusion.
+                    "revert" => {
+                        let this = self.clone();
+                        tokio::spawn(async move { this.revert_merge(task).await });
+                    }
+                    "keep" => {
+                        let root = self.engine.root().to_path_buf();
+                        let _ = std::thread::spawn(move || git::cleanup_task(&root, task));
+                        self.system(tools::TASK_UPDATE, json!({ "task": task, "activity": "Fusion gardée : tu répares la branche principale" }));
+                        self.merge_waiting();
+                    }
                     _ => {}
                 }
             }
         }
     }
 
-    /// Propose une fois à l'humain les commandes de vérification devinées dans
-    /// le dépôt ; rien ne tourne sans son accord.
-    fn maybe_propose_checks(&self) {
-        // Des vérifications choisies (réglages, outil) rendent la proposition sans objet.
+    /// Adopte une fois les commandes de vérification devinées dans le dépôt,
+    /// et le dit dans le fil « Atelier » : l'humain les change dans les Réglages.
+    fn maybe_adopt_checks(&self) {
+        // Des vérifications choisies rendent l'ancienne question sans objet.
         let stale: Vec<DecisionId> = self.engine.read(|s| {
             if s.checks.is_none() {
                 return Vec::new();
@@ -567,7 +592,7 @@ impl Inner {
             s.open_decisions().filter(|d| d.actions.iter().any(|a| a.id == action_id("use", CHECKS_TARGET))).map(|d| d.id).collect()
         });
         for id in stale {
-            self.engine.expire(id, "Remplacée par les vérifications que tu as choisies.");
+            self.engine.expire(id, "Remplacée par les vérifications du projet.");
         }
         {
             let mut book = self.book();
@@ -576,30 +601,54 @@ impl Inner {
             }
             book.checks_probed = true;
         }
-        let known = self.engine.read(|s| {
-            s.checks.is_some() || s.decisions.values().any(|d| d.actions.iter().any(|a| a.id == action_id("use", CHECKS_TARGET)))
-        });
-        if known {
+        if self.engine.read(|s| s.checks.is_some()) {
             return;
         }
         let detected = check_runner::detect_in(self.engine.root());
         if detected.is_empty() {
             return;
         }
-        let facts: Vec<Value> = detected.commands().iter().map(|(gate, cmd)| json!({ "label": check_label(*gate), "text": cmd })).collect();
-        self.system(
-            tools::ASK_HUMAN,
-            json!({
-                "kind": "perm_shell",
-                "title": "Vérifier chaque tâche avec les commandes du projet ?",
-                "body": "Zyvro les lancerait lui-même sur la branche de chaque tâche, avant toute relecture : une session qui casse le build ou les tests reprend son travail sans te déranger. Elles exécutent le code écrit par les sessions, dans leur worktree ; les sessions pourront aussi les lancer sans te demander.",
-                "facts": facts,
-                "actions": [
-                    { "id": action_id("use", CHECKS_TARGET), "label": "Lancer ces vérifications", "key": "A", "variant": "primary" },
-                    { "id": action_id("none", CHECKS_TARGET), "label": "Pas de vérifications", "key": "N", "variant": "secondary" }
-                ]
-            }),
-        );
+        let list: Vec<&str> = detected.commands().iter().map(|(_, c)| *c).collect();
+        let input = json!({ "build": detected.build, "tests": detected.tests, "format": detected.format });
+        if self.system(tools::CHECKS_SET, input).is_some() {
+            self.notice(format!(
+                "Vérifications adoptées d’après le dépôt : {}. Zyvro les lance sur la branche de chaque tâche avant sa relecture ; tu peux les changer dans les Réglages.",
+                list.join(" · ")
+            ));
+        }
+    }
+
+    /// Le plan proposé d'une intention attend que l'humain le lance : une
+    /// décision par version du plan ; celles d'un plan remplacé, lancé ou
+    /// abandonné sont closes.
+    fn maybe_propose_plans(&self) {
+        let busy = self.book().manager.as_ref().map(|m| m.info.target.clone());
+        let (asks, stale) = self.engine.read(|s| plan_proposals(s, busy.as_deref()));
+        for (id, why) in stale {
+            self.engine.expire(id, why);
+        }
+        for ask in asks {
+            self.system(tools::ASK_HUMAN, ask);
+        }
+    }
+
+    /// Une intention dont tout est fusionné est livrée : l'humain valide le
+    /// résultat, ou écrit au manager pour une suite.
+    fn maybe_deliver(&self) {
+        let busy = self.book().manager.as_ref().map(|m| m.info.target.clone());
+        let (ready, stale) = self.engine.read(|s| deliveries(s, busy.as_deref()));
+        for (id, why) in stale {
+            self.engine.expire(id, why);
+        }
+        for intent in ready {
+            if self.system(tools::INTENT_UPDATE, json!({ "intent": intent, "status": "delivered" })).is_none() {
+                continue;
+            }
+            let ask = self.engine.read(|s| s.intents.get(&intent).map(|i| delivery_ask(s, i)));
+            if let Some(ask) = ask {
+                self.system(tools::ASK_HUMAN, ask);
+            }
+        }
     }
 
     /// Fait avancer chaque tâche en revue : vérifications du projet, puis
@@ -616,6 +665,7 @@ impl Inner {
             )
         };
         let cross_review = self.config.cross_review;
+        let auto_merge = self.engine.read(|s| s.policy.auto_merge);
         let (candidates, checks_on): (Vec<TaskId>, bool) = self.engine.read(|s| {
             let candidates = s
                 .tasks_in(Stage::Review)
@@ -638,7 +688,7 @@ impl Inner {
                 .filter_map(|id| s.tasks.get(id))
                 .map(|t| {
                     let head = heads.get(&t.id).cloned().flatten();
-                    (t.clone(), review_step(s, t, cross_review, skipped.contains_key(&t.id), head.as_deref()))
+                    (t.clone(), review_step(s, t, cross_review, skipped.contains_key(&t.id), head.as_deref(), auto_merge))
                 })
                 .collect()
         });
@@ -674,18 +724,17 @@ impl Inner {
                         continue;
                     }
                     // Le relecteur tourne sur le forfait Codex.
-                    let gate = codex.get_or_insert_with(|| self.quota(Provider::Codex, &format!("la relecture de {}", task.id)));
+                    let gate = codex.get_or_insert_with(|| self.quota(Provider::Codex));
                     match gate {
                         QuotaGate::Open => {
                             free -= 1;
                             self.start_reviewer(task);
                         }
-                        QuotaGate::Pending | QuotaGate::Ask(_) => {}
                         QuotaGate::Hold => {
-                            // Limite atteinte ou attente choisie : tu relis sans le relecteur.
+                            // Codex en pause : tu relis sans le relecteur.
                             self.book().review_skipped.insert(
                                 task.id,
-                                "la limite Codex est atteinte, ou tu as choisi d’attendre sa réinitialisation".to_owned(),
+                                "Codex est en pause (limite atteinte ou seuil de tes réglages)".to_owned(),
                             );
                             self.engine.poke();
                         }
@@ -706,6 +755,19 @@ impl Inner {
                 ReviewStep::AskHuman => {
                     let skipped = skipped.get(&task.id).cloned();
                     self.ask_review(&task, skipped);
+                }
+                // Vérifiée et approuvée par le relecteur : les réglages la fusionnent.
+                ReviewStep::Merge => {
+                    self.system(
+                        tools::TASK_UPDATE,
+                        json!({
+                            "task": task.id,
+                            "stage": "approved",
+                            "gates": [{ "gate": "review", "state": "passed" }, { "gate": "approval", "state": "passed" }],
+                            "activity": "Vérifiée et approuvée par le relecteur : fusion automatique"
+                        }),
+                    );
+                    self.start_merge(task.id);
                 }
             }
         }
@@ -758,7 +820,7 @@ impl Inner {
                     "kind": "review",
                     "title": format!("{} est prête à relire : {}", task.id, task.title),
                     "task": task.id,
-                    "body": task.activity.clone().unwrap_or_default(),
+                    "body": task.report().unwrap_or_default(),
                     "facts": facts,
                     "actions": [
                         { "id": action_id("approve", task.id), "label": "Approuver et fusionner", "key": "A", "variant": "primary" },
@@ -957,7 +1019,143 @@ impl Inner {
         tokio::spawn(async move { this.run_merge(task).await });
     }
 
+    /// La branche principale ne passe plus ses vérifications et l'humain n'a
+    /// pas encore répondu : rien d'autre n'y est fusionné.
+    fn main_broken(&self) -> bool {
+        self.engine.read(|s| s.open_decisions().any(|d| d.requested_by == Actor::System && d.actions.iter().any(|a| a.id.starts_with("revert/"))))
+    }
+
+    /// Les tâches approuvées qui attendaient leur fusion.
+    fn merge_waiting(self: &Arc<Self>) {
+        let waiting: Vec<TaskId> = self.engine.read(|s| {
+            s.tasks_in(Stage::Approved)
+                .filter(|t| !s.open_decisions().any(|d| d.task == Some(t.id) && d.kind == DecisionKind::Merge))
+                .map(|t| t.id)
+                .collect()
+        });
+        for task in waiting {
+            self.start_merge(task);
+        }
+    }
+
+    /// Après une fusion : la commande « après fusion » sur la branche qui l'a
+    /// reçue, dans le dossier du projet. Réussie, la branche de la tâche est
+    /// nettoyée ; en échec, elle est gardée et l'humain décide.
+    async fn check_main(self: &Arc<Self>, task: TaskId, commit: String, into: String, command: String) {
+        let _turn = self.checking.lock().await;
+        let root = self.engine.root().to_path_buf();
+        self.system(tools::TASK_UPDATE, json!({ "task": task, "activity": format!("Vérification de {into} après la fusion") }));
+        let scope = {
+            let (root, commit) = (root.clone(), commit.clone());
+            tokio::task::spawn_blocking(move || {
+                let changed = git::merge_changed_files(&root, &commit).unwrap_or_default();
+                Scope::of(&changed, |d| std::fs::read_to_string(root.join(d).join("Cargo.toml")).ok())
+            })
+            .await
+            .unwrap_or(Scope::Workspace)
+        };
+        let log = log_path(&root, &format!("main-{task}")).with_extension("log");
+        let result = match scope.expand(&command) {
+            None => CheckResult { gate: GateKind::Merge, command: command.clone(), status: CheckStatus::Unneeded, duration_ms: 0, output: String::new() },
+            Some(cmd) => check_runner::run_command(&root, GateKind::Merge, &cmd, &log, self.config.check_timeout).await,
+        };
+        let run = CheckRun { commit: commit.clone(), dirty: false, results: vec![result], at: now_ms() };
+        let passed = run.passed();
+        let summary = run.summary();
+        let check = MainCheck { task, into: into.clone(), run, reverted_by: None };
+        let tail = check.run.results[0].output.clone();
+        let ran = check.run.results[0].command.clone();
+        let _ = self.engine.record(vec![EventKind::MainChecked { check }]);
+        if passed {
+            self.system(tools::TASK_UPDATE, json!({ "task": task, "activity": format!("Fusionnée dans {into} ({commit}) ; {into} vérifiée") }));
+            let _ = tokio::task::spawn_blocking(move || git::cleanup_task(&root, task)).await;
+            return;
+        }
+        self.system(tools::TASK_UPDATE, json!({ "task": task, "activity": format!("{into} ne passe plus ses vérifications après la fusion") }));
+        let first = self.engine.read(|s| auto_answers(s, task, "revert") == 0);
+        let asked = self.system(
+            tools::ASK_HUMAN,
+            json!({
+                "kind": "fail",
+                "title": format!("{into} ne passe plus ses vérifications après la fusion de {task}"),
+                "task": task,
+                "body": format!("{summary}. La branche de la tâche est gardée ; aucune autre fusion n’est faite en attendant ta réponse."),
+                "facts": [
+                    { "label": "Commande", "text": ran },
+                    { "label": "Fusion", "text": commit },
+                    { "label": "Fin de la sortie", "text": truncate(tail.trim(), 900) },
+                    { "label": "Journal", "text": log.display().to_string() }
+                ],
+                "actions": [
+                    { "id": action_id("revert", task), "label": "Revenir sur la fusion", "key": "R", "variant": "primary" },
+                    { "id": action_id("keep", task), "label": "Je m’en occupe", "key": "K", "variant": "secondary" }
+                ]
+            }),
+        );
+        // Au premier échec, Zyvro annule lui-même, tout de suite, sous le verrou
+        // des fusions : aucune autre ne passe sur une branche principale cassée.
+        if first {
+            let why = "Réglage : au premier échec, Zyvro revient sur la fusion et la session reprend sur sa branche.";
+            if self.answer_now(asked, action_id("revert", task), why, true).is_some() {
+                self.revert_locked(task).await;
+            }
+        }
+    }
+
+    /// L'humain revient sur une fusion qui a cassé la branche principale : la
+    /// fusion est annulée, la session reprend sur sa branche avec la recette.
+    async fn revert_merge(self: Arc<Self>, task: TaskId) {
+        let guard = self.merging.lock().await;
+        self.revert_locked(task).await;
+        drop(guard);
+    }
+
+    /// Annule la fusion d'une tâche ; l'appelant tient le verrou des fusions.
+    async fn revert_locked(self: &Arc<Self>, task: TaskId) {
+        let root = self.engine.root().to_path_buf();
+        // Déjà annulée : une seconde annulation rétablirait la fusion.
+        let check = self.engine.read(|s| s.main_check.clone().filter(|c| c.task == task && c.reverted_by.is_none()));
+        let Some(mut check) = check else { return };
+        let (commit, message) = (check.run.commit.clone(), format!("Annule la fusion de {task} : {} ne passait plus ses vérifications", check.into));
+        let reverted = tokio::task::spawn_blocking(move || git::revert_merge(&root, &commit, &message)).await.unwrap_or_else(|e| Err(e.to_string()));
+        match reverted {
+            Ok(revert) => {
+                check.reverted_by = Some(revert.clone());
+                let _ = self.engine.record(vec![EventKind::MainChecked { check }]);
+                self.book().held_tasks.remove(&task);
+                self.system(
+                    tools::TASK_UPDATE,
+                    json!({
+                        "task": task,
+                        "stage": "ready",
+                        "release_agent": true,
+                        "clear_flag": true,
+                        "gates": [{ "gate": "merge", "state": "pending" }, { "gate": "approval", "state": "pending" }, { "gate": "review", "state": "pending" }],
+                        "activity": format!("Fusion annulée ({revert}) : la session reprend sur sa branche")
+                    }),
+                );
+            }
+            Err(e) => {
+                self.system(
+                    tools::ASK_HUMAN,
+                    json!({
+                        "kind": "fail",
+                        "title": format!("La fusion de {task} n’a pas pu être annulée"),
+                        "task": task,
+                        "body": truncate(&e, 600),
+                        "actions": [{ "id": action_id("keep", task), "label": "Je m’en occupe", "key": "K", "variant": "primary" }]
+                    }),
+                );
+            }
+        }
+        self.merge_waiting();
+    }
+
     async fn run_merge(self: Arc<Self>, task: TaskId) {
+        if self.main_broken() {
+            self.system(tools::TASK_UPDATE, json!({ "task": task, "activity": "Fusion en attente : la branche principale ne passe plus ses vérifications" }));
+            return;
+        }
         let _one_at_a_time = self.merging.lock().await;
         let Some(current) = self.engine.read(|s| s.tasks.get(&task).cloned()) else { return };
         if current.stage != Stage::Approved {
@@ -971,7 +1169,7 @@ impl Inner {
             .await
             .unwrap_or_else(|e| MergeOutcome::Failed(e.to_string()));
 
-        let ask = |title: String, body: String, facts: Vec<Value>, rework: bool| {
+        let ask = |title: String, body: String, facts: Vec<Value>, rework: bool| -> Option<Value> {
             let mut actions = Vec::new();
             if rework {
                 actions.push(json!({ "id": action_id("rework", task), "label": "Confier le conflit à une session", "key": "G", "variant": "primary" }));
@@ -985,7 +1183,7 @@ impl Inner {
             self.system(
                 tools::ASK_HUMAN,
                 json!({ "kind": "merge", "title": title, "task": task, "body": body, "facts": facts, "actions": actions }),
-            );
+            )
         };
         let failed_gate = |activity: &str| {
             self.system(
@@ -1005,16 +1203,27 @@ impl Inner {
                         "activity": format!("Fusionnée dans {into} ({commit})")
                     }),
                 );
-                let _ = tokio::task::spawn_blocking(move || git::cleanup_task(&root, task)).await;
+                let after = self.engine.read(|s| s.checks.as_ref().and_then(|c| c.after_merge.clone()));
+                match after {
+                    // Sous le verrou des fusions : la suivante attend le verdict sur main.
+                    Some(command) => self.check_main(task, commit, into, command).await,
+                    None => {
+                        let _ = tokio::task::spawn_blocking(move || git::cleanup_task(&root, task)).await;
+                    }
+                }
             }
             MergeOutcome::Conflict { files, into } => {
                 failed_gate(&format!("Conflit avec {into}"));
-                ask(
+                let first = self.engine.read(|s| auto_answers(s, task, "rework") == 0);
+                let asked = ask(
                     format!("{task} entre en conflit avec {into}"),
                     "La fusion a été annulée : rien n’a changé dans le projet. Une session peut intégrer la branche principale dans la sienne et résoudre les conflits.".to_owned(),
                     vec![json!({ "label": "Fichiers en conflit", "text": files.join(", ") })],
                     true,
                 );
+                if first {
+                    self.answer_now(asked, action_id("rework", task), "Réglage : un premier conflit est confié à la session, qui intègre la branche principale.", false);
+                }
             }
             MergeOutcome::Dirty { into } => {
                 failed_gate(&format!("{into} a des modifications non commitées"));
@@ -1051,19 +1260,27 @@ impl Inner {
     }
 
     fn maybe_start_manager(self: &Arc<Self>) {
-        let intent: Option<Intent> = {
-            let book = self.book();
-            if book.manager.is_some() {
-                return;
-            }
-            let failed = book.failed_intents.clone();
-            drop(book);
-            self.engine.read(|s| s.open_intents().find(|i| !failed.contains(&i.id)).cloned())
-        };
-        let Some(intent) = intent else { return };
-        // Le manager tourne sur le forfait Codex : même règle que les sessions sur Claude.
-        if self.quota(Provider::Codex, &format!("l’intention {} à découper", intent.id)) != QuotaGate::Open {
+        if self.book().manager.is_some() {
             return;
+        }
+        let Some(intent) = self.engine.read(|s| s.intents.values().find(|i| i.awaits_manager()).cloned()) else { return };
+        // Le manager tourne sur le forfait Codex : même règle que les sessions sur Claude.
+        if self.quota(Provider::Codex) != QuotaGate::Open {
+            return;
+        }
+        // Le fil lui est remis jusqu'ici ; ce que l'humain écrira pendant son
+        // tour lui arrivera au suivant.
+        let _ = self.engine.record(vec![EventKind::IntentRead { intent: intent.id, upto: intent.messages.len() }]);
+        // Ses questions encore ouvertes sur ce fil : tu y as peut-être répondu
+        // en écrivant ; il relit le fil et les repose si elles bloquent encore.
+        let asked: Vec<DecisionId> = self.engine.read(|s| {
+            s.open_decisions()
+                .filter(|d| d.requested_by == Actor::Manager && d.intent == Some(intent.id) && d.kind == DecisionKind::Question)
+                .map(|d| d.id)
+                .collect()
+        });
+        for id in asked {
+            self.engine.expire(id, "Le fil a repris : le manager relit tes messages et repose la question si elle bloque encore.");
         }
         let (stop_tx, stop_rx) = oneshot::channel();
         self.book().manager = Some(Running {
@@ -1071,7 +1288,7 @@ impl Inner {
                 kind: AgentKind::Manager,
                 name: "Manager".into(),
                 target: intent.id.to_string(),
-                title: intent.text.clone(),
+                title: intent.title(),
                 started_at: now_ms(),
                 tokens: 0,
             },
@@ -1101,7 +1318,7 @@ impl Inner {
                     .collect()
             })
         };
-        if candidates.is_empty() || !self.claude_allows_sessions(candidates.len()) {
+        if candidates.is_empty() || !self.claude_allows_sessions() {
             return;
         }
         for task in candidates {
@@ -1170,8 +1387,11 @@ impl Inner {
             .current_dir(&root);
         let log = log_path(&root, &format!("manager-{}", intent.id));
         let map = self.engine.read(|s| s.project_map.clone());
-        let knowledge = self.engine.read(|s| knowledge_section(s, &intent.text, KNOWLEDGE_GIVEN));
-        let outcome = run_agent(cmd, manager_prompt(&intent, note.as_deref(), map.as_ref(), &knowledge), &log, stop, |line| {
+        let about: String = intent.messages.iter().filter(|m| m.from == Actor::Human).map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n");
+        let knowledge = self.engine.read(|s| knowledge_section(s, &about, KNOWLEDGE_GIVEN));
+        let tasks = self.engine.read(|s| tasks_section(s, &intent));
+        let prompt = manager_prompt(&intent, &tasks, note.as_deref(), map.as_ref(), &knowledge);
+        let outcome = run_agent(cmd, prompt, &log, stop, |line| {
             let Ok(event) = serde_json::from_str::<Value>(line) else { return LineEffect::None };
             match event["type"].as_str() {
                 Some("turn.completed") => LineEffect::Turn(Tokens::from_codex(&event["usage"])),
@@ -1204,18 +1424,22 @@ impl Inner {
             });
         }
 
-        let still_open = self.engine.read(|s| s.intents.get(&intent.id).is_some_and(|i| i.status == IntentStatus::Open));
-        if still_open && !outcome.stopped {
-            self.book().failed_intents.insert(intent.id);
-            let why = outcome.last_message.unwrap_or_else(|| match outcome.error {
-                Some(e) => format!("Le manager n’a pas pu démarrer : {e}"),
-                None => "Le manager s’est arrêté sans engager de plan.".to_owned(),
-            });
+        // Son dernier message est sa réponse dans le fil.
+        let reply = outcome.last_message.clone().filter(|m| !m.trim().is_empty());
+        let posted = reply.as_ref().is_some_and(|text| {
+            self.engine.call(&Actor::Manager, tools::INTENT_MESSAGE, json!({ "intent": intent.id, "text": text.trim() })).is_ok()
+        });
+        if !posted && !outcome.stopped {
+            let why = match outcome.error {
+                Some(e) => format!("Le manager n’a pas pu travailler : {e}"),
+                None => "Le manager s’est arrêté sans répondre.".to_owned(),
+            };
             self.system(
                 tools::ASK_HUMAN,
                 json!({
                     "kind": "fail",
-                    "title": format!("Le manager n’a pas découpé {}", intent.id),
+                    "title": format!("Le manager n’a pas répondu sur {}", intent.id),
+                    "intent": intent.id,
                     "body": truncate(&why, 600),
                     "facts": [
                         { "label": "Intention", "text": intent.text },
@@ -1274,6 +1498,7 @@ impl Inner {
         let resume = self.book().conversations.get(&task.id).cloned();
         let checks = self.engine.read(|s| s.checks.clone()).unwrap_or_default();
         let map = self.engine.read(|s| s.project_map.clone());
+        let policy = self.engine.read(|s| s.policy.clone());
         let knowledge = self.engine.read(|s| knowledge_section(s, &format!("{} {}", task.title, task.brief), KNOWLEDGE_GIVEN));
         let mut cmd = Command::new(&self.config.claude);
         cmd.args(["-p", "--output-format", "stream-json", "--verbose", "--model"])
@@ -1287,7 +1512,7 @@ impl Inner {
             .arg("--append-system-prompt")
             .arg(session_rules(&task, &checks, map.as_ref(), &knowledge))
             .arg("--allowedTools")
-            .args(allowed_tools(&checks))
+            .args(allowed_tools(&checks, &policy))
             // Une demande de permission attend l'humain : pas d'abandon après une minute.
             .env("MCP_TOOL_TIMEOUT", "86400000")
             .current_dir(&workdir);
@@ -1538,6 +1763,9 @@ fn pending_feedback(state: &ProjectState, task: TaskId) -> Option<Feedback> {
     if let Some(run) = state.check_runs.get(&task).and_then(|v| v.last()) {
         offer(run.at, (!run.passed()).then(|| Feedback { from: FROM_ZYVRO, text: run.feedback() }));
     }
+    if let Some(main) = state.main_check.as_ref().filter(|m| m.task == task && m.reverted_by.is_some()) {
+        offer(main.run.at, Some(Feedback { from: FROM_ZYVRO, text: main.feedback() }));
+    }
     latest.and_then(|(_, feedback)| feedback)
 }
 
@@ -1569,14 +1797,6 @@ fn check_rounds(state: &ProjectState, task: TaskId) -> usize {
 
 /// La cible des actions de la question sur les vérifications du projet.
 const CHECKS_TARGET: &str = "checks";
-
-fn check_label(gate: GateKind) -> &'static str {
-    match gate {
-        GateKind::Build => "Build",
-        GateKind::Tests => "Tests",
-        _ => "Format",
-    }
-}
 
 /// Les vérifications du projet passent avant toute relecture : `None` quand
 /// elles sont faites et réussies sur le commit à relire (ou qu'il n'y en a pas).
@@ -1617,10 +1837,12 @@ enum ReviewStep {
     SendBack,
     /// À l'humain de relire (relecture faite, sautée, ou tours épuisés).
     AskHuman,
+    /// Vérifiée et approuvée par le relecteur : Zyvro la fusionne (réglages).
+    Merge,
 }
 
 /// L'étape suivante d'une tâche en revue, sans décision humaine ouverte.
-fn review_step(state: &ProjectState, task: &Task, cross_review: bool, skipped: bool, head: Option<&str>) -> ReviewStep {
+fn review_step(state: &ProjectState, task: &Task, cross_review: bool, skipped: bool, head: Option<&str>, auto_merge: bool) -> ReviewStep {
     if let Some(step) = checks_step(state, task, head) {
         return step;
     }
@@ -1629,6 +1851,7 @@ fn review_step(state: &ProjectState, task: &Task, cross_review: bool, skipped: b
     }
     match task.gates.get(GateKind::Review) {
         GateState::Running => ReviewStep::Wait,
+        GateState::Passed if auto_merge => ReviewStep::Merge,
         GateState::Passed => ReviewStep::AskHuman,
         GateState::Failed => match latest_review(state, task.id) {
             Some(r) if r.verdict == Verdict::Changes => {
@@ -1701,7 +1924,7 @@ Rends ton verdict en appelant une seule fois l’outil zyvro_review_submit du se
         id = task.id,
         title = task.title,
         brief = task.brief,
-        activity = task.activity.as_deref().unwrap_or("aucun"),
+        activity = task.report().unwrap_or("aucun"),
     )
 }
 
@@ -1744,57 +1967,177 @@ fn startable(s: &ProjectState, t: &Task) -> bool {
         && s.intents.get(&t.intent).is_none_or(|i| i.status != IntentStatus::Dropped)
 }
 
-/// La fenêtre de limite qu'une décision « quota » de Zyvro concerne.
-fn quota_key(decision: &Decision) -> Option<String> {
-    decision.actions.iter().find_map(|a| a.id.split_once('/').map(|(_, key)| key.to_owned()))
-}
-
 #[derive(Clone, Debug, PartialEq)]
 enum QuotaGate {
     /// Les agents de ce fournisseur peuvent partir.
     Open,
-    /// La question est posée : on attend la réponse de l'humain.
-    Pending,
-    /// Limite atteinte, ou l'humain a choisi d'attendre la réinitialisation.
+    /// Limite atteinte, ou seuil des réglages dépassé : on attend la réinitialisation.
     Hold,
-    /// Au-delà du seuil, sans réponse de l'humain pour cette fenêtre.
-    Ask(UsageLimit),
 }
 
 /// Ce que le forfait d'un fournisseur permet, d'après les limites observées et
-/// les réponses de l'humain ; avec les questions devenues sans objet à clore.
+/// le seuil des réglages ; avec les anciennes questions d'usage à clore.
 fn quota_gate(s: &ProjectState, provider: Provider, now: u64) -> (QuotaGate, Vec<(DecisionId, &'static str)>) {
-    let tightest = s.costs.tightest(provider, now);
-    let asking = tightest.filter(|l| !l.exhausted() && l.percent >= QUOTA_ASK_PERCENT);
-    let key = asking.map(UsageLimit::key);
-    let prefix = format!("{}:", provider.label().to_lowercase());
-    // Les questions closes par Zyvro lui-même ne comptent pas comme des réponses.
-    let quota: Vec<&Decision> = s
-        .decisions
-        .values()
+    let stale = s
+        .open_decisions()
         .filter(|d| d.kind == DecisionKind::Quota && d.requested_by == Actor::System)
-        .filter(|d| quota_key(d).is_some_and(|k| k.starts_with(&prefix)))
-        .filter(|d| d.resolution.as_ref().is_none_or(|r| r.by != Actor::System))
+        .map(|d| (d.id, "Remplacée par le seuil d’usage des Réglages."))
         .collect();
-    let why = match tightest {
-        Some(l) if l.exhausted() => "La limite est atteinte : Zyvro reprendra à sa réinitialisation.",
-        _ => "La limite a été réinitialisée ou est redescendue.",
-    };
-    let stale = quota.iter().filter(|d| d.is_open() && quota_key(d) != key).map(|d| (d.id, why)).collect();
-    let gate = match (tightest, asking) {
-        (None, _) => QuotaGate::Open,
-        (Some(l), _) if l.exhausted() => QuotaGate::Hold,
-        (Some(_), None) => QuotaGate::Open,
-        (Some(_), Some(limit)) => match quota.iter().rev().find(|d| quota_key(d) == key) {
-            Some(d) => match &d.resolution {
-                Some(r) if r.answer.starts_with("go/") => QuotaGate::Open,
-                Some(_) => QuotaGate::Hold,
-                None => QuotaGate::Pending,
-            },
-            None => QuotaGate::Ask(limit.clone()),
-        },
+    let gate = match s.costs.tightest(provider, now) {
+        Some(l) if l.exhausted() || l.percent >= s.policy.pause_at => QuotaGate::Hold,
+        _ => QuotaGate::Open,
     };
     (gate, stale)
+}
+
+/// Décisions de cette tâche auxquelles Zyvro a déjà répondu seul par ce verbe.
+fn auto_answers(s: &ProjectState, task: TaskId, verb: &str) -> usize {
+    let prefix = format!("{verb}/");
+    s.decisions
+        .values()
+        .filter(|d| d.task == Some(task))
+        .filter_map(|d| d.resolution.as_ref())
+        .filter(|r| r.by == Actor::System && r.answer.starts_with(&prefix))
+        .count()
+}
+
+/// Le libellé « Tâches » d'une décision de plan : la version du plan qu'elle montre.
+const PLAN_TASKS: &str = "Tâches";
+
+fn plan_ids(tasks: &[&Task]) -> String {
+    tasks.iter().map(|t| t.id.to_string()).collect::<Vec<_>>().join(", ")
+}
+
+/// Les décisions « Plan à lancer » à poser, et celles devenues sans objet.
+fn plan_proposals(s: &ProjectState, busy: Option<&str>) -> (Vec<Value>, Vec<(DecisionId, &'static str)>) {
+    let open: Vec<&Decision> = s.open_decisions().filter(|d| d.kind == DecisionKind::Plan).collect();
+    let shown = |d: &Decision| d.facts.iter().find(|f| f.label == PLAN_TASKS).map(|f| f.text.clone()).unwrap_or_default();
+    let mut stale = Vec::new();
+    for d in &open {
+        let Some(intent) = d.intent.and_then(|i| s.intents.get(&i)) else {
+            stale.push((d.id, "L’intention n’est plus là."));
+            continue;
+        };
+        let current = plan_ids(&s.proposed_tasks(intent.id));
+        if intent.status == IntentStatus::Dropped {
+            stale.push((d.id, "L’intention est abandonnée."));
+        } else if current.is_empty() {
+            stale.push((d.id, "Plus de tâche proposée : le plan a été lancé ou retiré."));
+        } else if current != shown(d) {
+            stale.push((d.id, "Le plan a changé : sa nouvelle version t’est proposée."));
+        }
+    }
+    let mut asks = Vec::new();
+    for intent in s.intents.values().filter(|i| i.status != IntentStatus::Dropped) {
+        let drafts = s.proposed_tasks(intent.id);
+        // Le manager d'abord : il répond, et peut encore changer le plan.
+        if drafts.is_empty() || intent.awaits_manager() || busy == Some(intent.id.to_string().as_str()) {
+            continue;
+        }
+        let ids = plan_ids(&drafts);
+        if open.iter().any(|d| d.intent == Some(intent.id) && shown(d) == ids) {
+            continue;
+        }
+        let mut facts = vec![json!({ "label": PLAN_TASKS, "text": ids })];
+        for t in &drafts {
+            let deps = if t.depends_on.is_empty() {
+                String::new()
+            } else {
+                format!(" · après {}", t.depends_on.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))
+            };
+            facts.push(json!({ "label": t.id.to_string(), "text": format!("{} · {} · {}{deps}", t.title, t.role.label(), t.lane.format(t.budget)) }));
+        }
+        let budget: Vec<String> = [Lane::Subscription, Lane::Api]
+            .into_iter()
+            .filter_map(|lane| {
+                let total: u64 = drafts.iter().filter(|t| t.lane == lane).map(|t| t.budget).sum();
+                (total > 0).then(|| lane.format(total))
+            })
+            .collect();
+        facts.push(json!({ "label": "Budget", "text": budget.join(" + ") }));
+        let n = drafts.len();
+        asks.push(json!({
+            "kind": "plan",
+            "intent": intent.id,
+            "title": format!("Plan pour {} : {n} tâche{}", intent.id, if n > 1 { "s" } else { "" }),
+            "body": intent.title(),
+            "facts": facts,
+            "actions": [
+                { "id": action_id("launch", intent.id), "label": "Lancer le plan", "key": "L", "variant": "primary" },
+                { "id": action_id("drop", intent.id), "label": "Abandonner l’intention", "key": "X", "variant": "danger" }
+            ]
+        }));
+    }
+    (asks, stale)
+}
+
+/// Les intentions à livrer (tout est fusionné, le manager n'a rien en cours
+/// dessus, rien n'attend l'humain), et les livraisons devenues sans objet.
+fn deliveries(s: &ProjectState, busy: Option<&str>) -> (Vec<IntentId>, Vec<(DecisionId, &'static str)>) {
+    let stale = s
+        .open_decisions()
+        .filter(|d| d.kind == DecisionKind::Delivery)
+        .filter(|d| d.intent.and_then(|i| s.intents.get(&i)).is_none_or(|i| i.status != IntentStatus::Delivered))
+        .map(|d| (d.id, "L’intention reprend : de nouvelles tâches lui ont été ajoutées."))
+        .collect();
+    let ready = s
+        .intents
+        .values()
+        .filter(|i| i.status == IntentStatus::Planned && !i.tasks.is_empty())
+        .filter(|i| i.tasks.iter().all(|t| s.tasks.get(t).is_none_or(|t| t.stage == Stage::Merged)))
+        .filter(|i| !i.awaits_manager() && busy != Some(i.id.to_string().as_str()))
+        .filter(|i| !s.open_decisions().any(|d| d.intent == Some(i.id)))
+        .map(|i| i.id)
+        .collect();
+    (ready, stale)
+}
+
+/// La décision « Livraison » : ce qui a changé, tâche par tâche, ce qui a été
+/// appris et décidé, et ce que ça a coûté.
+fn delivery_ask(s: &ProjectState, intent: &Intent) -> Value {
+    let tasks: Vec<&Task> = intent.tasks.iter().filter_map(|t| s.tasks.get(t)).collect();
+    let mut facts: Vec<Value> = tasks
+        .iter()
+        .map(|t| json!({ "label": format!("{} · {}", t.id, t.title), "text": truncate(t.report().unwrap_or("Fusionnée."), 400) }))
+        .collect();
+    let archived = intent.tasks.len() - tasks.len();
+    if archived > 0 {
+        facts.push(json!({ "label": "Plus anciennes", "text": format!("{archived} tâche(s) fusionnée(s) depuis plus d’une semaine") }));
+    }
+    let tokens: u64 = tasks.iter().filter_map(|t| s.costs.tasks.get(&t.id)).map(|t| t.tokens.billable()).sum();
+    if tokens > 0 {
+        facts.push(json!({ "label": "Coût", "text": format!("{} jetons hors cache (sessions et relectures)", format_tokens(tokens)) }));
+    }
+    let learned: Vec<String> = s
+        .knowledge
+        .iter()
+        .filter(|k| k.is_active() && k.task.is_some_and(|t| intent.tasks.contains(&t)))
+        .map(|k| format!("{} {}", k.id, k.title))
+        .collect();
+    if !learned.is_empty() {
+        facts.push(json!({ "label": "Savoir ajouté", "text": learned.join(" · ") }));
+    }
+    let decided: Vec<String> = s
+        .decisions
+        .values()
+        .filter(|d| d.intent == Some(intent.id) && d.kind == DecisionKind::Question)
+        .filter_map(|d| d.resolution.as_ref().filter(|r| r.by == Actor::Human).map(|r| format!("{} → {}", d.title, r.label)))
+        .collect();
+    if !decided.is_empty() {
+        facts.push(json!({ "label": "Tes décisions", "text": decided.join(" · ") }));
+    }
+    let n = intent.tasks.len();
+    json!({
+        "kind": "delivery",
+        "intent": intent.id,
+        "title": format!("{} est livrée : {}", intent.id, intent.title()),
+        "body": format!(
+            "{n} tâche{s} fusionnée{s}. Valide pour clore l’intention, ou écris au manager dans le fil pour une suite.",
+            s = if n > 1 { "s" } else { "" }
+        ),
+        "facts": facts,
+        "actions": [{ "id": action_id("accept", intent.id), "label": "Valider", "key": "V", "variant": "primary" }]
+    })
 }
 
 fn log_path(root: &Path, name: &str) -> PathBuf {
@@ -1831,22 +2174,70 @@ fn map_section(map: Option<&ProjectMap>) -> String {
     }
 }
 
-fn manager_prompt(intent: &Intent, note: Option<&str>, map: Option<&ProjectMap>, knowledge: &str) -> String {
+/// Messages du fil donnés au manager, au plus (les plus récents).
+const THREAD_GIVEN: usize = 20;
+/// Longueur d'un message du fil dans le prompt.
+const MESSAGE_EXCERPT: usize = 2000;
+
+/// Les tâches d'une intention, telles que le manager les voit.
+fn tasks_section(state: &ProjectState, intent: &Intent) -> String {
+    let rows: Vec<String> = intent
+        .tasks
+        .iter()
+        .map(|id| match state.tasks.get(id) {
+            Some(t) => {
+                let report = t.report().map_or_else(String::new, |r| format!(" — {}", truncate(r, 200)));
+                format!("- {} · {} · {}{report}", t.id, t.stage.label(), t.title)
+            }
+            None => format!("- {id} · fusionnée depuis plus d’une semaine"),
+        })
+        .collect();
+    if rows.is_empty() { "Aucune tâche pour l’instant.".to_owned() } else { rows.join("\n") }
+}
+
+fn manager_prompt(intent: &Intent, tasks: &str, note: Option<&str>, map: Option<&ProjectMap>, knowledge: &str) -> String {
+    let skipped = intent.messages.len().saturating_sub(THREAD_GIVEN);
+    let mut thread: Vec<String> = intent
+        .messages
+        .iter()
+        .skip(skipped)
+        .map(|m| {
+            let who = match m.from {
+                Actor::Human => "Humain",
+                Actor::Manager => "Toi (manager)",
+                _ => "Zyvro",
+            };
+            format!("[{who}] {}", truncate(m.text.trim(), MESSAGE_EXCERPT))
+        })
+        .collect();
+    if skipped > 0 {
+        thread.insert(0, format!("[… {skipped} messages plus anciens]"));
+    }
     let mut prompt = format!(
         "Tu es le manager de Zyvro, l’agent chef d’un atelier où des agents IA écrivent le code et où un humain dirige. \
-Tu découpes les intentions de l’humain en tâches que des sessions Claude Code exécuteront en parallèle, chacune dans son worktree Git. \
+Tu discutes avec l’humain dans le fil de son intention, et tu découpes le travail en tâches que des sessions Claude Code exécutent en parallèle, chacune dans son worktree Git. \
 Tu ne codes pas et tu ne modifies aucun fichier. Pour lire le dépôt, sers-toi de tes commandes en lecture seule (lister, lire un fichier, chercher) ; pour agir (plan, questions, savoir, carte du projet), uniquement des outils MCP du serveur « zyvro ».
 
-Procédure, en restant économe (chaque lecture coûte) :
-1. Pars de la carte du projet donnée plus bas : elle dit où vivent les choses. N’explore le dépôt (en lecture seule) que pour ce qu’elle ne couvre pas. S’il n’y a pas de carte, ou si elle est fausse ou incomplète pour ce découpage, réécris-la avec zyvro_project_map_update : courte et complète, utile au prochain agent (modules et où vit quoi, fichiers clés, commandes de build et de test, conventions).
-2. Le savoir du projet qui semble s’appliquer est donné plus bas : respecte les décisions de l’humain, reprends les conventions dans les briefs. Cherche (zyvro_knowledge_search) seulement ce qui manque.
-3. Si un choix revient vraiment à l’humain et bloque le découpage, pose-lui la question avec zyvro_ask_human (au moins deux réponses, une recommandée), puis attends avec zyvro_decision_wait. Sinon, ne le sollicite pas.
-4. Engage le plan avec zyvro_plan_commit : des tâches petites et vérifiables (une session chacune), un brief précis (quoi, où, limites, comment vérifier), un rôle, des dépendances seulement quand elles sont réelles pour garder le parallélisme. \
-Budget en jetons entiers : une session coûte déjà environ 50000 jetons au démarrage, compte donc 150000 à 400000 pour une petite tâche, jusqu’à 1000000 pour une grosse.
-5. N’appelle pas zyvro_task_update après le plan : les sessions rendront compte elles-mêmes. Termine par un résumé d’une ligne.
+À chaque tour, en restant économe (chaque lecture coûte) :
+1. Lis le fil plus bas et réponds au dernier message de l’humain. Une question, une remarque, une demande de changement : traite-la.
+2. Pars de la carte du projet donnée plus bas : elle dit où vivent les choses. N’explore le dépôt que pour ce qu’elle ne couvre pas. Si elle manque, est fausse ou incomplète pour ce travail, réécris-la avec zyvro_project_map_update : courte et complète, utile au prochain agent.
+3. Le savoir du projet qui semble s’appliquer est donné plus bas : respecte les décisions de l’humain, reprends les conventions dans les briefs. Cherche (zyvro_knowledge_search) seulement ce qui manque.
+4. S’il faut du travail, propose le plan avec zyvro_plan_commit : des tâches petites et vérifiables (une session chacune), un brief précis (quoi, où, limites, comment vérifier), un rôle, des dépendances seulement quand elles sont réelles. \
+Budget en jetons entiers : une session coûte déjà environ 50000 jetons au démarrage, compte donc 150000 à 400000 pour une petite tâche, jusqu’à 1000000 pour une grosse. \
+L’humain lance le plan lui-même. Tant qu’il ne l’a pas lancé, un nouveau plan remplace toutes les tâches proposées : redonne alors toutes celles que tu veux garder. Sur une intention déjà lancée, ne propose que les tâches à ajouter.
+5. Si un choix revient vraiment à l’humain et bloque, pose-lui la question avec zyvro_ask_human (intent \"{id}\", au moins deux réponses, une recommandée), puis termine ton tour sans attendre : sa réponse arrivera dans le fil et tu seras relancé. Tes questions restées sans réponse sont closes quand l’humain écrit : s’il n’y a pas répondu dans le fil et qu’elles bloquent encore, repose-les. Une simple précision se demande dans ton message final.
+6. N’appelle ni zyvro_task_update ni zyvro_intent_message. Ton dernier message est ta réponse dans le fil : court, en français, au tutoiement ; dis ce que tu proposes ou réponds, sans recopier le plan (l’humain le voit).
 
-Intention {} : « {} »",
-        intent.id, intent.text
+Intention {id} ({status}).
+
+Fil, du plus ancien au plus récent :
+{thread}
+
+Tâches de l’intention :
+{tasks}",
+        id = intent.id,
+        status = intent.status.label(),
+        thread = thread.join("\n\n"),
     );
     if let Some(note) = note {
         prompt.push_str("\n\n");
@@ -1861,12 +2252,20 @@ Intention {} : « {} »",
 
 /// Outils accordés d'office aux sessions : Zyvro, Git, et les vérifications
 /// du projet que l'humain a acceptées.
-fn allowed_tools(checks: &Checks) -> Vec<String> {
+fn allowed_tools(checks: &Checks, policy: &Policy) -> Vec<String> {
     let mut tools: Vec<String> = SESSION_ALLOWED_TOOLS.iter().map(|t| (*t).to_owned()).collect();
-    for (_, command) in checks.commands() {
-        let prefix = zyvro_core::checks::command_prefix(command);
-        tools.push(format!("Bash({prefix}:*)"));
-        tools.push(format!("PowerShell({prefix}:*)"));
+    let prefixes = checks
+        .commands()
+        .into_iter()
+        .map(|(_, command)| zyvro_core::checks::command_prefix(command).to_owned())
+        .chain(policy.allowed_commands.iter().cloned());
+    for prefix in prefixes {
+        for shell in ["Bash", "PowerShell"] {
+            let tool = format!("{shell}({prefix}:*)");
+            if !tools.contains(&tool) {
+                tools.push(tool);
+            }
+        }
     }
     tools
 }
@@ -2164,72 +2563,80 @@ mod tests {
     }
 
     #[test]
-    fn the_human_decides_past_ninety_percent() {
-        use zyvro_core::event::Event;
-        let at = 1_000;
+    fn zyvro_pauses_at_the_threshold_of_the_settings() {
         let mut s = ProjectState::default();
-        let mut seq = 0;
-        let mut apply = |s: &mut ProjectState, kind: EventKind| {
-            seq += 1;
-            s.apply(&Event { seq, at, actor: Actor::System, tool: None, kind });
-        };
-        let limit = |percent: u8, status: &str, resets_at: u64| UsageLimit {
+        let mut j = Journal { seq: 0, at: 1_000 };
+        let limit = |percent: u8, status: &str| UsageLimit {
             provider: Provider::Claude,
             window: "seven_day".into(),
             percent,
-            resets_at: Some(resets_at),
+            resets_at: Some(50_000),
             status: status.into(),
-            observed_at: at,
+            observed_at: 1_000,
         };
-        let quota_gate = |s: &ProjectState, at| super::quota_gate(s, Provider::Claude, at);
-        assert_eq!(quota_gate(&s, at), (QuotaGate::Open, vec![]), "rien d'observé");
-        apply(&mut s, EventKind::UsageObserved { limit: limit(70, "allowed", 50_000) });
-        assert_eq!(quota_gate(&s, at).0, QuotaGate::Open);
+        let gate = |s: &ProjectState| quota_gate(s, Provider::Claude, 2_000).0;
+        assert_eq!(gate(&s), QuotaGate::Open, "rien d’observé");
+        j.record(&mut s, EventKind::UsageObserved { limit: limit(94, "allowed_warning") });
+        assert_eq!(gate(&s), QuotaGate::Open);
+        j.record(&mut s, EventKind::UsageObserved { limit: limit(95, "allowed_warning") });
+        assert_eq!(gate(&s), QuotaGate::Hold, "le seuil par défaut est 95 %");
+        assert_eq!(quota_gate(&s, Provider::Codex, 2_000).0, QuotaGate::Open, "Claude ne retient pas Codex");
+        // L'humain monte le seuil : Zyvro continue jusqu'à la limite.
+        j.call(&mut s, Actor::Human, tools::POLICY_SET, json!({ "pause_at": 100 }));
+        assert_eq!(gate(&s), QuotaGate::Open);
+        j.record(&mut s, EventKind::UsageObserved { limit: limit(100, "rejected") });
+        assert_eq!(gate(&s), QuotaGate::Hold, "épuisée : plus rien ne part");
+        // Une ancienne question d'usage est close par le réglage.
+        j.call(&mut s, Actor::System, tools::ASK_HUMAN, json!({ "kind": "quota", "title": "Limite", "actions": [{ "id": "go/x", "label": "Continuer" }, { "id": "wait/x", "label": "Attendre" }] }));
+        assert_eq!(quota_gate(&s, Provider::Codex, 2_000).1.len(), 1);
+    }
 
-        apply(&mut s, EventKind::UsageObserved { limit: limit(95, "allowed_warning", 50_000) });
-        assert_eq!(quota_gate(&s, at).0, QuotaGate::Ask(limit(95, "allowed_warning", 50_000)));
+    #[test]
+    fn a_proposed_plan_waits_for_the_human_then_the_intention_is_delivered() {
+        let mut s = ProjectState::default();
+        let mut j = Journal { seq: 0, at: 1_000 };
+        let task = |key: &str| json!({ "key": key, "title": key, "brief": "…", "role": "implementer", "budget": 200000 });
+        j.call(&mut s, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "Ajoute les pluriels" }));
+        j.record(&mut s, EventKind::IntentRead { intent: IntentId(1), upto: 1 });
+        j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("a"), task("b")] }));
+        // Pas pendant le tour du manager : il peut encore changer le plan.
+        assert!(plan_proposals(&s, Some("I-1")).0.is_empty());
+        let (asks, stale) = plan_proposals(&s, None);
+        assert_eq!((asks.len(), stale.len()), (1, 0));
+        assert_eq!(asks[0]["facts"][0]["text"], json!("T-1, T-2"));
+        assert_eq!(asks[0]["actions"][0]["id"], json!("launch/I-1"));
+        assert!(!startable(&s, &s.tasks[&TaskId(1)]), "proposée, pas lancée");
+        j.call(&mut s, Actor::System, tools::ASK_HUMAN, asks[0].clone());
+        assert!(plan_proposals(&s, None).0.is_empty(), "une seule décision par version du plan");
 
-        // La question est posée : on attend la réponse.
-        let mut state = s.clone();
-        let ask = |state: &ProjectState| {
-            let key = limit(95, "", 50_000).key();
-            tools::execute(
-                state,
-                &Actor::System,
-                tools::ASK_HUMAN,
-                json!({ "kind": "quota", "title": "Limite", "actions": [
-                    { "id": action_id("go", &key), "label": "Continuer" },
-                    { "id": action_id("wait", &key), "label": "Attendre" }
-                ] }),
-                at,
-            )
-            .unwrap()
-            .events
-        };
-        for kind in ask(&state) {
-            apply(&mut state, kind);
-        }
-        assert_eq!(quota_gate(&state, at), (QuotaGate::Pending, vec![]));
-        // La question sur Claude ne retient pas Codex.
-        assert_eq!(super::quota_gate(&state, Provider::Codex, at), (QuotaGate::Open, vec![]));
-        let answer = |state: &ProjectState, by: Actor, answer: &str| {
-            tools::execute(state, &by, tools::DECISION_RESOLVE, json!({ "decision": "D-1", "answer": answer }), at).unwrap().events
-        };
-        let mut wait = state.clone();
-        for kind in answer(&wait, Actor::Human, "wait/claude:seven_day:50") {
-            apply(&mut wait, kind);
-        }
-        assert_eq!(quota_gate(&wait, at).0, QuotaGate::Hold);
-        let mut go = state.clone();
-        for kind in answer(&go, Actor::Human, "go/claude:seven_day:50") {
-            apply(&mut go, kind);
-        }
-        assert_eq!(quota_gate(&go, at).0, QuotaGate::Open);
-        // Limite atteinte : plus de session, même acceptée.
-        apply(&mut go, EventKind::UsageObserved { limit: limit(100, "rejected", 50_000) });
-        assert_eq!(quota_gate(&go, at).0, QuotaGate::Hold);
-        // Réinitialisée : la fenêtre n'est plus d'actualité, la question ouverte est close.
-        assert_eq!(quota_gate(&state, 50_000), (QuotaGate::Open, vec![(DecisionId(1), "La limite a été réinitialisée ou est redescendue.")]));
+        // L'humain écrit : le manager répond d'abord, avec un plan revu.
+        j.call(&mut s, Actor::Human, tools::INTENT_MESSAGE, json!({ "intent": "I-1", "text": "Une seule tâche suffit." }));
+        assert!(plan_proposals(&s, None).0.is_empty());
+        j.record(&mut s, EventKind::IntentRead { intent: IntentId(1), upto: 3 });
+        j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("ab")] }));
+        let (asks, stale) = plan_proposals(&s, None);
+        assert_eq!(stale, vec![(DecisionId(1), "Le plan a changé : sa nouvelle version t’est proposée.")]);
+        assert_eq!(asks[0]["facts"][0]["text"], json!("T-3"));
+        j.call(&mut s, Actor::System, tools::DECISION_RESOLVE, json!({ "decision": "D-1", "answer": tools::EXPIRED }));
+
+        // Lancé, fait, fusionné : l'intention est livrée.
+        j.call(&mut s, Actor::Human, tools::PLAN_LAUNCH, json!({ "intent": "I-1" }));
+        assert!(startable(&s, &s.tasks[&TaskId(3)]));
+        assert_eq!(deliveries(&s, None).0, Vec::<IntentId>::new());
+        j.call(&mut s, Actor::Agent("t-3".into()), tools::TASK_UPDATE, json!({ "task": "T-3", "stage": "review", "activity": "Pluriels ajoutés, tests verts." }));
+        j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-3", "stage": "merged", "activity": "Fusionnée dans main (abc)" }));
+        assert_eq!(deliveries(&s, Some("I-1")).0, Vec::<IntentId>::new(), "le manager travaille encore dessus");
+        assert_eq!(deliveries(&s, None).0, vec![IntentId(1)]);
+        let ask = delivery_ask(&s, &s.intents[&IntentId(1)]);
+        assert_eq!(ask["facts"][0]["text"], json!("Pluriels ajoutés, tests verts."), "le compte rendu de la session, pas la fusion");
+        assert_eq!(ask["actions"][0]["id"], json!("accept/I-1"));
+
+        // Une suite proposée rouvre l'intention : la livraison n'a plus d'objet.
+        j.call(&mut s, Actor::System, tools::INTENT_UPDATE, json!({ "intent": "I-1", "status": "delivered" }));
+        j.call(&mut s, Actor::System, tools::ASK_HUMAN, ask);
+        j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("suite")] }));
+        assert_eq!(s.intents[&IntentId(1)].status, IntentStatus::Planned);
+        assert_eq!(deliveries(&s, None).1.len(), 1);
     }
 
     #[test]
@@ -2249,14 +2656,14 @@ mod tests {
             "task": "T-1", "verdict": "changes", "summary": "Une ligne en trop.",
             "findings": [{ "file": "NOTES.md", "line": 2, "severity": "blocking", "text": "Retirer la deuxième ligne." }]
         });
-        let step = |s: &ProjectState| review_step(s, &s.tasks[&TaskId(1)], true, false, None);
+        let step = |s: &ProjectState| review_step(s, &s.tasks[&TaskId(1)], true, false, None, false);
 
         call(&mut s, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "x" }));
         call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [{ "key": "a", "title": "A", "brief": "", "role": "implementer", "budget": 100000 }] }));
         call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-1", "stage": "review", "agent": "t-1" }));
         assert_eq!(step(&s), ReviewStep::StartReview);
-        assert_eq!(review_step(&s, &s.tasks[&TaskId(1)], false, false, None), ReviewStep::AskHuman, "relecture coupée");
-        assert_eq!(review_step(&s, &s.tasks[&TaskId(1)], true, true, None), ReviewStep::AskHuman, "relecture impossible");
+        assert_eq!(review_step(&s, &s.tasks[&TaskId(1)], false, false, None, true), ReviewStep::AskHuman, "relecture coupée : l’humain, même en fusion automatique");
+        assert_eq!(review_step(&s, &s.tasks[&TaskId(1)], true, true, None, true), ReviewStep::AskHuman, "relecture impossible");
 
         // Premier tour : de vrais problèmes, la session reprend avec les remarques.
         call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-1", "gates": [{ "gate": "review", "state": "running" }] }));
@@ -2291,6 +2698,7 @@ mod tests {
         call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-1", "gates": [{ "gate": "review", "state": "running" }] }));
         call(&mut s, reviewer, tools::REVIEW_SUBMIT, json!({ "task": "T-1", "verdict": "approve", "summary": "Corrigé." }));
         assert_eq!(step(&s), ReviewStep::AskHuman);
+        assert_eq!(review_step(&s, &s.tasks[&TaskId(1)], true, false, None, true), ReviewStep::Merge, "fusion automatique");
         assert_eq!(pending_feedback(&s, TaskId(1)), None);
         assert_eq!(latest_review(&s, TaskId(1)).map(|r| r.verdict), Some(Verdict::Approve));
     }
@@ -2349,11 +2757,31 @@ mod tests {
     }
 
     #[test]
+    fn a_reverted_merge_sends_the_recipe_to_the_session() {
+        use zyvro_core::checks::{CheckResult, CheckStatus};
+        let mut s = ProjectState::default();
+        let mut j = Journal { seq: 0, at: 1_000 };
+        j.call(&mut s, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "x" }));
+        j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [{ "key": "a", "title": "A", "brief": "", "role": "implementer", "budget": 100000 }] }));
+        let failed = CheckResult { gate: GateKind::Merge, command: "cargo xtask gate --workspace".into(), status: CheckStatus::Failed, duration_ms: 1, output: "erreur E0308".into() };
+        let mut check = MainCheck { task: TaskId(1), into: "main".into(), run: CheckRun { commit: "c7a1d30".into(), dirty: false, results: vec![failed], at: j.at + 10 }, reverted_by: None };
+        j.record(&mut s, EventKind::MainChecked { check: check.clone() });
+        assert_eq!(pending_feedback(&s, TaskId(1)), None, "tant que l'humain n'a pas choisi d'annuler");
+        check.reverted_by = Some("a966eef".into());
+        j.record(&mut s, EventKind::MainChecked { check });
+        let feedback = pending_feedback(&s, TaskId(1)).unwrap();
+        assert_eq!(feedback.from, FROM_ZYVRO);
+        assert!(feedback.text.contains("git merge main") && feedback.text.contains("git revert --no-edit a966eef"), "{}", feedback.text);
+        assert!(feedback.text.contains("erreur E0308"));
+    }
+
+    #[test]
     fn an_abandoned_intent_starts_no_session() {
         let mut s = ProjectState::default();
         let mut j = Journal { seq: 0, at: 1_000 };
         j.call(&mut s, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "x" }));
         j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [{ "key": "a", "title": "A", "brief": "", "role": "implementer", "budget": 100000 }] }));
+        j.call(&mut s, Actor::Human, tools::PLAN_LAUNCH, json!({ "intent": "I-1" }));
         assert!(startable(&s, &s.tasks[&TaskId(1)]));
         j.call(&mut s, Actor::Human, tools::INTENT_UPDATE, json!({ "intent": "I-1", "status": "dropped" }));
         assert!(!startable(&s, &s.tasks[&TaskId(1)]));
@@ -2363,7 +2791,7 @@ mod tests {
     fn the_checks_come_before_the_reviewer() {
         let mut s = ProjectState::default();
         let mut j = Journal { seq: 0, at: 1_000 };
-        let step = |s: &ProjectState, head: &str| review_step(s, &s.tasks[&TaskId(1)], true, false, Some(head));
+        let step = |s: &ProjectState, head: &str| review_step(s, &s.tasks[&TaskId(1)], true, false, Some(head), false);
         j.call(&mut s, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "x" }));
         j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [{ "key": "a", "title": "A", "brief": "", "role": "implementer", "budget": 100000 }] }));
         j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-1", "stage": "review", "agent": "t-1" }));
@@ -2429,7 +2857,8 @@ mod tests {
             flag: None,
             gates: Default::default(),
             agent: Some("t-5".into()),
-            activity: Some("NOTES.md ajouté".into()),
+            activity: Some("Vérifications du projet en cours".into()),
+            summary: Some("NOTES.md ajouté".into()),
             created_at: 0,
             updated_at: 0,
         };
@@ -2439,6 +2868,7 @@ mod tests {
         assert!(prompt.contains("(1 fichier, +2 −0)") || prompt.contains("+2"), "{prompt}");
         assert!(prompt.contains("+Deuxième ligne"));
         assert!(prompt.contains("task \"T-5\""));
+        assert!(prompt.contains("Compte rendu de la session : NOTES.md ajouté"));
         let long = format!("{diff}{}", "+x\n".repeat(40_000));
         assert!(reviewer_prompt(&task, &long, None, None, "").contains("diff tronqué"));
     }
@@ -2468,20 +2898,39 @@ mod tests {
             gates: Default::default(),
             agent: None,
             activity: None,
+            summary: None,
             created_at: 0,
             updated_at: 0,
         };
         assert!(session_rules(&task, &Checks::default(), None, "").contains("zyvro/T-7"));
         let map = ProjectMap { text: "src/ : le code".into(), by: Actor::Manager, at: 0, note: None, version: 3 };
         assert!(session_rules(&task, &Checks::default(), Some(&map), "").ends_with("Carte du projet (version 3, écrite par Manager) :\nsrc/ : le code"));
-        let intent = Intent { id: IntentId(1), text: "x".into(), author: Actor::Human, status: IntentStatus::Open, created_at: 0, tasks: Vec::new() };
-        assert!(manager_prompt(&intent, None, None, "").ends_with("Pas encore de carte du projet."));
-        assert!(manager_prompt(&intent, None, Some(&map), "").contains("Pars de la carte du projet"));
-        let checks = Checks { build: None, tests: Some("npm test".into()), format: None };
+        let said = |text: &str, from: Actor| zyvro_core::work::Message { from, text: text.into(), at: 0 };
+        let intent = Intent {
+            id: IntentId(1),
+            text: "Ajoute HELLO.md".into(),
+            author: Actor::Human,
+            status: IntentStatus::Proposed,
+            created_at: 0,
+            tasks: vec![TaskId(7)],
+            messages: vec![said("Ajoute HELLO.md", Actor::Human), said("Une tâche suffit.", Actor::Manager), said("En anglais.", Actor::Human)],
+            manager_read: 3,
+        };
+        let prompt = manager_prompt(&intent, "- T-7 · Proposée · Ajouter HELLO.md", None, None, "");
+        assert!(prompt.ends_with("Pas encore de carte du projet."));
+        assert!(prompt.contains("[Humain] Ajoute HELLO.md\n\n[Toi (manager)] Une tâche suffit.\n\n[Humain] En anglais."), "{prompt}");
+        assert!(prompt.contains("Intention I-1 (plan proposé)."));
+        assert!(prompt.contains("intent \"I-1\""));
+        assert!(manager_prompt(&intent, "", None, Some(&map), "").contains("Pars de la carte du projet"));
+        let checks = Checks { build: None, tests: Some("npm test".into()), format: None, after_merge: None };
         assert!(session_rules(&task, &checks, None, "").contains("pas les barrières tests : Zyvro lance lui-même"));
-        assert!(allowed_tools(&checks).contains(&"Bash(npm test:*)".to_owned()));
-        let kage = Checks { build: None, tests: Some("cargo xtask gate {packages}".into()), format: None };
-        assert!(allowed_tools(&kage).contains(&"Bash(cargo xtask gate:*)".to_owned()));
+        assert!(allowed_tools(&checks, &Policy::default()).contains(&"Bash(npm test:*)".to_owned()));
+        let policy = Policy { allowed_commands: vec!["cargo clippy".into(), "npm test".into()], ..Policy::default() };
+        let tools = allowed_tools(&checks, &policy);
+        assert!(tools.contains(&"PowerShell(cargo clippy:*)".to_owned()));
+        assert_eq!(tools.iter().filter(|t| t.as_str() == "Bash(npm test:*)").count(), 1, "sans doublon");
+        let kage = Checks { build: None, tests: Some("cargo xtask gate {packages}".into()), format: None, after_merge: None };
+        assert!(allowed_tools(&kage, &Policy::default()).contains(&"Bash(cargo xtask gate:*)".to_owned()));
         assert!(session_rules(&task, &kage, None, "").contains("{packages} : -p suivi du nom"));
         assert!(session_prompt(&task).starts_with("Tâche T-7 : Ajouter HELLO.md"));
     }

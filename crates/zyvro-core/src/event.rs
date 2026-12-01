@@ -4,13 +4,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::actor::Actor;
-use crate::checks::{CheckRun, Checks};
+use crate::checks::{CheckRun, Checks, MainCheck};
 use crate::cost::{Run, UsageLimit, format_tokens};
 use crate::decision::{Decision, Resolution};
 use crate::ids::{DecisionId, IntentId, KnowledgeId, TaskId};
 use crate::knowledge::{Knowledge, ProjectMap, Retirement};
 use crate::review::AgentReview;
-use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Stage, Task};
+use crate::policy::Policy;
+use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Message, Stage, Task};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Event {
@@ -31,7 +32,24 @@ pub struct Event {
 pub enum EventKind {
     IntentSubmitted { intent: Intent },
     IntentStatusChanged { intent: IntentId, status: IntentStatus },
-    PlanCommitted { intent: IntentId, tasks: Vec<Task> },
+    /// Un plan du manager. Proposé, ses tâches attendent que l'humain le
+    /// lance ; il remplace alors les tâches proposées qui n'ont pas été lancées.
+    PlanCommitted {
+        intent: IntentId,
+        tasks: Vec<Task>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        proposed: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        replaces: Vec<TaskId>,
+    },
+    /// Un message dans le fil d'une intention.
+    IntentMessage { intent: IntentId, message: Message },
+    /// Le manager a reçu le fil jusqu'à ce message (exclu).
+    IntentRead { intent: IntentId, upto: usize },
+    /// Les réglages du projet, réécrits en entier.
+    PolicyChanged { policy: Policy },
+    /// Ce que Zyvro a fait seul et que l'humain doit pouvoir retrouver.
+    Notice { text: String },
     TaskUpdated { task: TaskId, patch: TaskPatch },
     DecisionRequested { decision: Decision },
     DecisionResolved { decision: DecisionId, resolution: Resolution },
@@ -59,6 +77,8 @@ pub enum EventKind {
     ChecksConfigured { checks: Checks },
     /// Un passage des vérifications sur la branche d'une tâche (constaté par Zyvro).
     ChecksRan { task: TaskId, run: CheckRun },
+    /// La vérification de la branche principale après une fusion (constatée par Zyvro).
+    MainChecked { check: MainCheck },
     /// La carte du projet, réécrite en entier.
     ProjectMapUpdated { map: ProjectMap },
 }
@@ -104,10 +124,23 @@ impl EventKind {
         match self {
             EventKind::IntentSubmitted { intent } => format!("Nouvelle intention {} : « {} »", intent.id, intent.text),
             EventKind::IntentStatusChanged { intent, status } => format!("{intent} : {}", status.label()),
-            EventKind::PlanCommitted { intent, tasks } => {
+            EventKind::PlanCommitted { intent, tasks, proposed, .. } => {
                 let deps: usize = tasks.iter().map(|t| t.depends_on.len()).sum();
-                format!("Découpage de {intent} en {} tâches et {deps} dépendances.", tasks.len())
+                let verb = if *proposed { "Plan proposé pour" } else { "Découpage de" };
+                format!("{verb} {intent} : {} tâches et {deps} dépendances.", tasks.len())
             }
+            EventKind::IntentMessage { intent, message } => {
+                let text: String = message.text.chars().take(120).collect();
+                format!("{} dans {intent} : {text}", message.from.label())
+            }
+            EventKind::IntentRead { intent, upto } => format!("Le manager lit {intent} ({upto} messages)"),
+            EventKind::PolicyChanged { policy } => format!(
+                "Réglages : fusion {}, pause à {} %, {} commandes autorisées",
+                if policy.auto_merge { "automatique" } else { "approuvée par l’humain" },
+                policy.pause_at,
+                policy.allowed_commands.len()
+            ),
+            EventKind::Notice { text } => text.clone(),
             EventKind::TaskUpdated { task, patch } => {
                 let mut parts = Vec::new();
                 if let Some(stage) = patch.stage {
@@ -144,7 +177,8 @@ impl EventKind {
                 format!("{} · {} : {} %", limit.provider.label(), limit.window_label(), limit.percent)
             }
             EventKind::ChecksConfigured { checks } => {
-                let list: Vec<&str> = checks.commands().into_iter().map(|(_, c)| c).collect();
+                let mut list: Vec<&str> = checks.commands().into_iter().map(|(_, c)| c).collect();
+                list.extend(checks.after_merge.as_deref());
                 if list.is_empty() {
                     "Pas de vérifications du projet".to_owned()
                 } else {
@@ -152,6 +186,7 @@ impl EventKind {
                 }
             }
             EventKind::ChecksRan { task, run } => format!("Vérifications de {task} : {}", run.summary()),
+            EventKind::MainChecked { check } => format!("{} après la fusion de {} : {}", check.into, check.task, check.run.summary()),
             EventKind::ProjectMapUpdated { map } => match &map.note {
                 Some(note) => format!("Carte du projet, version {} : {note}", map.version),
                 None => format!("Carte du projet, version {}", map.version),

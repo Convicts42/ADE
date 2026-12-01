@@ -1,0 +1,643 @@
+//! Le fil d'une intention : la conversation avec le manager, et ce qui s'y
+//! rattache dans l'ordre du temps — plans et leurs tâches en direct, questions,
+//! décisions, livraison. L'Atelier est le fil de ce qui ne relève d'aucune
+//! intention : ce que Zyvro a fait seul, les agents au travail.
+
+use std::collections::BTreeMap;
+
+use gpui_kit::base::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, relative};
+use serde_json::json;
+use zyvro_core::decision::{Decision, DecisionKind};
+use zyvro_core::ids::IntentId;
+use zyvro_core::tools;
+use zyvro_core::work::{Flag, Intent, IntentStatus, Message, Stage, Task};
+use zyvro_core::{Actor, IconName};
+use zyvro_engine::engine::now_ms;
+use zyvro_engine::{AgentInfo, AgentKind};
+
+use crate::actions as act;
+use crate::decisions::resolved_line;
+use crate::screens::{empty_state, mono, section_title};
+use crate::theme::{self, Tone, u};
+use crate::ui::{self, ButtonKind};
+use crate::workspace::{View, Workspace};
+
+/// Le champ pour écrire au manager, attaché à un fil ou à une nouvelle intention.
+pub(crate) struct Composer {
+    pub(crate) view: View,
+    input: Entity<TextareaState>,
+    pub(crate) focused: bool,
+    _subscription: Subscription,
+}
+
+/// Ce qui se suit dans un fil.
+enum Item {
+    Message(Message),
+    Decision(Box<Decision>),
+    /// Les tâches d'un même plan, à l'heure où il a été proposé.
+    Plan(u64, Vec<(Task, Option<Flag>)>),
+}
+
+impl Item {
+    fn at(&self) -> u64 {
+        match self {
+            Item::Message(m) => m.at,
+            Item::Decision(d) => d.created_at,
+            Item::Plan(at, _) => *at,
+        }
+    }
+}
+
+/// Le fil tel qu'il se lit : messages, décisions et plans, du plus ancien au plus récent.
+fn thread_items(s: &zyvro_core::ProjectState, intent: &Intent) -> Vec<Item> {
+    let mut items: Vec<Item> = intent.messages.iter().cloned().map(Item::Message).collect();
+    items.extend(s.decisions.values().filter(|d| s.intent_of(d) == Some(intent.id)).map(|d| Item::Decision(Box::new(d.clone()))));
+    let mut plans: BTreeMap<u64, Vec<(Task, Option<Flag>)>> = BTreeMap::new();
+    for task in intent.tasks.iter().filter_map(|t| s.tasks.get(t)) {
+        plans.entry(task.created_at).or_default().push((task.clone(), s.effective_flag(task)));
+    }
+    items.extend(plans.into_iter().map(|(at, tasks)| Item::Plan(at, tasks)));
+    items.sort_by_key(Item::at);
+    items
+}
+
+/// Le texte du manager, sans le gras du Markdown.
+fn plain(text: &str) -> String {
+    text.replace("**", "")
+}
+
+impl Workspace {
+    /// Prépare le champ du fil affiché, s'il n'est pas déjà le bon.
+    pub(crate) fn ensure_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = matches!(self.view, View::Intent(_) | View::NewIntent);
+        if !wanted {
+            self.composer = None;
+            return;
+        }
+        if self.composer.as_ref().is_some_and(|c| c.view == self.view) {
+            return;
+        }
+        let placeholder = match self.view {
+            View::NewIntent => "Ce que tu veux obtenir, en langage courant. Par exemple : « Charger les mips à la demande sans bloquer le rendu. »",
+            _ => "Écris au manager : une précision, une question, un changement de plan…",
+        };
+        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).placeholder(placeholder));
+        let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+            match event {
+                InputEvent::PressEnter { secondary: true, .. } => this.send(window, cx),
+                InputEvent::Focus => {
+                    if let Some(c) = this.composer.as_mut() {
+                        c.focused = true;
+                    }
+                }
+                InputEvent::Blur => {
+                    if let Some(c) = this.composer.as_mut() {
+                        c.focused = false;
+                    }
+                }
+                _ => {}
+            }
+            cx.notify();
+        });
+        self.composer = Some(Composer { view: self.view, input, focused: false, _subscription: subscription });
+    }
+
+    pub(crate) fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(c) = &self.composer {
+            c.input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    /// Envoie ce qui est écrit : un message dans le fil, ou une nouvelle intention.
+    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(composer) = &self.composer else { return };
+        let text = composer.input.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        let input = composer.input.clone();
+        match composer.view {
+            View::Intent(id) => match self.engine.call(&Actor::Human, tools::INTENT_MESSAGE, json!({ "intent": id, "text": text })) {
+                Ok(_) => {
+                    input.update(cx, |i, cx| i.set_value("", window, cx));
+                    self.thread_scroll.scroll_to_bottom();
+                }
+                Err(e) => self.notify("Message refusé", &e.to_string(), cx),
+            },
+            View::NewIntent => match self.engine.call(&Actor::Human, tools::INTENT_SUBMIT, json!({ "text": text })) {
+                Ok(out) => {
+                    if let Some(id) = out["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok()) {
+                        self.select_intent(id, window, cx);
+                    }
+                }
+                Err(e) => self.notify("Intention refusée", &e.to_string(), cx),
+            },
+            View::Screen(_) => {}
+        }
+        cx.notify();
+    }
+
+    fn drop_intent(&mut self, id: IntentId, cx: &mut Context<Self>) {
+        match self.engine.call(&Actor::Human, tools::INTENT_UPDATE, json!({ "intent": id, "status": "dropped" })) {
+            Ok(_) => self.notify(&format!("{id} abandonnée"), "Ses tâches ne seront pas lancées. Le fil reste dans le journal.", cx),
+            Err(e) => self.notify("Refusé", &e.to_string(), cx),
+        }
+    }
+
+    pub(crate) fn render_thread(&mut self, id: IntentId, cx: &mut Context<Self>) -> AnyElement {
+        let now = now_ms();
+        let agents = self.agents.agents();
+        let data = self.engine.read(|s| {
+            let intent = s.intents.get(&id)?.clone();
+            let items = thread_items(s, &intent);
+            let tokens: u64 = intent.tasks.iter().filter_map(|t| s.costs.tasks.get(t)).map(|t| t.tokens.billable()).sum();
+            let titles: BTreeMap<_, _> = s.tasks.values().map(|t| (t.id, t.title.clone())).collect();
+            let merged = intent.tasks.iter().filter(|t| s.tasks.get(t).is_none_or(|t| t.stage == Stage::Merged)).count();
+            Some((intent, items, tokens, titles, merged))
+        });
+        let Some((intent, items, tokens, titles, merged)) = data else {
+            return empty_state(IconName::Info, None, "Intention introuvable", "Elle a peut-être été archivée : elle reste dans le journal.").into_any_element();
+        };
+        // Un nouvel élément dans le fil : on descend le voir.
+        let seen = (self.view, items.len());
+        if self.thread_seen != Some(seen) {
+            self.thread_seen = Some(seen);
+            self.thread_scroll.scroll_to_bottom();
+        }
+        let first_open = items.iter().find_map(|i| match i {
+            Item::Decision(d) if d.is_open() => Some(d.id),
+            _ => None,
+        });
+        let manager = agents.iter().find(|a| a.kind == AgentKind::Manager && a.target == id.to_string()).cloned();
+        let sessions: BTreeMap<String, AgentInfo> =
+            agents.iter().filter(|a| a.kind != AgentKind::Manager).map(|a| (a.target.clone(), a.clone())).collect();
+
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for item in &items {
+            rows.push(match item {
+                Item::Message(m) => self.message_row(m, now),
+                Item::Decision(d) if d.is_open() && d.kind == DecisionKind::Plan => self.plan_bar(d, first_open == Some(d.id), cx),
+                Item::Decision(d) if d.is_open() => {
+                    let title = d.task.and_then(|t| titles.get(&t).cloned());
+                    self.decision_card(d, title, first_open == Some(d.id), now, cx)
+                }
+                Item::Decision(d) => resolved_line(d, now),
+                Item::Plan(_, tasks) => plan_card(tasks, &sessions, now, cx),
+            });
+        }
+        if let Some(m) = &manager {
+            rows.push(working_row(
+                &format!("Le manager lit le fil et prépare sa réponse · {} · {} jetons", ui::ago(m.started_at, now).replace("il y a ", ""), zyvro_core::cost::format_tokens(m.tokens)),
+            ));
+        } else if intent.awaits_manager() {
+            let why = if self.agents.paused() { "les agents sont suspendus" } else { "il répond dès qu’il est libre, ou quand Codex sort de sa pause" };
+            rows.push(working_row(&format!("En attente du manager : {why}")));
+        }
+        let closed = intent.status.is_closed();
+        let meta = if intent.tasks.is_empty() {
+            String::new()
+        } else {
+            let mut meta = format!("{merged}/{} fusionnées", intent.tasks.len());
+            if tokens > 0 {
+                meta.push_str(&format!(" · {} jetons", zyvro_core::cost::format_tokens(tokens)));
+            }
+            meta
+        };
+        let status_tone = match intent.status {
+            IntentStatus::Done => Some(Tone::Success),
+            IntentStatus::Dropped => None,
+            _ if manager.is_some() || !sessions.is_empty() => Some(Tone::Running),
+            _ => None,
+        };
+
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(u(10.))
+            .min_w_0()
+            .child(div().flex_1().min_w_0().truncate().text_size(u(17.)).font_weight(FontWeight::SEMIBOLD).child(intent.title()))
+            .child(ui::pill(intent.status.label(), status_tone, true))
+            .when(!meta.is_empty(), |h| h.child(div().flex_none().text_size(u(11.)).text_color(theme::text_tertiary()).child(meta)))
+            .when(!closed, |h| {
+                h.child(
+                    ui::button("intent-drop", "Abandonner", ButtonKind::Ghost, None, true)
+                        .on_click(cx.listener(move |this, _, _, cx| this.drop_intent(id, cx))),
+                )
+            });
+
+        let composer = if intent.status == IntentStatus::Dropped {
+            div()
+                .px(u(32.))
+                .py(u(14.))
+                .border_t_1()
+                .border_color(theme::border_subtle())
+                .text_size(u(12.))
+                .text_color(theme::text_tertiary())
+                .child("Intention abandonnée : son fil reste lisible, ses tâches ne seront pas lancées.")
+                .into_any_element()
+        } else {
+            let hint = if intent.status == IntentStatus::Done {
+                "Ctrl ⏎ pour envoyer · une suite rouvre la discussion avec le manager"
+            } else {
+                "Ctrl ⏎ pour envoyer · le manager lit le fil et peut ajuster le plan"
+            };
+            self.composer_box(hint, "Envoyer", cx)
+        };
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div().flex_none().border_b_1().border_color(theme::border_subtle()).child(
+                    div().w_full().max_w(u(860.)).mx_auto().px(u(32.)).py(u(12.)).child(header),
+                ),
+            )
+            .child(
+                div()
+                    .id("thread")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.thread_scroll)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(u(16.))
+                            .w_full()
+                            .max_w(u(860.))
+                            .mx_auto()
+                            .px(u(32.))
+                            .py(u(24.))
+                            .children(rows),
+                    ),
+            )
+            .child(composer)
+            .into_any_element()
+    }
+
+    pub(crate) fn render_new_intent(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .gap(u(10.))
+                    .w_full()
+                    .max_w(u(860.))
+                    .mx_auto()
+                    .px(u(32.))
+                    .pb(u(16.))
+                    .child(ui::tile(IconName::Sparkle, 36., 20., Some(Tone::Accent)))
+                    .child(div().text_size(u(18.)).font_weight(FontWeight::SEMIBOLD).child("Nouvelle intention"))
+                    .child(
+                        div()
+                            .max_w(u(640.))
+                            .text_size(u(12.5))
+                            .line_height(relative(1.55))
+                            .text_color(theme::text_secondary())
+                            .child("Dis ce que tu veux obtenir, en langage courant. Le manager te répond dans le fil de l’intention : il te pose ses questions s’il lui manque un choix, puis te propose un plan que tu lances. Les tâches vérifiées et relues fusionnent seules ; tu valides le résultat à la fin."),
+                    ),
+            )
+            .child(self.composer_box("Ctrl ⏎ pour envoyer au manager", "Envoyer au manager", cx))
+            .into_any_element()
+    }
+
+    fn composer_box(&self, hint: &str, send: &str, cx: &mut Context<Self>) -> AnyElement {
+        let Some(composer) = &self.composer else { return div().into_any_element() };
+        let empty = composer.input.read(cx).value().trim().is_empty();
+        div()
+            .flex_none()
+            .border_t_1()
+            .border_color(theme::border_subtle())
+            .bg(theme::bg_panel())
+            .child(
+                div()
+                    .id("composer")
+                    .key_context("Composer")
+                    .on_action(cx.listener(|this, _: &act::Close, window, cx| {
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    }))
+                    .flex()
+                    .flex_col()
+                    .gap(u(8.))
+                    .w_full()
+                    .max_w(u(860.))
+                    .mx_auto()
+                    .px(u(32.))
+                    .py(u(12.))
+                    .child(
+                        div()
+                            .px(u(12.))
+                            .py(u(10.))
+                            .rounded(u(8.))
+                            .bg(gpui_kit::rgb(0x0A0B0F))
+                            .border_1()
+                            .border_color(if composer.focused { theme::focus_ring() } else { theme::border_default() })
+                            .text_size(u(13.))
+                            .line_height(relative(1.5))
+                            .child(Textarea::new(&composer.input)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(u(8.))
+                            .child(div().flex_1().text_size(u(11.)).text_color(theme::text_tertiary()).child(hint.to_owned()))
+                            .child(
+                                ui::button("composer-send", send.to_owned(), ButtonKind::Primary, Some("Ctrl ⏎"), true)
+                                    .when(empty, |b| b.opacity(0.45))
+                                    .on_click(cx.listener(|this, _, w, cx| this.send(w, cx))),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn message_row(&self, m: &Message, now: u64) -> AnyElement {
+        let (who, mark) = match m.from {
+            Actor::Human => ("Toi", ui::avatar(&self.snapshot.me.initials, 24.).into_any_element()),
+            Actor::Manager => ("Manager", ui::tile(IconName::Sparkle, 24., 14., Some(Tone::Accent)).into_any_element()),
+            _ => ("Zyvro", ui::tile(IconName::Cube, 24., 14., None).into_any_element()),
+        };
+        div()
+            .flex()
+            .gap(u(10.))
+            .child(div().flex_none().child(mark))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(u(2.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(u(8.))
+                            .child(div().text_size(u(12.)).font_weight(FontWeight::SEMIBOLD).child(who))
+                            .child(div().text_size(u(11.)).text_color(theme::text_tertiary()).child(ui::ago(m.at, now))),
+                    )
+                    .child(div().text_size(u(13.)).line_height(relative(1.6)).child(plain(&m.text))),
+            )
+            .into_any_element()
+    }
+
+    /// Le plan à lancer, sous ses tâches : lancer, ou écrire au manager pour l'ajuster.
+    fn plan_bar(&self, d: &Decision, focused: bool, cx: &mut Context<Self>) -> AnyElement {
+        let id = d.id;
+        let budget = d.facts.iter().find(|f| f.label == "Budget").map(|f| f.text.clone()).unwrap_or_default();
+        div()
+            .flex()
+            .items_center()
+            .gap(u(10.))
+            .px(u(14.))
+            .py(u(10.))
+            .rounded(u(8.))
+            .border_1()
+            .border_color(if focused { theme::focus_ring() } else { Tone::Attention.solid() })
+            .bg(Tone::Attention.subtle())
+            .child(ui::icon(IconName::Play, 16., Tone::Attention.text()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(u(13.)).font_weight(FontWeight::SEMIBOLD).child(d.title.clone()))
+                    .child(
+                        div()
+                            .text_size(u(11.5))
+                            .text_color(theme::text_secondary())
+                            .child(format!("Budget {budget}. Lance-le, ou écris au manager pour l’ajuster.")),
+                    ),
+            )
+            .children(d.actions.iter().map(|a| {
+                let answer = a.id.clone();
+                ui::button(SharedString::from(format!("{id}-{}", a.id)), a.label.clone(), ButtonKind::from(a.variant), a.key.as_deref(), true)
+                    .on_click(cx.listener(move |this, _, w, cx| this.answer(id, &answer, None, w, cx)))
+            }))
+            .into_any_element()
+    }
+
+    pub(crate) fn render_atelier(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let now = now_ms();
+        let agents = self.agents.agents();
+        let (open, history) = self.engine.read(|s| {
+            let open: Vec<Decision> = s.open_decisions().filter(|d| s.intent_of(d).is_none()).cloned().collect();
+            let mut history: Vec<(u64, AnyElementSource)> = s.notices.iter().map(|n| (n.at, AnyElementSource::Notice(n.text.clone()))).collect();
+            history.extend(
+                s.decisions
+                    .values()
+                    .filter(|d| !d.is_open() && s.intent_of(d).is_none())
+                    .map(|d| (d.resolution.as_ref().map_or(d.created_at, |r| r.at), AnyElementSource::Decision(Box::new(d.clone())))),
+            );
+            history.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+            history.truncate(40);
+            (open, history)
+        });
+        let first = open.first().map(|d| d.id);
+        let working: Vec<AnyElement> = agents
+            .iter()
+            .map(|a| {
+                let kind = match a.kind {
+                    AgentKind::Manager => "Manager",
+                    AgentKind::Session => "Session",
+                    AgentKind::Reviewer => "Relecteur",
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(u(10.))
+                    .px(u(14.))
+                    .py(u(8.))
+                    .border_b_1()
+                    .border_color(theme::border_subtle())
+                    .child(ui::dot(Some(Tone::Running), true))
+                    .child(div().w(u(80.)).flex_none().text_size(u(12.)).font_weight(FontWeight::MEDIUM).child(kind))
+                    .child(mono(a.target.clone()))
+                    .child(div().flex_1().min_w_0().truncate().text_size(u(12.)).text_color(theme::text_secondary()).child(a.title.clone()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(u(11.))
+                            .text_color(theme::text_tertiary())
+                            .child(format!("{} · {} jetons", ui::ago(a.started_at, now).replace("il y a ", "depuis "), zyvro_core::cost::format_tokens(a.tokens))),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let no_agents = working.is_empty();
+        let paused = self.agents.paused();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(u(24.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(u(10.))
+                    .child(section_title("Au travail", (!no_agents).then_some(agents.len())))
+                    .child(ui::card().overflow_hidden().children(working).when(no_agents, |c| {
+                        c.child(
+                            div()
+                                .px(u(14.))
+                                .py(u(12.))
+                                .text_size(u(12.))
+                                .text_color(theme::text_tertiary())
+                                .child(if paused { "Les agents sont suspendus (palette : « Suspendre ou reprendre les agents »)." } else { "Aucun agent ne travaille en ce moment." }),
+                        )
+                    })),
+            )
+            .when(!open.is_empty(), |page| {
+                page.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(u(12.))
+                        .child(section_title("Ce qui t’attend ici", Some(open.len())))
+                        .children(open.iter().map(|d| self.decision_card(d, None, first == Some(d.id), now, cx))),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(u(8.))
+                    .child(section_title("Ce que Zyvro a fait", None))
+                    .when(history.is_empty(), |c| {
+                        c.child(div().text_size(u(12.)).text_color(theme::text_tertiary()).child("Rien pour l’instant : ce que Zyvro décide seul (vérifications adoptées, pause d’un abonnement…) s’inscrit ici."))
+                    })
+                    .children(history.into_iter().map(|(at, source)| match source {
+                        AnyElementSource::Notice(text) => div()
+                            .flex()
+                            .items_start()
+                            .gap(u(8.))
+                            .py(u(2.))
+                            .child(div().pt(u(1.)).child(ui::icon(IconName::Info, 14., theme::text_tertiary())))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(u(12.))
+                                    .line_height(relative(1.5))
+                                    .text_color(theme::text_secondary())
+                                    .child(format!("{text} · {}", ui::ago(at, now))),
+                            )
+                            .into_any_element(),
+                        AnyElementSource::Decision(d) => resolved_line(&d, now),
+                    })),
+            )
+            .into_any_element()
+    }
+}
+
+/// Une entrée de l'historique de l'Atelier, avant d'être dessinée.
+enum AnyElementSource {
+    Notice(String),
+    Decision(Box<Decision>),
+}
+
+fn working_row(text: &str) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(u(8.))
+        .pl(u(34.))
+        .text_size(u(12.))
+        .text_color(theme::text_tertiary())
+        .child(ui::dot(Some(Tone::Running), true))
+        .child(text.to_owned())
+        .into_any_element()
+}
+
+/// Les tâches d'un plan, en direct ; un clic ouvre la revue de la tâche.
+fn plan_card(tasks: &[(Task, Option<Flag>)], sessions: &BTreeMap<String, AgentInfo>, now: u64, cx: &mut Context<Workspace>) -> AnyElement {
+    let proposed = tasks.iter().all(|(t, _)| t.stage == Stage::Draft);
+    let title = if proposed {
+        format!("Plan proposé · {} tâche{}", tasks.len(), if tasks.len() > 1 { "s" } else { "" })
+    } else {
+        format!("Plan · {} tâche{}", tasks.len(), if tasks.len() > 1 { "s" } else { "" })
+    };
+    div()
+        .ml(u(34.))
+        .flex()
+        .flex_col()
+        .gap(u(6.))
+        .child(div().text_size(u(11.)).text_color(theme::text_tertiary()).child(title))
+        .child(ui::card().overflow_hidden().children(tasks.iter().map(|(task, flag)| task_row(task, *flag, sessions.get(&task.id.to_string()), now, cx))))
+        .into_any_element()
+}
+
+fn task_row(task: &Task, flag: Option<Flag>, session: Option<&AgentInfo>, now: u64, cx: &mut Context<Workspace>) -> AnyElement {
+    let tone = flag.map(ui::flag_tone).or_else(|| ui::stage_tone(task.stage));
+    let state = match (task.stage, flag) {
+        (_, Some(Flag::Failed)) => "en échec".to_owned(),
+        (_, Some(Flag::Waiting)) => "t’attend".to_owned(),
+        (Stage::Draft, _) => format!("proposée · {}", task.lane.format(task.budget)),
+        (Stage::Ready, Some(Flag::Blocked)) => {
+            format!("après {}", task.depends_on.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))
+        }
+        (Stage::Ready, _) => "prête".to_owned(),
+        (Stage::Running, _) => match session {
+            Some(s) => format!("session · {} · {} jetons", ui::ago(s.started_at, now).replace("il y a ", ""), zyvro_core::cost::format_tokens(s.tokens)),
+            None => "en cours".to_owned(),
+        },
+        (Stage::Verifying | Stage::Review, _) => match session {
+            Some(s) if s.kind == AgentKind::Reviewer => "relecture par Codex".to_owned(),
+            _ => "vérification et relecture".to_owned(),
+        },
+        (Stage::Approved, _) => "fusion en cours".to_owned(),
+        (Stage::Merged, _) => "fusionnée".to_owned(),
+    };
+    let report = match task.stage {
+        Stage::Draft => None,
+        _ => task.activity.clone().or_else(|| task.summary.clone()),
+    };
+    let id = task.id;
+    div()
+        .id(SharedString::from(format!("task-{id}")))
+        .flex()
+        .items_start()
+        .gap(u(10.))
+        .px(u(14.))
+        .py(u(8.))
+        .border_b_1()
+        .border_color(theme::border_subtle())
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::bg_hover()))
+        .on_click(cx.listener(move |this, _, w, cx| this.go_review(id, w, cx)))
+        .child(div().pt(u(5.)).child(ui::dot(tone, true)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(8.))
+                        .child(mono(id.to_string()))
+                        .child(div().flex_1().min_w_0().truncate().text_size(u(12.5)).child(task.title.clone()))
+                        .child(div().flex_none().text_size(u(11.)).text_color(theme::text_tertiary()).child(state)),
+                )
+                .when_some(report, |c, report| {
+                    c.child(div().truncate().text_size(u(11.)).text_color(theme::text_tertiary()).child(report))
+                }),
+        )
+        .into_any_element()
+}

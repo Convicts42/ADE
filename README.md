@@ -31,38 +31,60 @@ cargo test --workspace
 
 ## Comment le travail circule
 
-1. **Tu donnes une intention** (Ctrl N).
-2. **Le manager** (Codex CLI, sur ton forfait ChatGPT) la découpe en tâches avec
-   `zyvro_plan_commit` : brief, rôle, budget en jetons, dépendances. Il tourne en lecture seule
-   et s'arrête dès le plan engagé. Il part de la **carte du projet** (voir plus bas) et n'explore
-   le dépôt que pour ce qu'elle ne couvre pas.
-3. **Les sessions** (Claude Code) prennent les tâches prêtes dont les dépendances sont
+Le travail se mène intention par intention, chacune dans son **fil** : une conversation entre toi
+et le manager, où arrivent aussi le plan, les questions et le résultat. Tu dis ce que tu veux et
+tu tranches ; le reste suit les **réglages du projet** au lieu de te poser des questions.
+
+1. **Tu écris une intention** (« Nouvelle intention », Ctrl N, ou `zyvro_intent_submit`) : c'est le
+   premier message du fil.
+2. **Le manager répond dans le fil** (Codex CLI, sur ton forfait ChatGPT, en lecture seule). Il
+   reçoit le fil, les tâches de l'intention, la **carte du projet** (voir plus bas) et le savoir qui
+   s'applique. S'il lui manque un choix qui te revient, il te pose la question (réponses en un
+   clic) et termine son tour : ta réponse rejoint le fil et il reprend. Sinon il **propose un plan**
+   (`zyvro_plan_commit`) : tâches, briefs, rôles, budgets en jetons, dépendances. Son dernier
+   message est sa réponse dans le fil.
+3. **Tu lances le plan** (« Lancer le plan », ou `zyvro_plan_launch`), ou tu lui écris pour
+   l'ajuster : tant qu'il n'est pas lancé, un nouveau plan remplace les tâches proposées. Tu peux
+   lui écrire à tout moment (`zyvro_intent_message`) ; sur une intention lancée, il propose les
+   tâches à ajouter, que tu lances à leur tour.
+4. **Les sessions** (Claude Code) prennent les tâches lancées dont les dépendances sont
    satisfaites, chacune dans son worktree Git (`.zyvro/worktrees/T-n`, branche `zyvro/T-n`).
    Elles rendent compte par les outils Zyvro, enregistrent ce qu'elles apprennent dans le savoir,
-   committent sur leur branche puis passent la tâche en revue.
-4. **Tu n'interviens que pour décider** : les questions du manager, et les commandes qu'une
-   session veut lancer hors de ce qui est accordé d'office. Elles arrivent dans Needs you ;
-   tu réponds d'un clic ou d'une touche, la session attend ta réponse (jusqu'à 24 h).
+   committent sur leur branche puis passent la tâche en revue avec un compte rendu. Une question
+   qui te revient, ou une commande hors de ce qui leur est accordé, t'arrive dans le fil de
+   l'intention ; la session attend ta réponse (jusqu'à 24 h).
 5. **Zyvro vérifie** : il lance lui-même les commandes du projet (build, tests, format) sur le
-   dernier commit de la branche, dans le worktree de la tâche, une à la fois, 20 minutes au plus
+   dernier commit de la branche, dans le worktree de la tâche, une à la fois, 30 minutes au plus
    chacune. Si le worktree a des modifications non commitées ou si une vérification échoue, la
    session reprend avec la fin de la sortie ; au second échec, c'est à toi de trancher. La sortie
    complète est dans `.zyvro/logs/checks-T-n-….log`.
-6. **Un second agent relit ensuite** : un relecteur Codex (un autre modèle que la session, sur
-   ton forfait ChatGPT, en lecture seule dans le worktree) reçoit le brief, le compte rendu et le
-   diff, puis rend son verdict avec `zyvro_review_submit`. S'il trouve de vrais problèmes, la
-   session reprend avec ses remarques (fichier, ligne, gravité) sans te déranger. Après deux tours
-   sans accord, ou si la relecture n'a pas pu se faire, c'est à toi de trancher.
-7. **Tu relis** : une décision « Revue à faire » résume ce que la session a fait, l'ampleur du
-   changement, le résultat des vérifications et l'avis du relecteur. La revue (touche O, ou un
-   clic sur la carte du tableau) montre son compte rendu, le brief du manager, les vérifications
-   (avec la sortie d'un échec), chaque tour de relecture et le diff de sa branche.
-   - **Approuver (A)** : Zyvro fusionne la branche dans la branche courante du projet
-     (`--no-ff`, un commit « Fusionne T-n : … »), puis supprime le worktree et la branche. Il ne
-     fusionne que dans une branche propre ; en cas de conflit, la fusion est annulée entièrement
-     et il te propose de confier le conflit à une session ou de réessayer.
+6. **Un second agent relit** : un relecteur Codex (un autre modèle que la session, sur ton forfait
+   ChatGPT, en lecture seule dans le worktree) reçoit le brief, le compte rendu et le diff, puis
+   rend son verdict avec `zyvro_review_submit`. S'il trouve de vrais problèmes, la session reprend
+   avec ses remarques (fichier, ligne, gravité) sans te déranger. Après deux tours sans accord,
+   c'est à toi de trancher.
+7. **Zyvro fusionne les tâches vertes** : vérifications passées et relecture approuvée, la branche
+   est fusionnée dans la branche courante du projet (`--no-ff`, un commit « Fusionne T-n : … »), la
+   branche principale est vérifiée (« Après fusion », plus bas), puis le worktree et la branche sont
+   supprimés. Il ne fusionne que dans une branche propre. Un premier conflit est confié d'office à
+   la session, qui intègre la branche principale ; au second, c'est à toi. Sans relecture (coupée,
+   ou Codex en pause), ou si tu coupes la fusion automatique dans les Réglages
+   (`zyvro_policy_set`), la tâche t'attend dans une « Revue à faire » : son compte rendu, l'ampleur
+   du changement, les vérifications, chaque tour de relecture et le diff.
+   - **Approuver (A)** : Zyvro fusionne comme ci-dessus.
    - **Demander des changements (C)** : tu écris ton retour, la session reprend sa conversation
-     avec lui sur sa branche, puis repasse la tâche en revue (relue à nouveau avant toi).
+     avec lui sur sa branche, puis repasse la tâche en revue (relue à nouveau).
+8. **Tu valides la livraison** : quand toutes les tâches de l'intention sont fusionnées, une
+   décision « Livraison » résume ce que chaque session a fait, le savoir ajouté, tes décisions et le
+   coût. « Valider » clôt l'intention ; pour une suite, écris au manager dans le fil.
+
+Essayé le 1er décembre 2026 sur un petit dépôt Node, avec Codex seul (aucune session Claude) :
+« Ajoute une licence au projet. » Le manager a écrit la carte, demandé quelle licence (réponse en
+un clic, gardée comme décision), puis le titulaire ; la réponse écrite librement dans le fil a
+clos sa question restée ouverte, et il a proposé un plan d'une tâche. Redemandé en deux tâches, le
+nouveau plan a remplacé l'ancien (sa décision close d'elle-même) ; lancé, puis fusionné, il a donné
+une livraison avec le compte rendu de chaque tâche et la décision prise. Quatre tours du manager,
+167 s et environ 126 k jetons hors cache en tout.
 
 Une session ne peut pas valider elle-même sa revue, son approbation ou sa fusion : ces barrières
 passent par le relecteur, par toi ou par Zyvro, et jamais l'auteur d'une tâche ne la relit. Une
@@ -70,10 +92,10 @@ fois les vérifications acceptées, elle ne déclare plus non plus build, tests 
 constate. Toute nouvelle session sur une tâche remet ces barrières à zéro.
 
 **Les commandes de vérification** : au premier démarrage sur un dépôt, Zyvro devine celles du
-projet (Cargo, npm/pnpm/yarn, Go, pytest et ruff) et te les propose une fois, puisqu'elles
-exécutent le code écrit par les sessions. Rien ne tourne sans ton accord ; une fois acceptées, les
-sessions peuvent aussi les lancer sans te demander. Tu les changes dans les Réglages (ou par
-`zyvro_checks_set`, réservé à l'humain) ; la proposition, si elle attendait, est close.
+projet (Cargo, npm/pnpm/yarn, Go, pytest et ruff), les adopte et te le dit dans le fil « Atelier » ;
+les sessions peuvent aussi les lancer sans demander. Elles exécutent le code écrit par les
+sessions : tu les changes ou les retires dans les Réglages (ou par `zyvro_checks_set`, réservé à
+l'humain).
 
 Dans un workspace Rust, une commande peut se limiter à ce que la tâche a touché : `{packages}` y
 devient `-p a -p b` (les crates dont un fichier a changé, d'après leurs manifestes sur la branche),
@@ -82,13 +104,35 @@ lancée si aucune crate n'est touchée (« rien à vérifier »). Zyvro le propo
 workspace (`cargo test {packages}`…) ; pour kage, c'est son propre gate :
 `cargo xtask gate {packages}`. Chaque commande a 30 minutes au plus (`ZYVRO_CHECK_TIMEOUT`).
 
-Accordé d'office aux sessions : les modifications de fichiers dans leur worktree, Git en lecture,
-en commit et en fusion, les outils Zyvro. « Pour la session » accorde un outil pour toute la
-tâche. Une nouvelle demande d'une session remplace celles qu'elle a abandonnées.
+**Après fusion.** Une commande à part (« Après fusion » dans les Réglages) se lance sur la branche
+principale, dans le dossier du projet, après chaque fusion : pour kage, `cargo xtask gate
+--workspace`, comme le veut son guide. Les fusions attendent leur tour ; la branche de la tâche
+n'est nettoyée qu'une fois la branche principale vérifiée. Si elle ne passe plus, Zyvro annule la
+fusion d'office, tout de suite et avant toute autre fusion (`git revert -m 1`, un commit « Annule
+la fusion de T-n… ») : la tâche repart à sa session, sur sa branche intacte, avec la recette —
+intégrer la branche principale, annuler l'annulation (`git revert`), corriger, repasser en revue.
+Sans ce détour, refusionner la branche ne ramènerait pas le travail annulé. Si la même tâche casse
+encore la branche principale, une décision t'arrive avec la fin de la sortie, et aucune autre
+fusion n'est faite en attendant :
 
-Si quelque chose bloque, Zyvro pose la question lui-même : manager qui n'a pas pu découper
+- **Revenir sur la fusion (R)** : comme ci-dessus.
+- **Je m'en occupe (K)** : la fusion reste, tu répares toi-même ; la branche est nettoyée.
+
+Essayé sur le dépôt d'essai : une fusion qui passe (vérification réussie, branche nettoyée), puis
+une branche qui réussit ses propres tests mais casse la branche principale une fois fusionnée :
+décision, annulation (`main` repasse), tâche de nouveau prête sur sa branche.
+
+Accordé d'office aux sessions : les modifications de fichiers dans leur worktree, Git en lecture,
+en commit et en fusion, les outils Zyvro, les vérifications du projet et les commandes autorisées
+dans les Réglages. « Pour la session » accorde un outil pour toute la tâche ; « Toujours dans ce
+projet (T) » ajoute le début de la commande (« cargo clippy », « npm run ») aux réglages, et plus
+aucune session ne le demande (refusé pour une commande qui en enchaîne plusieurs). Une nouvelle
+demande d'une session remplace celles qu'elle a abandonnées.
+
+Si quelque chose bloque, Zyvro pose la question lui-même : manager qui n'a pas pu répondre
 (« Relancer / Abandonner »), session en échec (« Relancer / Laisser »), budget atteint
-(« +50 % et continuer / Arrêter » ; la session reprend sa conversation là où elle en était).
+(« +50 % et continuer / Arrêter » ; la session reprend sa conversation là où elle en était). Ce
+qu'il fait seul (vérifications adoptées, pause d'un abonnement) est noté dans le fil « Atelier ».
 
 ### Coûts et limites des abonnements
 
@@ -102,9 +146,9 @@ Claude Code rapporte aussi, à chaque session, l'état des limites de l'abonneme
 limite de la semaine à 95 %, réinitialisée vendredi à 9 h). Zyvro s'en sert :
 
 - à partir de 80 %, le manager en est informé et découpe plus court ;
-- à partir de 90 %, Zyvro te demande avant de lancer une nouvelle session (« Continuer jusqu'à la
-  limite / Attendre la réinitialisation »), une seule fois par fenêtre de limite ; les sessions en
-  cours continuent ;
+- au seuil des Réglages (95 % par défaut), Zyvro ne lance plus de session et te le dit une fois
+  dans le fil « Atelier » ; les sessions en cours continuent. Monte le seuil à 100 % pour aller
+  jusqu'à la limite, baisse-le pour garder une réserve à ton propre usage ;
 - limite atteinte : plus aucune session jusqu'à la réinitialisation, et une session arrêtée par
   la limite repart d'elle-même ensuite, sans être comptée en échec.
 
@@ -112,9 +156,8 @@ Codex ne rapporte pas ses limites en mode `exec`. Zyvro les demande à son app-s
 (`codex app-server`, requête `account/rateLimits/read`) : au démarrage, après chaque lancement
 du manager ou du relecteur, et à la demande (« Relire Codex » dans Coûts). Une lecture prend
 environ une seconde et ne consomme rien ; seule une limite qui a changé est journalisée. Les
-mêmes règles s'appliquent au forfait ChatGPT : à partir de 90 %, Zyvro te demande avant de lancer
-le manager ou le relecteur ; limite atteinte (ou attente choisie), plus de manager, et tu relis
-les tâches sans relecteur.
+mêmes règles s'appliquent au forfait ChatGPT : au seuil, plus de manager ni de relecteur, et tu
+relis les tâches sans lui.
 
 Essayé de bout en bout le 1er décembre 2026 sur un petit dépôt : quatre intentions découpées
 par Codex (30 à 70 s chacune), des sessions Claude Code committant sur leur branche (13 à 25 k
@@ -208,11 +251,14 @@ entrée typée dont le schéma JSON est publié aux agents.
 
 | Outil                     | Qui                      | Effet                                                     |
 | ------------------------- | ------------------------ | --------------------------------------------------------- |
-| `zyvro_intent_submit`     | humain, manager          | Donne une intention                                       |
+| `zyvro_intent_submit`     | humain, manager          | Donne une intention, premier message de son fil           |
+| `zyvro_intent_message`    | humain, manager          | Écrit dans le fil ; un message de l'humain est remis au manager |
 | `zyvro_intent_update`     | humain, manager, Zyvro   | Clôt, abandonne ou rouvre une intention                   |
-| `zyvro_plan_commit`       | manager                  | Découpe une intention (dépendances, rôles, budgets ; cycles et budgets écrits en milliers refusés) |
+| `zyvro_plan_commit`       | manager                  | Propose un plan (dépendances, rôles, budgets ; cycles et budgets écrits en milliers refusés) ; remplace les tâches pas encore lancées |
+| `zyvro_plan_launch`       | humain, Zyvro sur ta réponse | Lance les tâches proposées d'une intention            |
+| `zyvro_policy_set`        | humain                   | Réglages : fusion automatique, seuil d'usage, commandes autorisées |
 | `zyvro_task_update`       | agents, manager, humain  | Étape, barrières, consommation, activité, exception       |
-| `zyvro_ask_human`         | agents, manager, Zyvro   | Crée une décision dans Needs you                          |
+| `zyvro_ask_human`         | agents, manager, Zyvro   | Crée une décision, rattachée à son intention              |
 | `zyvro_decision_wait`     | tous                     | Attend la réponse (jusqu'à 10 min)                        |
 | `zyvro_decision_resolve`  | humain, Zyvro ; manager pour les permissions | Répond ; une réponse humaine à une question devient du savoir |
 | `zyvro_permission_request`| sessions (automatique)   | Outil de permission de Claude Code : la demande devient une décision |
@@ -220,7 +266,7 @@ entrée typée dont le schéma JSON est publié aux agents.
 | `zyvro_knowledge_update` / `_retire` | tous ; ce qui vient de l'humain : lui seul | Corrige ou retire une entrée du savoir |
 | `zyvro_costs`             | tous                     | Jetons consommés (jour, 7 et 30 jours, par tâche) et limites des abonnements |
 | `zyvro_review_submit`     | relecteur (jamais l'auteur) | Rend la relecture croisée demandée : verdict, résumé, points précis |
-| `zyvro_checks_set`        | humain, Zyvro sur ton accord | Commandes de vérification du projet (build, tests, format) |
+| `zyvro_checks_set`        | humain, Zyvro (adoption) | Commandes de vérification du projet (build, tests, format) |
 | `zyvro_project_map` / `_update` | tous (lecture) ; agents, humain (écriture) | La carte du projet, lue et réécrite en entier |
 | `zyvro_tasks_list`, `zyvro_intents_list`, `zyvro_decision_get`, `zyvro_project_status` | tous | Lecture |
 
@@ -246,7 +292,7 @@ Mesuré fin novembre 2026 (build release, arbre de processus complet) :
 
 La RAM se joue donc sur les sessions. Ce qui la tient :
 
-- un agent n'existe que le temps de son travail ; le manager s'arrête dès le plan engagé ;
+- un agent n'existe que le temps de son travail ; le manager s'arrête à la fin de chaque tour ;
 - les sessions simultanées sont plafonnées (2 par défaut) ;
 - chaque agent est rattaché à un Job Object Windows : il meurt avec Zyvro, même en cas d'arrêt
   brutal, avec ses propres sous-processus ; aucune session ne reste orpheline ;
@@ -260,44 +306,55 @@ tu relis seul), `ZYVRO_CHECK_TIMEOUT` (minutes par commande de vérification, 30
 `ZYVRO_CODEX`, `ZYVRO_CLAUDE` (chemins des CLI). La palette propose aussi « Suspendre ou reprendre les agents ». Sans dépôt Git, les
 sessions sont désactivées (chaque session a besoin de son worktree) ; le manager fonctionne.
 
-En build de debug, `zyvro` affiche au démarrage l'URL MCP et un jeton manager, pour brancher un
-agent à la main ; `zyvro-serve` fait de même sans interface.
+En build de debug, `zyvro` affiche au démarrage l'URL MCP et des jetons (manager, agent, humain),
+pour brancher un agent à la main ; `zyvro-serve` fait de même sans interface, et avec `--agents`
+fait aussi tourner l'orchestrateur (manager, sessions, relectures, fusions).
 
-## Écrans
+Les **réglages du projet** sont dans son journal (`zyvro_policy_set`) : fusion automatique des
+tâches vertes (oui par défaut), seuil d'usage où Zyvro arrête de lancer des agents sur un
+abonnement (95 %), commandes que les sessions lancent sans demander.
 
-- **Passerelle** : décisions en attente (réponse recommandée en un clic), intentions à
-  découper, tâches qui avancent.
-- **Needs you** : chaque décision sous la même forme — pourquoi, quoi, quel risque, commande
-  exacte, réponses. Les touches affichées (1, 2, A, S, R…) répondent à la première décision.
-- **Tâches** : le tableau de « prête » à « approuvée », budget, voie, barrières, exception en
-  tête. Une carte ouvre la **revue** de la tâche : compte rendu, brief, tours de relecture croisée
-  (verdict, points avec fichier, ligne et gravité), diff (numéros de ligne, ajouts et retraits), et
-  la décision en cours avec ses touches (A, C, F ; Échap pour revenir).
-- **Agents** : ceux qui travaillent (manager, sessions, relecteurs ; jetons, cible, depuis quand),
-  puis le journal du manager.
-- **Savoir** : la carte du projet en tête (version, auteur, dernier changement), puis les
-  décisions de l'humain, conventions, faits, leçons, cherchés comme les agents les cherchent (les
-  plus pertinents d'abord). « Ajouter » écrit une entrée (son type, son titre, son texte, ses
-  étiquettes) ; chaque entrée se corrige ou se retire avec sa raison, et garde sa provenance
-  (décision, tâche) et ses corrections. Les entrées retirées sont masquées, affichables à la
-  demande. Pendant la saisie, les raccourcis à lettres se taisent.
-- Les **Réglages** disent aussi combien de travail terminé a été archivé.
-- **Réglages** : projet, serveur MCP, façon dont les agents sont lancés, et les vérifications du
-  projet à modifier (un champ par commande ; Entrée enregistre, Échap quitte le champ ; « Proposer
-  d'après le dépôt » remplit les champs sans enregistrer). Pendant la saisie, les raccourcis à
-  lettres (G puis P…) se taisent.
-- **Coûts** : limites des abonnements (jauge grise, orange dès 80 %, rouge dès 90 %, date de
-  réinitialisation et ton choix éventuel), consommation du jour, de 7 et 30 jours, histogramme
-  des 14 derniers jours (Claude et Codex), tâches les plus coûteuses, derniers lancements. La barre
-  d'état résume la limite la plus tendue de Claude et de Codex, et les jetons du jour.
+## L'interface
+
+Une barre latérale et un fil, plutôt qu'une console de supervision :
+
+- **La barre latérale** range les intentions par ce qu'elles attendent : « T'attend » (une
+  décision est ouverte dans leur fil : plan à lancer, question, livraison, permission…, avec leur
+  nombre), « En cours » (le manager répond, plan proposé, tâches fusionnées et en cours),
+  « Terminées ». En haut, « Nouvelle intention » (Ctrl N) ; en bas, l'Atelier, le Projet, les Coûts
+  et les Réglages. À l'ouverture, Zyvro montre ce qui t'attend, sinon ce qui avance.
+- **Le fil d'une intention** : tes messages et ceux du manager, ses questions (réponses en un
+  clic), chaque plan avec ses tâches en direct (proposée, prête, session au travail avec ses
+  jetons, vérification et relecture, fusionnée, et le compte rendu de la session), la barre
+  « Plan à lancer », la livraison à valider, et les décisions déjà tranchées en une ligne. Le
+  manager au travail s'y voit aussi. En bas, le champ pour lui écrire (Ctrl ⏎ envoie, Échap
+  quitte le champ) ; une suite sur une intention terminée rouvre la discussion. Un clic sur une
+  tâche ouvre sa revue : compte rendu, brief, vérifications, tours de relecture, diff (Échap
+  revient au fil). Les touches affichées répondent à la première décision ouverte du fil.
+- **L'Atelier** : les agents au travail (manager, sessions, relecteurs ; jetons, depuis quand), les
+  décisions qui ne relèvent d'aucune intention, et ce que Zyvro a fait seul (vérifications
+  adoptées, pause d'un abonnement, fusion annulée…).
+- **Le Projet** : la carte du projet, puis les décisions de l'humain, conventions, faits, leçons,
+  cherchés comme les agents les cherchent. « Ajouter » écrit une entrée ; chaque entrée se corrige
+  ou se retire avec sa raison, et garde sa provenance et ses corrections.
+- **Les Coûts** : limites des abonnements (jauge grise, orange dès 80 %, rouge dès 90 %, date de
+  réinitialisation), consommation du jour, de 7 et 30 jours, histogramme des 14 derniers jours,
+  tâches les plus coûteuses, derniers lancements. La barre d'état résume la limite la plus tendue
+  de Claude et de Codex, et les jetons du jour.
+- **Les Réglages** commencent par « Ce que Zyvro fait seul » : fusion des tâches vertes (oui, ou
+  relire chaque tâche), pause des agents (80, 90, 95 % ou à la limite), commandes autorisées (un
+  clic en retire une). Puis le projet, la façon dont les agents sont lancés, et les vérifications
+  du projet (un champ par commande ; « Proposer d'après le dépôt » remplit les champs sans
+  enregistrer). Pendant la saisie, les raccourcis à lettres se taisent.
 
 ## Raccourcis
 
 | Touches            | Action                                                |
 | ------------------ | ----------------------------------------------------- |
-| Ctrl N             | Donner une intention (Ctrl Entrée pour envoyer)       |
+| Ctrl N             | Nouvelle intention (Ctrl Entrée pour envoyer)         |
+| Ctrl Entrée        | Envoyer au manager, dans le fil                       |
 | Ctrl K             | Palette de commandes                                  |
-| G puis P/N/T/A/C/B | Passerelle, Needs you, Tâches, Agents, Coûts, Savoir  |
+| G puis A/P/C       | Atelier, Projet, Coûts                                |
 | Ctrl ,             | Réglages                                              |
 | Ctrl + / - / 0     | Zoom                                                  |
 | Alt                | Menu de l'app                                         |
@@ -305,8 +362,10 @@ agent à la main ; `zyvro-serve` fait de même sans interface.
 
 ## Prochaines étapes
 
-1. Mesurer la RAM d'une session au travail (et pas seulement au repos) pour régler le plafond,
+1. L'espace « Projet » au complet : la chronologie des intentions livrées et des décisions, à côté
+   du savoir et de la carte ; et la revue d'une tâche en panneau latéral, à côté du fil.
+2. Mesurer la RAM d'une session au travail (et pas seulement au repos) pour régler le plafond,
    une fois la limite Claude de la semaine réinitialisée.
-2. Un instantané de l'état quand le journal deviendra vraiment gros : à deux ans de travail
+3. Un instantané de l'état quand le journal deviendra vraiment gros : à deux ans de travail
    intensif l'ouverture prend 0,46 s, elle en prendrait environ 2,5 à dix ans.
-3. Montrer l'historique archivé (lu depuis le journal sur disque) à qui veut remonter le temps.
+4. Montrer l'historique archivé (lu depuis le journal sur disque) à qui veut remonter le temps.

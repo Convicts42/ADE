@@ -72,7 +72,7 @@ impl Workspace {
             .when(has_repo_info, |bar| bar.child(ui::vdivider().my(u(6.)).mx(u(4.))))
             .child(
                 item("sb-agents")
-                    .on_click(cx.listener(go(Destination::Agents)))
+                    .on_click(cx.listener(go(Destination::Atelier)))
                     .child(ui::dot((snap.agents_active > 0).then_some(Tone::Running), true))
                     .child(agents_label),
             )
@@ -81,7 +81,7 @@ impl Workspace {
                     item("sb-waiting")
                         .text_color(Tone::Attention.text())
                         .font_weight(FontWeight::SEMIBOLD)
-                        .on_click(cx.listener(go(Destination::NeedsYou)))
+                        .on_click(cx.listener(|this, _, w, cx| this.open_waiting(w, cx)))
                         .child(ui::dot(Some(Tone::Attention), true))
                         .child(waiting_label),
                 )

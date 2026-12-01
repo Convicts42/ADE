@@ -35,7 +35,8 @@ fn field_label(gate: GateKind) -> &'static str {
     match gate {
         GateKind::Build => "Build",
         GateKind::Tests => "Tests",
-        _ => "Format",
+        GateKind::Format => "Format",
+        _ => "Après fusion",
     }
 }
 
@@ -43,7 +44,8 @@ fn example(gate: GateKind) -> &'static str {
     match gate {
         GateKind::Build => "cargo build, npm run build",
         GateKind::Tests => "cargo test, npm test",
-        _ => "cargo fmt --check, npm run lint",
+        GateKind::Format => "cargo fmt --check, npm run lint",
+        _ => "cargo xtask gate --workspace, sur la branche principale",
     }
 }
 
@@ -56,7 +58,7 @@ impl Workspace {
         let current = self.engine.read(|s| s.checks.clone()).unwrap_or_default();
         let mut fields = Vec::new();
         let mut subscriptions = Vec::new();
-        for (gate, value) in [(GateKind::Build, current.build), (GateKind::Tests, current.tests), (GateKind::Format, current.format)] {
+        for (gate, value) in [(GateKind::Build, current.build), (GateKind::Tests, current.tests), (GateKind::Format, current.format), (GateKind::Merge, current.after_merge)] {
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder(format!("Aucune — par exemple {}", example(gate)))
@@ -88,7 +90,7 @@ impl Workspace {
         let value = |gate: GateKind| {
             form.fields.iter().find(|(g, _)| *g == gate).map(|(_, input)| input.read(cx).value().to_string())
         };
-        Some(Checks { build: value(GateKind::Build), tests: value(GateKind::Tests), format: value(GateKind::Format) }.normalized())
+        Some(Checks { build: value(GateKind::Build), tests: value(GateKind::Tests), format: value(GateKind::Format), after_merge: value(GateKind::Merge) }.normalized())
     }
 
     fn save_checks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -125,7 +127,9 @@ impl Workspace {
             let value = match gate {
                 GateKind::Build => detected.build.clone(),
                 GateKind::Tests => detected.tests.clone(),
-                _ => detected.format.clone(),
+                GateKind::Format => detected.format.clone(),
+                // Rien n'est deviné pour après fusion : la valeur saisie reste.
+                _ => Some(input.read(cx).value().to_string()),
             };
             input.update(cx, |input, cx| input.set_value(value.unwrap_or_default(), window, cx));
         }

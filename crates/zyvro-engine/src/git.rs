@@ -140,6 +140,32 @@ pub fn merge_task(root: &Path, task: TaskId, title: &str) -> MergeOutcome {
     }
 }
 
+/// Les fichiers qu'une fusion a apportés à la branche qui l'a reçue.
+pub fn merge_changed_files(root: &Path, commit: &str) -> Result<Vec<String>, String> {
+    let parent = format!("{commit}^1");
+    git_text(root, &["diff", "--name-only", "--no-renames", &parent, commit]).map(|t| t.lines().map(str::to_owned).collect())
+}
+
+/// Annule une fusion sur la branche courante (`git revert -m 1`), avec ce
+/// message ; renvoie le commit d'annulation. Ne touche à rien si la branche
+/// courante a des modifications non commitées ou si l'annulation coince.
+pub fn revert_merge(root: &Path, commit: &str, message: &str) -> Result<String, String> {
+    match git_text(root, &["status", "--porcelain", "--untracked-files=no"]) {
+        Ok(status) if !status.trim().is_empty() => return Err("la branche courante a des modifications non commitées".into()),
+        Ok(_) => {}
+        Err(e) => return Err(e),
+    }
+    if let Err(e) = git_text(root, &["revert", "-m", "1", "--no-commit", commit]) {
+        let _ = git(root, &["revert", "--abort"]);
+        return Err(e);
+    }
+    if let Err(e) = git_text(root, &["commit", "-q", "-m", message]) {
+        let _ = git(root, &["revert", "--abort"]);
+        return Err(e);
+    }
+    git_text(root, &["rev-parse", "--short", "HEAD"]).map(|s| s.trim().to_owned())
+}
+
 /// Après la fusion : retire le worktree et la branche de la tâche.
 pub fn cleanup_task(root: &Path, task: TaskId) {
     let dir = worktree_dir(root, task);
@@ -176,6 +202,28 @@ mod tests {
         run(&["add", "."]);
         run(&["commit", "-q", "-m", "Travail de la tâche"]);
         run(&["checkout", "-q", "main"]);
+    }
+
+    #[test]
+    fn a_merge_can_be_reverted_and_the_branch_restored() {
+        let dir = repo("revert");
+        commit_on_branch(&dir, "zyvro/T-3", "HELLO.md", "Bienvenue !\n");
+        let MergeOutcome::Merged { commit, .. } = merge_task(&dir, TaskId(3), "Ajouter HELLO.md") else { panic!("fusion attendue") };
+        assert_eq!(merge_changed_files(&dir, &commit).unwrap(), vec!["HELLO.md".to_owned()]);
+
+        let revert = revert_merge(&dir, &commit, "Annule la fusion de T-3").unwrap();
+        assert!(!dir.join("HELLO.md").exists());
+        assert_eq!(git_text(&dir, &["log", "-1", "--format=%s"]).unwrap().trim(), "Annule la fusion de T-3");
+        assert!(branch_exists(&dir, "zyvro/T-3"), "la branche reste, pour reprendre le travail");
+
+        // La recette donnée à la session : intégrer main, annuler l'annulation.
+        let run = |args: &[&str]| assert!(git(&dir, args).unwrap().status.success(), "git {args:?}");
+        run(&["checkout", "-q", "zyvro/T-3"]);
+        run(&["merge", "-q", "--no-edit", "main"]);
+        assert!(!dir.join("HELLO.md").exists(), "main apporte l'annulation");
+        run(&["revert", "--no-edit", &revert]);
+        assert!(dir.join("HELLO.md").exists(), "le travail est rétabli sur la branche");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

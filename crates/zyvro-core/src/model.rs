@@ -7,108 +7,75 @@
 
 use crate::icon::IconName;
 
-/// Les destinations du rail. Réglages vit en bas du rail, à part.
+/// Les espaces hors des fils d'intention, en bas de la barre latérale.
+/// Le travail lui-même se mène dans le fil de chaque intention.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Destination {
-    Gateway,
-    NeedsYou,
-    Tasks,
-    Agents,
-    Costs,
+    /// Ce que Zyvro fait seul, les agents au travail, ce qui ne relève d'aucune intention.
+    Atelier,
+    /// Le savoir, la carte et les décisions du projet.
     Knowledge,
+    Costs,
     Settings,
 }
 
 impl Destination {
-    /// Les six destinations du haut du rail, dans l'ordre.
-    pub const RAIL: [Destination; 6] = [
-        Self::Gateway,
-        Self::NeedsYou,
-        Self::Tasks,
-        Self::Agents,
-        Self::Costs,
-        Self::Knowledge,
-    ];
+    /// Les espaces joignables par un accord « G puis … ».
+    pub const RAIL: [Destination; 3] = [Self::Atelier, Self::Knowledge, Self::Costs];
 
-    pub const ALL: [Destination; 7] = [
-        Self::Gateway,
-        Self::NeedsYou,
-        Self::Tasks,
-        Self::Agents,
-        Self::Costs,
-        Self::Knowledge,
-        Self::Settings,
-    ];
+    pub const ALL: [Destination; 4] = [Self::Atelier, Self::Knowledge, Self::Costs, Self::Settings];
 
-    /// Nom court (rail, palette, en-tête d'écran).
+    /// Nom court (barre latérale, palette, en-tête).
     pub fn label(self) -> &'static str {
         match self {
-            Self::Gateway => "Passerelle",
-            Self::NeedsYou => "Needs you",
-            Self::Tasks => "Tâches",
-            Self::Agents => "Agents",
+            Self::Atelier => "Atelier",
+            Self::Knowledge => "Projet",
             Self::Costs => "Coûts",
-            Self::Knowledge => "Savoir",
             Self::Settings => "Réglages",
         }
     }
 
-    /// Nom long, pour l'infobulle du rail.
+    /// Nom long, pour une infobulle.
     pub fn title(self) -> &'static str {
         match self {
-            Self::Agents => "Agents : le manager et ses sessions",
+            Self::Atelier => "Atelier : ce que Zyvro fait seul",
+            Self::Knowledge => "Projet : savoir, carte et décisions",
             Self::Costs => "Coûts et limites des abonnements",
-            Self::Knowledge => "Savoir du projet",
-            other => other.label(),
+            Self::Settings => "Réglages",
         }
     }
 
     /// Indice court affiché à côté du nom dans la palette.
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Gateway => "vue d’ensemble",
-            Self::NeedsYou => "décisions qui t’attendent",
-            Self::Tasks => "tableau des tâches",
-            Self::Agents => "manager, sessions, sous-agents",
+            Self::Atelier => "ce que Zyvro fait seul, agents au travail",
+            Self::Knowledge => "savoir, carte et décisions du projet",
             Self::Costs => "jetons, limites des abonnements",
-            Self::Knowledge => "décisions et mémoire du projet",
-            Self::Settings => "fournisseurs, permissions, notifications",
+            Self::Settings => "réglages du projet, vérifications",
         }
     }
 
-    /// Ce que l'écran montre, en une phrase.
+    /// Ce que l'espace montre, en une phrase.
     pub fn summary(self) -> &'static str {
         match self {
-            Self::Gateway => {
-                "Ce qui demande quelqu’un en haut, ce qui avance en dessous. Quand rien ne bouge, tout va bien."
+            Self::Atelier => {
+                "Ce que Zyvro a fait seul, les agents au travail, et ce qui ne relève d’aucune intention."
             }
-            Self::NeedsYou => {
-                "Seules les décisions qui te reviennent vraiment : pourquoi, quoi, quel risque, puis des actions en un clic."
-            }
-            Self::Tasks => {
-                "Ton intention, découpée en tâches par l’agent chef. Tu suis l’avancement ; l’exception passe avant le reste."
-            }
-            Self::Agents => {
-                "Le manager répartit, les sessions codent en parallèle, leurs sous-agents explorent, implémentent et relisent."
+            Self::Knowledge => {
+                "Tes décisions, le savoir et la carte du projet, conservés pour les agents qui viennent après."
             }
             Self::Costs => {
                 "Ce que consomment les agents et où en sont les abonnements : des jauges grises qui ne prennent la couleur qu’au-delà d’un seuil."
             }
-            Self::Knowledge => {
-                "Tes décisions et le savoir du projet, conservés pour les agents qui viennent après."
-            }
-            Self::Settings => "Fournisseurs, permissions, notifications et raccourcis.",
+            Self::Settings => "Ce que Zyvro fait seul et jusqu’où, les vérifications du projet, la façon dont les agents sont lancés.",
         }
     }
 
     pub fn icon(self) -> IconName {
         match self {
-            Self::Gateway => IconName::Dashboard,
-            Self::NeedsYou => IconName::Inbox,
-            Self::Tasks => IconName::Kanban,
-            Self::Agents => IconName::Agents,
-            Self::Costs => IconName::Gauge,
+            Self::Atelier => IconName::Agents,
             Self::Knowledge => IconName::Book,
+            Self::Costs => IconName::Gauge,
             Self::Settings => IconName::Sliders,
         }
     }
@@ -116,30 +83,23 @@ impl Destination {
     /// Identifiant stable, utilisé dans les noms de commandes.
     pub fn slug(self) -> &'static str {
         match self {
-            Self::Gateway => "gateway",
-            Self::NeedsYou => "needs_you",
-            Self::Tasks => "tasks",
-            Self::Agents => "agents",
-            Self::Costs => "costs",
+            Self::Atelier => "atelier",
             Self::Knowledge => "knowledge",
+            Self::Costs => "costs",
             Self::Settings => "settings",
         }
     }
 
-    /// Raccourci affiché : « G puis P » pour le rail, « Ctrl , » pour Réglages.
+    /// Raccourci affiché : « G puis A », « Ctrl , » pour Réglages.
     pub fn keys(self) -> &'static [&'static str] {
         match self {
-            Self::Gateway => &["G", "P"],
-            Self::NeedsYou => &["G", "N"],
-            Self::Tasks => &["G", "T"],
-            Self::Agents => &["G", "A"],
+            Self::Atelier => &["G", "A"],
+            Self::Knowledge => &["G", "P"],
             Self::Costs => &["G", "C"],
-            Self::Knowledge => &["G", "B"],
             Self::Settings => &["Ctrl", ","],
         }
     }
 
-    /// Destination atteinte par l'accord « G puis <c> ».
     pub fn from_chord(c: char) -> Option<Self> {
         Self::RAIL.into_iter().find(|d| {
             let keys = d.keys();
@@ -314,8 +274,8 @@ mod tests {
 
     #[test]
     fn chords_map_to_rail_destinations() {
-        assert_eq!(Destination::from_chord('p'), Some(Destination::Gateway));
-        assert_eq!(Destination::from_chord('B'), Some(Destination::Knowledge));
+        assert_eq!(Destination::from_chord('p'), Some(Destination::Knowledge));
+        assert_eq!(Destination::from_chord('A'), Some(Destination::Atelier));
         assert_eq!(Destination::from_chord('x'), None);
     }
 

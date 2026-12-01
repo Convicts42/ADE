@@ -8,22 +8,22 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, FocusHandle, KeyDownEvent, ModifiersChangedEvent, Subscription, Window, div,
+    Context, Entity, FocusHandle, KeyDownEvent, ModifiersChangedEvent, ScrollHandle, Subscription, Window, div,
     px, relative,
 };
 use serde_json::json;
 use zyvro_core::command::{self, Command};
 use zyvro_core::decision::DecisionKind;
-use zyvro_core::ids::DecisionId;
+use zyvro_core::ids::{DecisionId, IntentId};
 use zyvro_core::model::{Activity, Human, Project, Usage};
 use zyvro_core::tools;
 use zyvro_core::{Action, Actor, Destination, ShellSnapshot, Zoom};
 use zyvro_engine::{Engine, McpServer, Orchestrator, git_branch};
 
 use crate::actions::{self as act, go};
-use crate::intent::{IntentDialog, IntentEvent};
 use crate::palette::{Palette, PaletteEvent};
 use crate::review::Review;
+use crate::thread::Composer;
 use crate::theme::{self, FONT_SANS, REM_PX, u};
 
 /// Message éphémère en bas à droite.
@@ -33,9 +33,18 @@ pub struct Toast {
     pub text: String,
 }
 
+/// Ce que montre la zone principale : le fil d'une intention, une nouvelle
+/// intention à écrire, ou un espace (Atelier, Projet, Coûts, Réglages).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum View {
+    Intent(IntentId),
+    NewIntent,
+    Screen(Destination),
+}
+
 pub struct Workspace {
     pub(crate) focus: FocusHandle,
-    pub(crate) route: Destination,
+    pub(crate) view: View,
     pub(crate) engine: Arc<Engine>,
     pub(crate) mcp: McpServer,
     pub(crate) agents: Orchestrator,
@@ -47,8 +56,12 @@ pub struct Workspace {
     pub(crate) toast: Option<Toast>,
     pub(crate) commands: Vec<Command>,
     palette: Option<(Entity<Palette>, Subscription)>,
-    intent: Option<(Entity<IntentDialog>, Subscription)>,
-    /// La revue d'une tâche, ouverte par-dessus l'écran Tâches.
+    /// Le champ pour écrire au manager, dans le fil ou pour une nouvelle intention.
+    pub(crate) composer: Option<Composer>,
+    pub(crate) thread_scroll: ScrollHandle,
+    /// Le fil affiché et son nombre d'éléments : un de plus, on descend le voir.
+    pub(crate) thread_seen: Option<(View, usize)>,
+    /// La revue d'une tâche, ouverte par-dessus le fil.
     pub(crate) review: Option<Review>,
     /// Le formulaire des vérifications, tant que les Réglages sont ouverts.
     pub(crate) checks_form: Option<crate::checks_form::ChecksForm>,
@@ -77,7 +90,7 @@ impl Workspace {
         let me = Human::from_env();
         let mut ws = Self {
             focus: cx.focus_handle(),
-            route: Destination::Gateway,
+            view: View::NewIntent,
             snapshot: ShellSnapshot {
                 projects: Vec::new(),
                 branch: None,
@@ -99,7 +112,9 @@ impl Workspace {
             toast: None,
             commands: command::registry(),
             palette: None,
-            intent: None,
+            composer: None,
+            thread_scroll: ScrollHandle::new(),
+            thread_seen: None,
             review: None,
             checks_form: None,
             knowledge_view: None,
@@ -108,7 +123,49 @@ impl Workspace {
             me,
         };
         ws.snapshot = ws.build_snapshot();
+        ws.view = ws.default_view();
         ws
+    }
+
+    /// À l'ouverture : ce qui t'attend, sinon ce qui avance, sinon une nouvelle intention.
+    fn default_view(&self) -> View {
+        self.engine.read(|s| {
+            let (waiting, active, _) = crate::sidebar::sidebar_rows(s, None);
+            waiting.first().or(active.first()).map_or(View::NewIntent, |r| View::Intent(r.id))
+        })
+    }
+
+    /// Change ce que montre la zone principale.
+    pub(crate) fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        self.review = None;
+        self.view = view;
+        // Relu depuis le moteur à chaque visite ; rien n'est gardé ailleurs.
+        if view == View::Screen(Destination::Settings) {
+            self.open_checks_form(window, cx);
+        } else {
+            self.checks_form = None;
+        }
+        if view == View::Screen(Destination::Knowledge) {
+            self.open_knowledge_view(window, cx);
+        } else {
+            self.knowledge_view = None;
+        }
+        self.ensure_composer(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn select_intent(&mut self, id: IntentId, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlays(window, cx);
+        self.set_view(View::Intent(id), window, cx);
+    }
+
+    /// Va à ce qui t'attend : le premier fil qui a une décision ouverte, sinon l'Atelier.
+    pub(crate) fn open_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self.engine.read(|s| crate::sidebar::sidebar_rows(s, None).0.first().map(|r| r.id));
+        match first {
+            Some(id) => self.select_intent(id, window, cx),
+            None => self.run(Action::Navigate(Destination::Atelier), window, cx),
+        }
     }
 
     /// Ce que la coque affiche, tiré du moteur. Rien d'inventé : ce qui n'est
@@ -178,24 +235,9 @@ impl Workspace {
             self.close_overlays(window, cx);
         }
         match action {
-            Action::Navigate(dest) => {
-                self.review = None;
-                self.route = dest;
-                // Relu depuis le moteur à chaque visite ; rien n'est gardé ailleurs.
-                if dest == Destination::Settings {
-                    self.open_checks_form(window, cx);
-                } else {
-                    self.checks_form = None;
-                }
-                if dest == Destination::Knowledge {
-                    self.open_knowledge_view(window, cx);
-                } else {
-                    self.knowledge_view = None;
-                }
-            }
+            Action::Navigate(dest) => self.set_view(View::Screen(dest), window, cx),
             Action::TogglePalette => {
                 self.menu_open = false;
-                self.close_intent(window, cx);
                 if self.palette.is_some() {
                     self.close_palette(window, cx);
                 } else {
@@ -204,21 +246,21 @@ impl Workspace {
             }
             Action::ToggleAppMenu => {
                 self.close_palette(window, cx);
-                self.close_intent(window, cx);
                 self.menu_open = !self.menu_open;
             }
             Action::Dismiss => {
                 if self.menu_open {
                     self.menu_open = false;
-                } else if self.intent.is_some() {
-                    self.close_intent(window, cx);
                 } else if self.palette.is_some() {
                     self.close_palette(window, cx);
                 } else {
                     self.close_review(window, cx);
                 }
             }
-            Action::NewIntent => self.open_intent(window, cx),
+            Action::NewIntent => {
+                self.set_view(View::NewIntent, window, cx);
+                self.focus_composer(window, cx);
+            }
             Action::ToggleAgents => {
                 let paused = !self.agents.paused();
                 self.agents.set_paused(paused);
@@ -250,7 +292,6 @@ impl Workspace {
     fn close_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu_open = false;
         self.close_palette(window, cx);
-        self.close_intent(window, cx);
     }
 
     fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -269,38 +310,6 @@ impl Workspace {
 
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.take().is_some() {
-            window.focus(&self.focus, cx);
-        }
-    }
-
-    fn open_intent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dialog = cx.new(|cx| IntentDialog::new(window, cx));
-        let subscription = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| {
-            match event {
-                IntentEvent::Submit(text) => {
-                    match this.engine.call(&Actor::Human, tools::INTENT_SUBMIT, json!({ "text": text })) {
-                        Ok(out) => {
-                            let id = out["intent"].as_str().unwrap_or("").to_owned();
-                            this.close_intent(window, cx);
-                            this.notify(
-                                &format!("Intention {id} enregistrée"),
-                                "Elle attend l’agent chef, qui la découpera en tâches. Tu la retrouves sur la Passerelle.",
-                                cx,
-                            );
-                        }
-                        Err(e) => this.notify("Intention refusée", &e.to_string(), cx),
-                    }
-                }
-                IntentEvent::Close => this.close_intent(window, cx),
-            }
-            cx.notify();
-        });
-        dialog.update(cx, |d, cx| d.focus(window, cx));
-        self.intent = Some((dialog, subscription));
-    }
-
-    fn close_intent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.intent.take().is_some() {
             window.focus(&self.focus, cx);
         }
     }
@@ -346,11 +355,12 @@ impl Workspace {
         }
     }
 
-    /// Dans Needs you, les touches affichées répondent à la première décision.
+    /// Dans un fil (et dans l'Atelier), les touches affichées répondent à sa
+    /// première décision ouverte ; pas pendant qu'on écrit.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.alt_armed = false;
         let m = event.keystroke.modifiers;
-        if self.has_overlay() || m.control || m.alt || m.platform {
+        if self.has_overlay() || m.control || m.alt || m.platform || self.composer.as_ref().is_some_and(|c| c.focused) {
             return;
         }
         let key = event.keystroke.key.to_lowercase();
@@ -360,11 +370,13 @@ impl Workspace {
             }
             return;
         }
-        if self.route != Destination::NeedsYou {
-            return;
-        }
+        let scope = match self.view {
+            View::Intent(id) => Some(id),
+            View::Screen(Destination::Atelier) => None,
+            _ => return,
+        };
         let hit = self.engine.read(|s| {
-            let d = s.open_decisions().next()?;
+            let d = s.open_decisions().find(|d| s.intent_of(d) == scope)?;
             // « O » ouvre la revue d'une décision de revue ou de fusion.
             if key == "o" && matches!(d.kind, DecisionKind::Review | DecisionKind::Merge) {
                 return d.task.map(|t| (d.id, "open".to_owned(), Some(t)));
@@ -387,15 +399,17 @@ impl Workspace {
     }
 
     fn has_overlay(&self) -> bool {
-        self.palette.is_some() || self.menu_open || self.intent.is_some()
+        self.palette.is_some() || self.menu_open
     }
 }
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Pendant qu'on écrit un retour, « g » puis « n » sont des lettres, pas
-        // un raccourci : « ligne » ne doit pas ouvrir Needs you.
+        // un raccourci : « page » ne doit pas ouvrir le Projet.
+        self.ensure_composer(window, cx);
         let typing = self.review.as_ref().is_some_and(|r| r.writing())
+            || self.composer.as_ref().is_some_and(|c| c.focused)
             || self.checks_form.as_ref().is_some_and(|f| f.typing())
             || self.knowledge_view.as_ref().is_some_and(|v| v.typing());
         let key_context = if self.has_overlay() || typing { "Workspace overlay" } else { act::WORKSPACE };
@@ -413,10 +427,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &act::ZoomIn, w, cx| this.run(Action::ZoomIn, w, cx)))
             .on_action(cx.listener(|this, _: &act::ZoomOut, w, cx| this.run(Action::ZoomOut, w, cx)))
             .on_action(cx.listener(|this, _: &act::ZoomReset, w, cx| this.run(Action::ZoomReset, w, cx)))
-            .on_action(cx.listener(|this, _: &act::GoGateway, w, cx| this.run(go(Destination::Gateway), w, cx)))
-            .on_action(cx.listener(|this, _: &act::GoNeedsYou, w, cx| this.run(go(Destination::NeedsYou), w, cx)))
-            .on_action(cx.listener(|this, _: &act::GoTasks, w, cx| this.run(go(Destination::Tasks), w, cx)))
-            .on_action(cx.listener(|this, _: &act::GoAgents, w, cx| this.run(go(Destination::Agents), w, cx)))
+            .on_action(cx.listener(|this, _: &act::GoAtelier, w, cx| this.run(go(Destination::Atelier), w, cx)))
             .on_action(cx.listener(|this, _: &act::GoCosts, w, cx| this.run(go(Destination::Costs), w, cx)))
             .on_action(cx.listener(|this, _: &act::GoKnowledge, w, cx| this.run(go(Destination::Knowledge), w, cx)))
             .on_action(cx.listener(|this, _: &act::GoSettings, w, cx| this.run(go(Destination::Settings), w, cx)))
@@ -437,30 +448,25 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.render_rail(cx))
+                    .child(self.render_sidebar(cx))
                     .child(
                         div()
                             .relative()
                             .flex_1()
                             .min_w_0()
                             .flex()
-                            .child(
-                                div()
-                                    .id("main")
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_y_scroll()
-                                    .child(if self.review.is_some() {
-                                        self.render_review(window, cx)
-                                    } else {
-                                        self.render_screen(cx)
-                                    }),
-                            )
+                            .child(match (self.review.is_some(), self.view) {
+                                (false, View::Intent(id)) => div().flex_1().min_w_0().min_h_0().child(self.render_thread(id, cx)),
+                                (false, View::NewIntent) => div().flex_1().min_w_0().min_h_0().child(self.render_new_intent(cx)),
+                                (true, _) => div().flex_1().min_w_0().child(
+                                    div().id("main").size_full().overflow_y_scroll().child(self.render_review(window, cx)),
+                                ),
+                                (false, View::Screen(_)) => div().flex_1().min_w_0().child(
+                                    div().id("main").size_full().overflow_y_scroll().child(self.render_screen(cx)),
+                                ),
+                            })
                             .when_some(self.palette.as_ref(), |stage, (palette, _)| {
                                 stage.child(scrim("palette-scrim", cx).child(palette.clone()))
-                            })
-                            .when_some(self.intent.as_ref(), |stage, (dialog, _)| {
-                                stage.child(scrim("intent-scrim", cx).child(dialog.clone()))
                             })
                             .children(self.render_toast(cx)),
                     ),

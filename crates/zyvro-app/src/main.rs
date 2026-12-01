@@ -11,16 +11,17 @@
 mod actions;
 mod assets;
 mod checks_form;
+mod decisions;
 mod icons;
-mod intent;
 mod knowledge_view;
 mod overlays;
 mod palette;
-mod rail;
 mod review;
 mod screens;
+mod sidebar;
 mod status_bar;
 mod theme;
+mod thread;
 mod title_bar;
 mod ui;
 mod workspace;
@@ -55,6 +56,8 @@ fn main() {
         println!("url      {}", mcp.url());
         println!("manager  {}", mcp.grant(zyvro_core::Actor::Manager));
         println!("agent    {}", mcp.grant(zyvro_core::Actor::Agent("essai".into())));
+        // Pour piloter l'interface par ses outils pendant le développement.
+        println!("humain   {}", mcp.grant(zyvro_core::Actor::Human));
     }
 
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {

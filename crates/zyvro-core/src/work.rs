@@ -11,12 +11,24 @@ use crate::ids::{IntentId, TaskId};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum IntentStatus {
-    /// Attend que l'agent chef la découpe.
+    /// Attend la réponse du manager : discussion, puis plan.
     Open,
-    /// Découpée en tâches.
+    /// Un plan est proposé : l'humain le lance ou en discute.
+    Proposed,
+    /// Lancée : les sessions y travaillent.
     Planned,
+    /// Tout est fusionné : l'humain valide le résultat ou demande une suite.
+    Delivered,
     Done,
     Dropped,
+}
+
+/// Un message du fil d'une intention : l'humain et le manager y discutent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Message {
+    pub from: Actor,
+    pub text: String,
+    pub at: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -28,16 +40,47 @@ pub struct Intent {
     pub created_at: u64,
     #[serde(default)]
     pub tasks: Vec<TaskId>,
+    /// Le fil : le premier message est l'intention elle-même.
+    #[serde(default)]
+    pub messages: Vec<Message>,
+    /// Messages du fil déjà remis au manager.
+    #[serde(default)]
+    pub manager_read: usize,
+}
+
+impl Intent {
+    /// L'humain a écrit dans le fil depuis la dernière lecture du manager.
+    pub fn awaits_manager(&self) -> bool {
+        self.status != IntentStatus::Dropped && self.messages.iter().skip(self.manager_read).any(|m| m.from == Actor::Human)
+    }
+
+    /// Un titre court pour les listes : la première ligne de l'intention.
+    pub fn title(&self) -> String {
+        let line = self.text.lines().next().unwrap_or("").trim();
+        if line.chars().count() > 80 { line.chars().take(79).collect::<String>() + "…" } else { line.to_owned() }
+    }
+
+    /// Où reprend le fil après la dernière réponse du manager.
+    pub fn after_last_reply(&self) -> usize {
+        self.messages.iter().rposition(|m| m.from == Actor::Manager).map_or(0, |i| i + 1)
+    }
 }
 
 impl IntentStatus {
     pub fn label(self) -> &'static str {
         match self {
-            IntentStatus::Open => "à découper",
-            IntentStatus::Planned => "découpée",
+            IntentStatus::Open => "en discussion",
+            IntentStatus::Proposed => "plan proposé",
+            IntentStatus::Planned => "en cours",
+            IntentStatus::Delivered => "livrée",
             IntentStatus::Done => "terminée",
             IntentStatus::Dropped => "abandonnée",
         }
+    }
+
+    /// L'intention est close : validée ou abandonnée.
+    pub fn is_closed(self) -> bool {
+        matches!(self, IntentStatus::Done | IntentStatus::Dropped)
     }
 }
 
@@ -67,7 +110,7 @@ impl Stage {
 
     pub fn label(self) -> &'static str {
         match self {
-            Stage::Draft => "Brouillon",
+            Stage::Draft => "Proposée",
             Stage::Ready => "Prête",
             Stage::Running => "En cours",
             Stage::Verifying => "Vérifie",
@@ -80,7 +123,7 @@ impl Stage {
     /// Titre de colonne sur le tableau.
     pub fn column(self) -> &'static str {
         match self {
-            Stage::Draft => "Brouillons",
+            Stage::Draft => "Proposées",
             Stage::Ready => "Prêtes",
             Stage::Running => "En cours",
             Stage::Verifying => "Vérification",
@@ -316,11 +359,19 @@ pub struct Task {
     /// Ce que fait l'agent en ce moment, en une ligne.
     #[serde(default)]
     pub activity: Option<String>,
+    /// Le compte rendu de la session, donné quand elle passe la tâche en revue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
     pub created_at: u64,
     pub updated_at: u64,
 }
 
 impl Task {
+    /// Ce que la session a fait, sinon ce qui se passe en ce moment.
+    pub fn report(&self) -> Option<&str> {
+        self.summary.as_deref().or(self.activity.as_deref())
+    }
+
     /// Part du budget consommée, en pour cent (peut dépasser 100).
     pub fn budget_percent(&self) -> u32 {
         if self.budget == 0 {

@@ -1,14 +1,17 @@
 //! Sert un projet Zyvro sans interface : le serveur MCP seul.
 //!
 //! Utile pour brancher un agent à la main ou tester les outils :
-//! `cargo run -p zyvro-engine --bin zyvro-serve -- <dossier du projet>`.
-//! Affiche l'URL et un jeton par rôle, puis tourne jusqu'à Ctrl+C.
+//! `cargo run -p zyvro-engine --bin zyvro-serve -- <dossier du projet> [--agents]`.
+//! Affiche l'URL et un jeton par rôle, puis tourne jusqu'à Ctrl+C. Avec
+//! `--agents`, l'orchestrateur tourne aussi : manager, sessions, relectures.
 
 use zyvro_core::Actor;
-use zyvro_engine::{Engine, McpServer};
+use zyvro_engine::{AgentsConfig, Engine, McpServer, Orchestrator};
 
 fn main() -> std::io::Result<()> {
-    let root = std::env::args().nth(1).unwrap_or_else(|| ".".into());
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let agents = args.iter().any(|a| a == "--agents");
+    let root = args.iter().find(|a| !a.starts_with("--")).cloned().unwrap_or_else(|| ".".into());
     let engine = Engine::open(&root)?;
     let server = McpServer::start(engine.clone())?;
     let replay = engine.replay();
@@ -19,6 +22,11 @@ fn main() -> std::io::Result<()> {
     println!("manager  {}", server.grant(Actor::Manager));
     println!("agent    {}", server.grant(Actor::Agent("essai".into())));
     println!("humain   {}", server.grant(Actor::Human));
+    let _orchestrator = agents.then(|| {
+        let config = AgentsConfig::default();
+        println!("agents   {} session(s) au plus", config.max_sessions);
+        Orchestrator::start(engine.clone(), &server, config)
+    });
     println!("(Ctrl+C pour arrêter)");
 
     // Le serveur tourne dans son thread ; celui-ci attend la fin du processus.

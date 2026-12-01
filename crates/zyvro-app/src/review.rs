@@ -16,7 +16,7 @@ use zyvro_core::ids::{DecisionId, TaskId};
 use zyvro_core::review::{AgentReview, Severity, Verdict};
 use zyvro_core::tools;
 use zyvro_core::work::{GateKind, GateState, Stage, Task};
-use zyvro_core::{Action, Actor, Destination};
+use zyvro_core::Actor;
 use zyvro_engine::git;
 
 use crate::actions as act;
@@ -639,9 +639,8 @@ fn diff_line(kind: LineKind, old: Option<u32>, new: Option<u32>, text: &str) -> 
 }
 
 impl Workspace {
-    /// Ouvre la revue d'une tâche depuis n'importe quel écran (elle vit sous Tâches).
+    /// Ouvre la revue d'une tâche par-dessus le fil ; Échap y revient.
     pub(crate) fn go_review(&mut self, task: TaskId, window: &mut Window, cx: &mut Context<Self>) {
-        self.run(Action::Navigate(Destination::Tasks), window, cx);
         self.open_review(task, false, window, cx);
     }
 }

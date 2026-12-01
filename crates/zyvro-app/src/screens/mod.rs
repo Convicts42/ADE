@@ -1,13 +1,9 @@
 //! Les écrans, assemblés à partir des composants du design system et
 //! alimentés par le moteur.
 
-mod agents;
 mod costs;
-mod gateway;
 mod knowledge;
-mod needs_you;
 mod settings;
-mod tasks;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, FontWeight, SharedString, div, relative};
@@ -19,12 +15,9 @@ use crate::workspace::Workspace;
 
 impl Workspace {
     pub(crate) fn render_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let dest = self.route;
+        let crate::workspace::View::Screen(dest) = self.view else { return div().into_any_element() };
         let body = match dest {
-            Destination::Gateway => self.render_gateway(cx),
-            Destination::NeedsYou => self.render_needs_you(cx),
-            Destination::Tasks => self.render_tasks(cx),
-            Destination::Agents => self.render_agents(cx),
+            Destination::Atelier => self.render_atelier(cx),
             Destination::Knowledge => self.render_knowledge(cx),
             Destination::Settings => self.render_settings(cx),
             Destination::Costs => self.render_costs(cx),

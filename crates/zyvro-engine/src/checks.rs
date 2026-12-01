@@ -64,6 +64,23 @@ pub async fn run(workdir: &Path, commit: String, checks: &Checks, scope: &Scope,
     CheckRun { commit, dirty: false, results, at: now_ms() }
 }
 
+/// Une seule commande de vérification dans `dir` (la vérification de la
+/// branche principale après une fusion), sans exiger un dossier propre.
+pub async fn run_command(dir: &Path, gate: zyvro_core::work::GateKind, command: &str, log: &Path, timeout: Duration) -> CheckResult {
+    if let Some(parent) = log.parent() {
+        let _ = tokio::fs::create_dir_all(parent).await;
+    }
+    let started = Instant::now();
+    let (status, output) = run_one(dir, command, log, timeout).await;
+    CheckResult {
+        gate,
+        command: command.to_owned(),
+        status,
+        duration_ms: started.elapsed().as_millis() as u64,
+        output: if status == CheckStatus::Passed { String::new() } else { checks::tail(&output) },
+    }
+}
+
 /// Une commande, par le shell du système ; sa sortie (stdout et stderr mêlés)
 /// est ajoutée au journal, puis relue pour en garder la fin.
 async fn run_one(workdir: &Path, command: &str, log: &Path, timeout: Duration) -> (CheckStatus, String) {
@@ -181,6 +198,7 @@ mod tests {
             build: Some("echo construit".into()),
             tests: Some("echo un test casse && exit 3".into()),
             format: None,
+            after_merge: None,
         };
         // Le journal lui-même rendrait le worktree « sale » : on l'ignore comme .zyvro/.
         std::fs::write(dir.join(".git").join("info").join("exclude"), "checks.log\n").unwrap();
@@ -196,13 +214,13 @@ mod tests {
         assert!(std::fs::read_to_string(&log).unwrap().contains("$ echo construit"));
 
         // Un build cassé : les tests ne sont pas lancés. Une commande trop longue est arrêtée.
-        let broken = Checks { build: Some("exit 1".into()), tests: Some("echo jamais".into()), format: None };
+        let broken = Checks { build: Some("exit 1".into()), tests: Some("echo jamais".into()), format: None, after_merge: None };
         let run2 = run(&dir, "abc".into(), &broken, &all, &log, CHECK_TIMEOUT).await;
         assert_eq!(run2.results[1].status, CheckStatus::Skipped);
-        let slow = Checks { build: None, tests: Some("ping -n 30 127.0.0.1 > nul || sleep 30".into()), format: None };
+        let slow = Checks { build: None, tests: Some("ping -n 30 127.0.0.1 > nul || sleep 30".into()), format: None, after_merge: None };
         let run3 = run(&dir, "abc".into(), &slow, &all, &log, Duration::from_millis(500)).await;
         // Une commande limitée aux crates touchées, quand la tâche n'en touche aucune.
-        let scoped = Checks { build: None, tests: Some("echo {packages}".into()), format: None };
+        let scoped = Checks { build: None, tests: Some("echo {packages}".into()), format: None, after_merge: None };
         let none = run(&dir, "abc".into(), &scoped, &Scope::Nothing, &log, CHECK_TIMEOUT).await;
         assert_eq!(none.results[0].status, CheckStatus::Unneeded);
         assert!(none.passed());

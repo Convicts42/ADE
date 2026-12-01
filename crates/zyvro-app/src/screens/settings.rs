@@ -2,12 +2,18 @@
 //! agent extérieur s'y branche.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FontWeight, div};
+use gpui_kit::{AnyElement, Context, FontWeight, SharedString, div};
+use serde_json::{Value, json};
+use zyvro_core::policy::Policy;
+use zyvro_core::{Actor, tools};
 
 use super::section_title;
 use crate::theme::{self, FONT_MONO, u};
-use crate::ui;
+use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
+
+/// Les seuils de pause proposés.
+const PAUSES: [u8; 4] = [80, 90, 95, 100];
 
 impl Workspace {
     pub(crate) fn render_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -39,18 +45,27 @@ impl Workspace {
             (
                 "Relecture croisée",
                 if config.cross_review {
-                    "Codex relit chaque tâche avant toi, en lecture seule ; ses remarques repartent à la session (2 tours au plus), puis tu tranches".to_owned()
+                    "Codex relit chaque tâche avant sa fusion, en lecture seule ; ses remarques repartent à la session (2 tours au plus), puis tu tranches".to_owned()
                 } else {
                     "désactivée (ZYVRO_REVIEW=off) : tu relis seul".to_owned()
                 },
             ),
-            ("Permissions", "modifications de fichiers et commits acceptés dans le worktree ; le reste passe par Needs you".to_owned()),
+            ("Permissions", "modifications de fichiers et commits acceptés dans le worktree, plus les commandes autorisées ci-dessus ; le reste te revient dans le fil de l’intention".to_owned()),
             ("Vérifications", format!("{} min au plus par commande, une tâche à la fois", config.check_timeout.as_secs() / 60)),
+            ("Après fusion", self.engine.read(|s| match &s.main_check {
+                None => "pas encore lancée".to_owned(),
+                Some(m) => {
+                    let r = &m.run.results[0];
+                    let verdict = if m.reverted_by.is_some() { format!("{}, fusion annulée", r.status.label()) } else { r.status.label().to_owned() };
+                    format!("{} après la fusion de {} · {} · {} · {}", m.into, m.task, r.command, verdict, zyvro_core::text::format_duration(r.duration_ms))
+                }
+            })),
         ];
         div()
             .flex()
             .flex_col()
             .gap(u(24.))
+            .child(self.render_policy(cx))
             .child(block("Projet", &project))
             .child(block("Agents", &agents))
             .child(self.render_checks_form(cx))
@@ -61,6 +76,113 @@ impl Workspace {
                     .child("Variables d’environnement : ZYVRO_MAX_SESSIONS, ZYVRO_SESSION_MODEL, ZYVRO_AGENTS=off, ZYVRO_REVIEW=off, ZYVRO_CHECK_TIMEOUT (minutes), ZYVRO_CODEX, ZYVRO_CLAUDE."),
             )
             .into_any_element()
+    }
+}
+
+impl Workspace {
+    fn set_policy(&mut self, input: Value, cx: &mut Context<Self>) {
+        match self.engine.call(&Actor::Human, tools::POLICY_SET, input) {
+            Ok(_) => self.notify("Réglages enregistrés", "Zyvro les applique dès maintenant.", cx),
+            Err(e) => self.notify("Réglages refusés", &e.to_string(), cx),
+        }
+    }
+
+    /// Ce que Zyvro fait seul, et jusqu'où : à la place des questions de routine.
+    fn render_policy(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let policy: Policy = self.engine.read(|s| s.policy.clone());
+        let choice = |id: String, label: String, on: bool| {
+            ui::button(SharedString::from(id), label, if on { ButtonKind::Primary } else { ButtonKind::Ghost }, None, true)
+        };
+        let merge = div()
+            .flex()
+            .gap(u(6.))
+            .child(
+                choice("policy-merge-on".into(), "Oui".into(), policy.auto_merge)
+                    .on_click(cx.listener(|this, _, _, cx| this.set_policy(json!({ "auto_merge": true }), cx))),
+            )
+            .child(
+                choice("policy-merge-off".into(), "Non, je relis chaque tâche".into(), !policy.auto_merge)
+                    .on_click(cx.listener(|this, _, _, cx| this.set_policy(json!({ "auto_merge": false }), cx))),
+            );
+        let pause = div().flex().gap(u(6.)).children(PAUSES.into_iter().map(|p| {
+            choice(format!("policy-pause-{p}"), if p == 100 { "à la limite".to_owned() } else { format!("{p} %") }, policy.pause_at == p)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "pause_at": p }), cx)))
+        }));
+        let commands = policy.allowed_commands.clone();
+        let allowed = if commands.is_empty() {
+            div()
+                .text_size(u(12.))
+                .text_color(theme::text_tertiary())
+                .child("aucune : « Toujours dans ce projet », sur une demande de session, en ajoute une")
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(u(6.))
+                .children(commands.iter().enumerate().map(|(i, c)| {
+                    let rest: Vec<String> = commands.iter().filter(|x| *x != c).cloned().collect();
+                    div()
+                        .id(SharedString::from(format!("policy-cmd-{i}")))
+                        .flex()
+                        .items_center()
+                        .gap(u(6.))
+                        .px(u(8.))
+                        .py(u(3.))
+                        .rounded(u(5.))
+                        .border_1()
+                        .border_color(theme::border_default())
+                        .font_family(FONT_MONO)
+                        .text_size(u(12.))
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(theme::focus_ring()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "allowed_commands": rest }), cx)))
+                        .child(c.clone())
+                        .child(ui::icon(zyvro_core::IconName::Close, 11., theme::text_tertiary()))
+                }))
+                .into_any_element()
+        };
+        let row = |label: &str, hint: &str, control: AnyElement| {
+            div()
+                .flex()
+                .items_center()
+                .gap(u(16.))
+                .px(u(16.))
+                .py(u(10.))
+                .border_b_1()
+                .border_color(theme::border_subtle())
+                .child(
+                    div()
+                        .w(u(260.))
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap(u(2.))
+                        .child(div().text_size(u(12.)).font_weight(FontWeight::MEDIUM).child(label.to_owned()))
+                        .child(div().text_size(u(11.)).text_color(theme::text_tertiary()).child(hint.to_owned())),
+                )
+                .child(div().flex_1().min_w_0().child(control))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(u(10.))
+            .child(section_title("Ce que Zyvro fait seul", None))
+            .child(
+                ui::card()
+                    .overflow_hidden()
+                    .child(row(
+                        "Fusionner les tâches vertes",
+                        "vérifications passées et relecture de Codex approuvée",
+                        merge.into_any_element(),
+                    ))
+                    .child(row(
+                        "Mettre les agents en pause",
+                        "quand un abonnement atteint ce seuil, jusqu’à sa réinitialisation",
+                        pause.into_any_element(),
+                    ))
+                    .child(row("Commandes autorisées", "lancées par les sessions sans demander ; un clic en retire une", allowed)),
+            )
     }
 }
 

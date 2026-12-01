@@ -261,7 +261,7 @@ mod tests {
             search(&all, q).into_iter().map(|c| c.title.clone()).collect()
         };
         // Le titre comme l'indice comptent : « barre des tâches » répond aussi.
-        assert!(titles("taches").contains(&"Tâches".to_owned()));
+        assert!(titles("savoir carte").contains(&"Projet".to_owned()));
         assert_eq!(titles("zoom arr"), vec!["Zoom arrière"]);
         assert!(titles("intention").contains(&"Donner une intention".to_owned()));
         assert!(titles("introuvable").is_empty());
