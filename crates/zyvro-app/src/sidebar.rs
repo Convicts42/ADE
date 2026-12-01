@@ -75,7 +75,11 @@ impl Workspace {
             (w, a, d, atelier)
         });
         let name = self.engine.name();
-        let branch = self.snapshot.branch.clone();
+        let waiting_commits = match self.agents.main_follow() {
+            Some(zyvro_engine::git::Follow::Dirty(n) | zyvro_engine::git::Follow::Diverged(n)) => n,
+            _ => 0,
+        };
+        let branch = self.snapshot.branch.clone().map(|b| if waiting_commits > 0 { format!("{b} · {waiting_commits} en attente") } else { b });
         let view = self.view;
         let new_on = view == View::NewIntent;
 

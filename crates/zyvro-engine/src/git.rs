@@ -8,9 +8,17 @@
 //! Cargo exige pour réutiliser ses builds incrémentaux. La tâche garde son
 //! emplacement jusqu'à sa fusion (sa session y reprend sa conversation).
 //!
-//! La revue montre le diff de la branche depuis son point de départ ; la fusion
-//! se fait dans la branche courante du projet, seulement si elle est propre, et
-//! s'annule entièrement en cas de conflit.
+//! Les tâches sont fusionnées et vérifiées sur la **branche de Zyvro**
+//! (`zyvro/integration`), dans son propre dossier (`.zyvro/worktrees/integration`,
+//! avec son `target/`) : le dossier du projet, celui de l'humain, n'est jamais
+//! touché pendant ce temps. Sa branche courante suit ensuite par avance rapide,
+//! quand il n'y a pas de modifications non commitées ([`follow`]) ; ce qu'il
+//! commite de son côté est intégré à la branche de Zyvro avant ([`integration`]).
+//! Les nouvelles tâches partent de la branche de Zyvro : elles voient le travail
+//! déjà fusionné, même si la branche de l'humain ne l'a pas encore.
+//!
+//! La revue montre le diff de la branche d'une tâche depuis son point de départ ;
+//! une fusion qui coince s'annule entièrement.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -30,6 +38,127 @@ pub fn worktree_dir(root: &Path, task: TaskId) -> PathBuf {
 }
 
 const SLOT_PREFIX: &str = "slot-";
+
+/// La branche de Zyvro, où les tâches sont fusionnées et vérifiées.
+pub const INTEGRATION: &str = "zyvro/integration";
+
+/// Le dossier de la branche de Zyvro.
+pub fn integration_dir(root: &Path) -> PathBuf {
+    root.join(DATA_DIR).join("worktrees").join("integration")
+}
+
+/// D'où partent les tâches et leurs diffs : la branche de Zyvro si elle existe,
+/// sinon la branche courante du projet.
+pub fn base_ref(root: &Path) -> &'static str {
+    if branch_exists(root, INTEGRATION) { INTEGRATION } else { "HEAD" }
+}
+
+fn is_ancestor(dir: &Path, ancestor: &str, of: &str) -> bool {
+    git(dir, &["merge-base", "--is-ancestor", ancestor, of]).is_ok_and(|o| o.status.success())
+}
+
+fn conflicted(dir: &Path) -> Vec<String> {
+    git_text(dir, &["diff", "--name-only", "--diff-filter=U"])
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// Prépare la branche de Zyvro et son dossier (créés depuis la branche courante
+/// du projet), et y intègre ce que l'humain a commité de son côté depuis.
+/// Renvoie son dossier.
+pub fn integration(root: &Path) -> Result<PathBuf, String> {
+    let dir = integration_dir(root);
+    if !dir.join(".git").exists() {
+        let _ = git(root, &["worktree", "prune"]);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+        }
+        let path = dir.display().to_string();
+        if branch_exists(root, INTEGRATION) {
+            git_text(root, &["worktree", "add", &path, INTEGRATION])?;
+        } else {
+            git_text(root, &["worktree", "add", "-b", INTEGRATION, &path, "HEAD"])?;
+        }
+    }
+    // Le dossier de Zyvro n'a jamais rien en cours : un reste d'opération interrompue part.
+    if is_dirty(&dir) {
+        git_text(&dir, &["reset", "--hard", "--quiet"])?;
+    }
+    if let Some(user) = current_branch(root).filter(|b| b != INTEGRATION && !b.starts_with("zyvro/"))
+        && !is_ancestor(&dir, &user, "HEAD")
+    {
+        if is_ancestor(&dir, "HEAD", &user) {
+            git_text(&dir, &["merge", "--ff-only", "--quiet", &user])?;
+        } else {
+            let message = format!("Intègre {user}");
+            if let Err(e) = git_text(&dir, &["merge", "--no-edit", "-m", &message, &user]) {
+                let files = conflicted(&dir);
+                let _ = git(&dir, &["merge", "--abort"]);
+                return Err(if files.is_empty() {
+                    e
+                } else {
+                    format!("ta branche {user} et celle de Zyvro modifient les mêmes lignes ({})", files.join(", "))
+                });
+            }
+        }
+    }
+    Ok(dir)
+}
+
+/// Où en est la branche courante du projet par rapport à celle de Zyvro.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Follow {
+    /// Elle a tout le travail de Zyvro.
+    UpToDate,
+    /// Elle vient d'avancer de ce nombre de commits.
+    Advanced(u32),
+    /// Ce nombre de commits attendent : le dossier a des modifications non commitées.
+    Dirty(u32),
+    /// L'humain a commité de son côté : Zyvro intègre son travail d'abord.
+    Diverged(u32),
+    /// Le dossier n'est sur aucune branche.
+    Detached,
+    Failed(String),
+}
+
+/// Combien de commits la branche de Zyvro a d'avance sur la branche courante.
+pub fn ahead(root: &Path) -> u32 {
+    let Some(user) = current_branch(root) else { return 0 };
+    if !branch_exists(root, INTEGRATION) {
+        return 0;
+    }
+    git_text(root, &["rev-list", "--count", &format!("{user}..{INTEGRATION}")]).ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+}
+
+/// Fait suivre la branche de Zyvro à la branche courante du projet, par avance
+/// rapide, si le dossier n'a pas de modifications non commitées. Ne touche à
+/// rien sinon.
+pub fn follow(root: &Path) -> Follow {
+    if !branch_exists(root, INTEGRATION) {
+        return Follow::UpToDate;
+    }
+    let Some(user) = current_branch(root) else { return Follow::Detached };
+    if user.starts_with("zyvro/") {
+        return Follow::Detached;
+    }
+    let n = ahead(root);
+    if n == 0 {
+        return Follow::UpToDate;
+    }
+    if !is_ancestor(root, &user, INTEGRATION) {
+        return Follow::Diverged(n);
+    }
+    if is_dirty(root) {
+        return Follow::Dirty(n);
+    }
+    match git_text(root, &["merge", "--ff-only", "--quiet", INTEGRATION]) {
+        Ok(_) => Follow::Advanced(n),
+        Err(e) => Follow::Failed(e),
+    }
+}
 
 /// L'emplacement de travail n° `n`.
 pub fn slot_dir(root: &Path, n: usize) -> PathBuf {
@@ -80,7 +209,7 @@ pub fn take_slot(root: &Path, task: TaskId, count: usize, alive: &dyn Fn(TaskId)
     });
     let Some(n) = free else { return Ok(None) };
     let dir = slot_dir(root, n);
-    let base = git_text(root, &["rev-parse", "HEAD"])?.trim().to_owned();
+    let base = git_text(root, &["rev-parse", base_ref(root)])?.trim().to_owned();
     let branch = task_branch(task);
     if !taken.iter().any(|(m, ..)| *m == n) {
         let _ = git(root, &["worktree", "prune"]);
@@ -137,7 +266,7 @@ pub fn branch_exists(root: &Path, branch: &str) -> bool {
 
 /// Les fichiers que la branche d'une tâche a changés depuis son point de départ.
 pub fn changed_files(root: &Path, task: TaskId) -> Result<Vec<String>, String> {
-    let range = format!("HEAD...{}", task_branch(task));
+    let range = format!("{}...{}", base_ref(root), task_branch(task));
     git_text(root, &["diff", "--name-only", "--no-renames", &range]).map(|t| t.lines().map(str::to_owned).collect())
 }
 
@@ -169,7 +298,7 @@ pub fn task_diff_text(root: &Path, task: TaskId) -> Result<String, String> {
         return Err(format!("la branche {branch} n’existe plus"));
     }
     // Trois points : depuis l'ancêtre commun, comme une revue de pull request.
-    let range = format!("HEAD...{branch}");
+    let range = format!("{}...{branch}", base_ref(root));
     git_text(root, &["diff", "--no-color", "--no-ext-diff", "--find-renames", &range])
 }
 
@@ -188,35 +317,30 @@ pub enum MergeOutcome {
     Failed(String),
 }
 
-/// Fusionne la branche de la tâche dans la branche courante (`--no-ff`, pour
-/// garder la trace de la tâche dans l'historique).
+/// Fusionne la branche de la tâche dans la branche de Zyvro (`--no-ff`, pour
+/// garder la trace de la tâche dans l'historique), dans son dossier : celui du
+/// projet n'est pas touché.
 pub fn merge_task(root: &Path, task: TaskId, title: &str) -> MergeOutcome {
     let branch = task_branch(task);
     if !branch_exists(root, &branch) {
         return MergeOutcome::Missing;
     }
-    let Some(into) = current_branch(root) else { return MergeOutcome::Detached };
-    match git_text(root, &["status", "--porcelain", "--untracked-files=no"]) {
-        Ok(status) if !status.trim().is_empty() => return MergeOutcome::Dirty { into },
-        Ok(_) => {}
+    let dir = match integration(root) {
+        Ok(dir) => dir,
         Err(e) => return MergeOutcome::Failed(e),
-    }
+    };
+    let into = INTEGRATION.to_owned();
     let message = format!("Fusionne {task} : {title}");
-    let merged = git(root, &["merge", "--no-ff", "--no-edit", "-m", &message, &branch]);
+    let merged = git(&dir, &["merge", "--no-ff", "--no-edit", "-m", &message, &branch]);
     match merged {
         Ok(out) if out.status.success() => {
-            let commit = git_text(root, &["rev-parse", "--short", "HEAD"]).unwrap_or_default().trim().to_owned();
+            let commit = git_text(&dir, &["rev-parse", "--short", "HEAD"]).unwrap_or_default().trim().to_owned();
             MergeOutcome::Merged { commit, into }
         }
         Ok(out) => {
-            let files: Vec<String> = git_text(root, &["diff", "--name-only", "--diff-filter=U"])
-                .unwrap_or_default()
-                .lines()
-                .map(str::to_owned)
-                .filter(|l| !l.is_empty())
-                .collect();
-            // Ne jamais laisser le projet au milieu d'une fusion.
-            let _ = git(root, &["merge", "--abort"]);
+            let files = conflicted(&dir);
+            // Ne jamais laisser la branche de Zyvro au milieu d'une fusion.
+            let _ = git(&dir, &["merge", "--abort"]);
             if files.is_empty() {
                 MergeOutcome::Failed(String::from_utf8_lossy(&out.stderr).trim().to_owned())
             } else {
@@ -237,6 +361,8 @@ pub fn merge_changed_files(root: &Path, commit: &str) -> Result<Vec<String>, Str
 /// message ; renvoie le commit d'annulation. Ne touche à rien si la branche
 /// courante a des modifications non commitées ou si l'annulation coince.
 pub fn revert_merge(root: &Path, commit: &str, message: &str) -> Result<String, String> {
+    let dir = integration_dir(root);
+    let root = dir.as_path();
     match git_text(root, &["status", "--porcelain", "--untracked-files=no"]) {
         Ok(status) if !status.trim().is_empty() => return Err("la branche courante a des modifications non commitées".into()),
         Ok(_) => {}
@@ -253,6 +379,66 @@ pub fn revert_merge(root: &Path, commit: &str, message: &str) -> Result<String, 
     git_text(root, &["rev-parse", "--short", "HEAD"]).map(|s| s.trim().to_owned())
 }
 
+/// Les fusions encore en vigueur de ces tâches dans la branche courante, de la
+/// plus récente à la plus ancienne, avec leur tâche. Une fusion déjà défaite
+/// par une annulation (« Annule la fusion de T-n ») ne compte plus : la tâche
+/// a été refusionnée depuis avec la recette, et c'est cette nouvelle fusion
+/// qui porte tout son travail.
+pub fn live_merges(root: &Path, tasks: &[TaskId]) -> Result<Vec<(String, TaskId)>, String> {
+    if tasks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args: Vec<String> = vec!["log".into(), base_ref(root).into(), "--format=%H%x09%s".into(), "-F".into()];
+    for task in tasks {
+        args.push(format!("--grep=Fusionne {task} :"));
+        args.push(format!("--grep=Annule la fusion de {task} "));
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let log = git_text(root, &args)?;
+    let task_after = |subject: &str, prefix: &str| -> Option<TaskId> {
+        subject.strip_prefix(prefix)?.split([' ', ':']).next()?.parse().ok()
+    };
+    let mut undone = std::collections::HashSet::new();
+    let mut merges = Vec::new();
+    for line in log.lines() {
+        let Some((sha, subject)) = line.split_once('\t') else { continue };
+        if let Some(task) = task_after(subject, "Annule la fusion de ").filter(|t| tasks.contains(t)) {
+            undone.insert(task);
+        } else if let Some(task) = task_after(subject, "Fusionne ").filter(|t| tasks.contains(t))
+            && !undone.contains(&task)
+        {
+            merges.push((sha.to_owned(), task));
+        }
+    }
+    Ok(merges)
+}
+
+/// Annule ces fusions (les plus récentes d'abord) en un seul commit, avec ce
+/// message ; renvoie ce commit. Ne touche à rien si la branche courante a des
+/// modifications non commitées ou si une annulation coince.
+pub fn revert_merges(root: &Path, merges: &[String], message: &str) -> Result<String, String> {
+    let dir = integration(root)?;
+    let root = dir.as_path();
+    match git_text(root, &["status", "--porcelain", "--untracked-files=no"]) {
+        Ok(status) if !status.trim().is_empty() => return Err("la branche courante a des modifications non commitées".into()),
+        Ok(_) => {}
+        Err(e) => return Err(e),
+    }
+    let mut args = vec!["revert", "-m", "1", "--no-commit"];
+    args.extend(merges.iter().map(String::as_str));
+    if let Err(e) = git_text(root, &args) {
+        let _ = git(root, &["revert", "--abort"]);
+        let _ = git(root, &["reset", "--hard", "--quiet", "HEAD"]);
+        return Err(e);
+    }
+    if let Err(e) = git_text(root, &["commit", "-q", "-m", message]) {
+        let _ = git(root, &["revert", "--abort"]);
+        let _ = git(root, &["reset", "--hard", "--quiet", "HEAD"]);
+        return Err(e);
+    }
+    git_text(root, &["rev-parse", "--short", "HEAD"]).map(|s| s.trim().to_owned())
+}
+
 /// Après la fusion : l'emplacement lâche la branche de la tâche (il garde ses
 /// builds pour la suivante), puis la branche est supprimée. Un ancien worktree
 /// de tâche est retiré.
@@ -263,8 +449,10 @@ pub fn cleanup_task(root: &Path, task: TaskId) {
     } else if let Some((_, slot, _)) = slots(root).into_iter().find(|(_, _, t)| *t == Some(task)) {
         let _ = git(&slot, &["switch", "--detach", "--quiet"]);
     }
-    // `-d` : seulement si elle est bien fusionnée.
-    let _ = git(root, &["branch", "-d", &task_branch(task)]);
+    // `-d` : seulement si elle est bien fusionnée — dans la branche de Zyvro.
+    let integration = integration_dir(root);
+    let at = if integration.join(".git").exists() { integration } else { root.to_path_buf() };
+    let _ = git(&at, &["branch", "-d", &task_branch(task)]);
 }
 
 #[cfg(test)]
@@ -280,6 +468,9 @@ mod tests {
         run(&["config", "user.name", "zyvro"]);
         run(&["config", "user.email", "zyvro@localhost"]);
         run(&["config", "core.autocrlf", "false"]);
+        // Comme Zyvro le fait à l'ouverture : son dossier n'entre pas dans les commits.
+        std::fs::create_dir_all(dir.join(".git").join("info")).unwrap();
+        std::fs::write(dir.join(".git").join("info").join("exclude"), "/.zyvro/\n").unwrap();
         std::fs::write(dir.join("README.md"), "# Projet\n\nUne ligne.\n").unwrap();
         run(&["add", "."]);
         run(&["commit", "-q", "-m", "Premier commit"]);
@@ -340,6 +531,43 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_intention_can_be_undone_in_one_commit() {
+        let dir = repo("intention");
+        let run = |args: &[&str]| assert!(git(&dir, args).unwrap().status.success(), "git {args:?}");
+        let start = git_text(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap();
+        commit_on_branch(&dir, "zyvro/T-1", "A.md", "a\n");
+        let MergeOutcome::Merged { commit: first, .. } = merge_task(&dir, TaskId(1), "A") else { panic!() };
+        // T-2 casse main : annulée, puis reprise avec la recette et refusionnée.
+        commit_on_branch(&dir, "zyvro/T-2", "B.md", "b\n");
+        let MergeOutcome::Merged { commit: broken, .. } = merge_task(&dir, TaskId(2), "B") else { panic!() };
+        let undo = revert_merge(&dir, &broken, "Annule la fusion de T-2 : main ne passait plus").unwrap();
+        run(&["checkout", "-q", "zyvro/T-2"]);
+        run(&["merge", "-q", "--no-edit", INTEGRATION]);
+        run(&["revert", "--no-edit", &undo]);
+        std::fs::write(dir.join("B.md"), "b corrigé\n").unwrap();
+        run(&["commit", "-qam", "Corrige B"]);
+        run(&["checkout", "-q", "main"]);
+        assert!(matches!(merge_task(&dir, TaskId(2), "B"), MergeOutcome::Merged { .. }));
+        // T-30 n'est pas T-3 ; et une autre intention ne compte pas.
+        commit_on_branch(&dir, "zyvro/T-30", "C.md", "c\n");
+        let c = merge_task(&dir, TaskId(30), "C");
+        assert!(matches!(c, MergeOutcome::Merged { .. }), "{c:?}");
+
+        let merges = live_merges(&dir, &[TaskId(1), TaskId(2), TaskId(3)]).unwrap();
+        assert_eq!(merges.iter().map(|(_, t)| *t).collect::<Vec<_>>(), vec![TaskId(2), TaskId(1)], "la fusion annulée de T-2 ne compte plus");
+        assert!(merges[1].0.starts_with(&first));
+        let shas: Vec<String> = merges.into_iter().map(|(sha, _)| sha).collect();
+        revert_merges(&dir, &shas, "Annule l’intention I-1").unwrap();
+        assert!(matches!(follow(&dir), Follow::Advanced(_)), "main suit la branche de Zyvro");
+        assert!(!dir.join("A.md").exists() && !dir.join("B.md").exists());
+        assert!(dir.join("C.md").exists(), "le travail des autres intentions reste");
+        run(&["rm", "-q", "C.md"]);
+        run(&["commit", "-qm", "Retire C"]);
+        assert_eq!(git_text(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap(), start, "main revient à son état d’avant");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn a_merge_can_be_reverted_and_the_branch_restored() {
         let dir = repo("revert");
         commit_on_branch(&dir, "zyvro/T-3", "HELLO.md", "Bienvenue !\n");
@@ -347,15 +575,16 @@ mod tests {
         assert_eq!(merge_changed_files(&dir, &commit).unwrap(), vec!["HELLO.md".to_owned()]);
 
         let revert = revert_merge(&dir, &commit, "Annule la fusion de T-3").unwrap();
-        assert!(!dir.join("HELLO.md").exists());
-        assert_eq!(git_text(&dir, &["log", "-1", "--format=%s"]).unwrap().trim(), "Annule la fusion de T-3");
+        let zyvro = integration_dir(&dir);
+        assert!(!zyvro.join("HELLO.md").exists());
+        assert_eq!(git_text(&zyvro, &["log", "-1", "--format=%s"]).unwrap().trim(), "Annule la fusion de T-3");
         assert!(branch_exists(&dir, "zyvro/T-3"), "la branche reste, pour reprendre le travail");
 
-        // La recette donnée à la session : intégrer main, annuler l'annulation.
+        // La recette donnée à la session : intégrer la branche de Zyvro, annuler l'annulation.
         let run = |args: &[&str]| assert!(git(&dir, args).unwrap().status.success(), "git {args:?}");
         run(&["checkout", "-q", "zyvro/T-3"]);
-        run(&["merge", "-q", "--no-edit", "main"]);
-        assert!(!dir.join("HELLO.md").exists(), "main apporte l'annulation");
+        run(&["merge", "-q", "--no-edit", INTEGRATION]);
+        assert!(!dir.join("HELLO.md").exists(), "la branche de Zyvro apporte l'annulation");
         run(&["revert", "--no-edit", &revert]);
         assert!(dir.join("HELLO.md").exists(), "le travail est rétabli sur la branche");
         std::fs::remove_dir_all(dir).ok();
@@ -373,11 +602,13 @@ mod tests {
 
         match merge_task(&dir, TaskId(1), "Ajouter HELLO.md") {
             MergeOutcome::Merged { into, commit } => {
-                assert_eq!(into, "main");
+                assert_eq!(into, INTEGRATION);
                 assert!(!commit.is_empty());
             }
             other => panic!("fusion attendue, obtenu {other:?}"),
         }
+        assert!(!dir.join("HELLO.md").exists(), "le dossier du projet n’est pas touché par la fusion");
+        assert_eq!(follow(&dir), Follow::Advanced(2), "puis main suit : le commit de la tâche et la fusion");
         assert!(dir.join("HELLO.md").exists());
         let log = git_text(&dir, &["log", "-1", "--format=%s"]).unwrap();
         assert_eq!(log.trim(), "Fusionne T-1 : Ajouter HELLO.md");
@@ -398,22 +629,44 @@ mod tests {
         match merge_task(&dir, TaskId(2), "Réécrire le README") {
             MergeOutcome::Conflict { files, into } => {
                 assert_eq!(files, vec!["README.md".to_owned()]);
-                assert_eq!(into, "main");
+                assert_eq!(into, INTEGRATION);
             }
             other => panic!("conflit attendu, obtenu {other:?}"),
         }
         // Fusion annulée : rien en cours, main intact.
-        assert!(!dir.join(".git").join("MERGE_HEAD").exists());
+        assert!(!dir.join(".git").join("worktrees").join("integration").join("MERGE_HEAD").exists());
+        assert!(!is_dirty(&integration_dir(&dir)));
         assert_eq!(std::fs::read_to_string(dir.join("README.md")).unwrap(), "# Projet\n\nVersion de main.\n");
         std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
-    fn uncommitted_changes_block_the_merge() {
+    fn your_uncommitted_changes_never_block_zyvro_and_main_follows_once_clean() {
         let dir = repo("dirty");
+        let run = |args: &[&str]| assert!(git(&dir, args).unwrap().status.success(), "git {args:?}");
         commit_on_branch(&dir, "zyvro/T-3", "A.md", "a\n");
         std::fs::write(dir.join("README.md"), "modifié sans commit\n").unwrap();
-        assert_eq!(merge_task(&dir, TaskId(3), "A"), MergeOutcome::Dirty { into: "main".into() });
+        assert!(matches!(merge_task(&dir, TaskId(3), "A"), MergeOutcome::Merged { .. }), "la fusion se fait chez Zyvro");
+        assert_eq!(follow(&dir), Follow::Dirty(2), "main attend ton dossier");
+        assert_eq!(std::fs::read_to_string(dir.join("README.md")).unwrap(), "modifié sans commit\n", "ton travail en cours reste");
+        run(&["checkout", "--", "README.md"]);
+        assert_eq!(follow(&dir), Follow::Advanced(2));
+        assert!(dir.join("A.md").exists());
+        assert_eq!(follow(&dir), Follow::UpToDate);
+
+        // Tu commites de ton côté pendant que Zyvro fusionne : ton travail est intégré d'abord.
+        commit_on_branch(&dir, "zyvro/T-4", "B.md", "b\n");
+        std::fs::write(dir.join("MOI.md"), "à moi\n").unwrap();
+        run(&["add", "MOI.md"]);
+        run(&["commit", "-qm", "Mon travail"]);
+        assert!(matches!(merge_task(&dir, TaskId(4), "B"), MergeOutcome::Merged { .. }));
+        assert!(integration_dir(&dir).join("MOI.md").exists(), "ton commit est dans la branche de Zyvro");
+        assert!(matches!(follow(&dir), Follow::Advanced(_)));
+        assert!(dir.join("B.md").exists() && dir.join("MOI.md").exists());
+        // Puis encore un commit à toi seul : la branche de Zyvro le reprend.
+        std::fs::write(dir.join("MOI.md"), "encore\n").unwrap();
+        run(&["commit", "-qam", "Encore moi"]);
+        assert_eq!(follow(&dir), Follow::UpToDate, "rien de neuf chez Zyvro");
         assert_eq!(merge_task(&dir, TaskId(9), "absente"), MergeOutcome::Missing);
         std::fs::remove_dir_all(dir).ok();
     }

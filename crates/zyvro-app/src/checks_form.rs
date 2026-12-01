@@ -45,7 +45,7 @@ fn example(gate: GateKind) -> &'static str {
         GateKind::Build => "cargo build, npm run build",
         GateKind::Tests => "cargo test, npm test",
         GateKind::Format => "cargo fmt --check, npm run lint",
-        _ => "cargo xtask gate --workspace, sur la branche principale",
+        _ => "cargo xtask gate --workspace, sur la branche de Zyvro après chaque fusion",
     }
 }
 

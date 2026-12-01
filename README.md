@@ -70,10 +70,11 @@ tu tranches ; le reste suit les **réglages du projet** au lieu de te poser des 
    avec ses remarques (fichier, ligne, gravité) sans te déranger. Après deux tours sans accord,
    c'est à toi de trancher.
 7. **Zyvro fusionne les tâches vertes** : vérifications passées et relecture approuvée, la branche
-   est fusionnée dans la branche courante du projet (`--no-ff`, un commit « Fusionne T-n : … »), la
-   branche principale est vérifiée (« Après fusion », plus bas), puis la branche est supprimée et
-   l'emplacement libéré, avec ses builds, pour la tâche suivante. Il ne fusionne que dans une branche propre. Un premier conflit est confié d'office à
-   la session, qui intègre la branche principale ; au second, c'est à toi. Sans relecture (coupée,
+   est fusionnée dans **la branche de Zyvro** (voir plus bas ; `--no-ff`, un commit « Fusionne T-n :
+   … »), qui est vérifiée (« Après fusion », plus bas) ; puis la branche de la tâche est supprimée,
+   l'emplacement libéré avec ses builds pour la tâche suivante, et ta branche suit. Un premier
+   conflit est confié d'office à la session, qui intègre la branche de Zyvro ; au second, c'est à
+   toi. Sans relecture (coupée,
    ou Codex en pause), ou si tu coupes la fusion automatique dans les Réglages
    (`zyvro_policy_set`), la tâche t'attend dans une « Revue à faire » : son compte rendu, l'ampleur
    du changement, les vérifications, chaque tour de relecture et le diff.
@@ -83,6 +84,12 @@ tu tranches ; le reste suit les **réglages du projet** au lieu de te poser des 
 8. **Tu valides la livraison** : quand toutes les tâches de l'intention sont fusionnées, une
    décision « Livraison » résume ce que chaque session a fait, le savoir ajouté, tes décisions et le
    coût. « Valider » clôt l'intention ; pour une suite, écris au manager dans le fil.
+9. **Tu peux revenir sur une intention entière** (« Revenir sur l'intention », dans la livraison ou
+   l'en-tête du fil, après confirmation) : ses fusions encore en vigueur sont annulées dans la
+   branche de Zyvro, en un seul commit « Annule l'intention I-n : … », sous le verrou des
+   fusions, et ta branche suit ; ses agents s'arrêtent, elle est abandonnée, et le fil dit ce qui a été annulé. Une
+   tâche refusionnée après une annulation n'est défaite qu'une fois. Son travail reste dans
+   l'historique Git.
 
 Essayé le 1er décembre 2026 sur un petit dépôt Node, avec Codex seul (aucune session Claude) :
 « Ajoute une licence au projet. » Le manager a écrit la carte, demandé quelle licence (réponse en
@@ -110,16 +117,32 @@ lancée si aucune crate n'est touchée (« rien à vérifier »). Zyvro le propo
 workspace (`cargo test {packages}`…) ; pour kage, c'est son propre gate :
 `cargo xtask gate {packages}`. Chaque commande a 30 minutes au plus (`ZYVRO_CHECK_TIMEOUT`).
 
+**La branche de Zyvro.** Zyvro ne travaille jamais dans ton dossier : il fusionne et vérifie sur
+sa propre branche, `zyvro/integration`, dans son propre dossier (`.zyvro/worktrees/integration`,
+avec son `target/`), créée depuis ta branche à la première fusion. Les nouvelles tâches en
+partent : elles voient le travail déjà fusionné. Ta branche (celle de ton dossier, `main` par
+exemple) la suit par avance rapide, après chaque fusion vérifiée et toutes les 30 secondes, **quand
+ton dossier n'a pas de modifications non commitées** ; sinon elle attend, et l'Atelier le dit
+(« 2 commits de Zyvro attendent… », avec « Suivre maintenant »), comme la barre latérale
+(« main · 2 en attente »). Ce que tu commites de ton côté est intégré à la branche de Zyvro avant
+(un commit « Intègre main » si vos deux côtés ont avancé) ; si vous modifiez les mêmes lignes,
+Zyvro te le dit et ne force rien. Ta branche ne reçoit ainsi que du travail vérifié.
+
+Essayé sur le dépôt d'essai, Codex seul : avec une modification non commitée dans le dossier, une
+tâche a été vérifiée, relue, fusionnée sur la branche de Zyvro et livrée, sans que le dossier soit
+touché ; la modification retirée, `main` a suivi (« main a suivi la branche de Zyvro : 2 commits
+de plus »).
+
 **Après fusion.** Une commande à part (« Après fusion » dans les Réglages) se lance sur la branche
-principale, dans le dossier du projet, après chaque fusion : pour kage, `cargo xtask gate
---workspace`, comme le veut son guide. Les fusions attendent leur tour ; la branche de la tâche
-n'est nettoyée qu'une fois la branche principale vérifiée. Si elle ne passe plus, Zyvro annule la
+de Zyvro, dans son dossier, après chaque fusion : pour kage, `cargo xtask gate --workspace`, comme
+le veut son guide. Les fusions attendent leur tour ; la branche de la tâche n'est nettoyée, et ta
+branche ne suit, qu'une fois la branche de Zyvro vérifiée. Si elle ne passe plus, Zyvro annule la
 fusion d'office, tout de suite et avant toute autre fusion (`git revert -m 1`, un commit « Annule
 la fusion de T-n… ») : la tâche repart à sa session, sur sa branche intacte, avec la recette —
-intégrer la branche principale, annuler l'annulation (`git revert`), corriger, repasser en revue.
-Sans ce détour, refusionner la branche ne ramènerait pas le travail annulé. Si la même tâche casse
-encore la branche principale, une décision t'arrive avec la fin de la sortie, et aucune autre
-fusion n'est faite en attendant :
+intégrer la branche de Zyvro, annuler l'annulation (`git revert`), corriger, repasser en revue.
+Sans ce détour, refusionner la branche ne ramènerait pas le travail annulé. Ta branche, elle, n'a
+jamais reçu la fusion cassée. Si la même tâche casse encore la branche de Zyvro, une décision
+t'arrive avec la fin de la sortie, et aucune autre fusion n'est faite en attendant :
 
 - **Revenir sur la fusion (R)** : comme ci-dessus.
 - **Je m'en occupe (K)** : la fusion reste, tu répares toi-même ; la branche est nettoyée.
@@ -128,9 +151,19 @@ Essayé sur le dépôt d'essai : une fusion qui passe (vérification réussie, b
 une branche qui réussit ses propres tests mais casse la branche principale une fois fusionnée :
 décision, annulation (`main` repasse), tâche de nouveau prête sur sa branche.
 
+**Des tâches qui ne se marchent pas dessus** : le plan dit, pour chaque tâche, ce qu'elle
+modifiera (`touches` : « crates/kage_i18n », « Cargo.lock » si elle ajoute une dépendance). Zyvro
+ne fait pas travailler en même temps deux tâches qui touchent les mêmes chemins (un dossier
+recouvre ce qu'il contient), même d'intentions différentes : leurs branches entreraient en
+conflit à la fusion. La seconde attend la fusion de la première ; son fil le dit (« après T-3,
+mêmes fichiers »), et la décision « Plan à lancer » montre ce que chaque tâche touche. Une tâche
+déjà commencée reprend toujours ; une tâche qui ne déclare rien ne retient personne. La session
+reçoit ses chemins, et dit dans son compte rendu si elle a dû en sortir. Essayé : pour « Kelvin
++ README », le manager a proposé deux tâches disjointes (`index.js`, `test.js` / `README.md`).
+
 **Les emplacements de travail** : des worktrees gardés d'une tâche à l'autre
 (`.zyvro/worktrees/slot-1`, `slot-2`…, une de plus que de sessions ; `ZYVRO_SLOTS`). Une nouvelle
-tâche s'installe dans un emplacement libre, remis propre et placé sur la branche principale à
+tâche s'installe dans un emplacement libre, remis propre et placé sur la branche de Zyvro à
 jour, mais qui garde ce que Git ignore : `target/`, `node_modules/`. Le chemin ne change pas, ce
 que Cargo exige pour réutiliser ses builds incrémentaux : seul ce que la tâche change est
 recompilé. Une tâche garde son emplacement jusqu'à sa fusion (sa session y reprend sa
@@ -275,7 +308,7 @@ entrée typée dont le schéma JSON est publié aux agents.
 | `zyvro_intent_submit`     | humain, manager          | Donne une intention, premier message de son fil           |
 | `zyvro_intent_message`    | humain, manager          | Écrit dans le fil ; un message de l'humain est remis au manager |
 | `zyvro_intent_update`     | humain, manager, Zyvro   | Clôt, abandonne ou rouvre une intention                   |
-| `zyvro_plan_commit`       | manager                  | Propose un plan (dépendances, rôles, budgets ; cycles et budgets écrits en milliers refusés) ; remplace les tâches proposées, et celles qu'il nomme (`replaces`) tant qu'aucune session ne les a prises |
+| `zyvro_plan_commit`       | manager                  | Propose un plan (dépendances, rôles, budgets, chemins touchés ; cycles et budgets écrits en milliers refusés) ; remplace les tâches proposées, et celles qu'il nomme (`replaces`) tant qu'aucune session ne les a prises |
 | `zyvro_plan_launch`       | humain, Zyvro sur ta réponse | Lance les tâches proposées d'une intention            |
 | `zyvro_policy_set`        | humain                   | Réglages : fusion automatique, seuil d'usage, commandes autorisées |
 | `zyvro_task_update`       | agents, manager, humain  | Étape, barrières, consommation, activité, exception       |

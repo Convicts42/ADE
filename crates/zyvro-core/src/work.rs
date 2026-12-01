@@ -362,11 +362,36 @@ pub struct Task {
     /// Le compte rendu de la session, donné quand elle passe la tâche en revue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    /// Ce que la tâche modifie, selon le plan : dossiers ou fichiers du dépôt.
+    /// Deux tâches qui se recouvrent ne travaillent pas en même temps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub touches: Vec<String>,
     pub created_at: u64,
     pub updated_at: u64,
 }
 
+/// Un chemin du dépôt tel qu'un plan le déclare, ramené à une forme unique :
+/// barres obliques, sans « ./ » au début ni « / » à la fin.
+pub fn normalize_path(path: &str) -> String {
+    let path = path.trim().replace('\\', "/");
+    let path = path.trim_start_matches("./").trim_matches('/');
+    path.to_owned()
+}
+
+/// Deux chemins se recouvrent s'ils sont égaux ou si l'un contient l'autre
+/// (« crates/a » et « crates/a/src/lib.rs », pas « crates/a » et « crates/ab »).
+fn paths_overlap(a: &str, b: &str) -> bool {
+    let within = |inner: &str, outer: &str| inner == outer || (inner.starts_with(outer) && inner[outer.len()..].starts_with('/'));
+    within(a, b) || within(b, a)
+}
+
 impl Task {
+    /// Le premier chemin que les deux tâches modifient toutes les deux. Une
+    /// tâche qui ne déclare rien n'en recouvre aucune.
+    pub fn overlap_with(&self, other: &Task) -> Option<&str> {
+        self.touches.iter().find(|a| other.touches.iter().any(|b| paths_overlap(a, b))).map(String::as_str)
+    }
+
     /// Pas encore commencée : proposée, ou lancée sans qu'aucune session l'ait
     /// prise. Un nouveau plan peut encore la remplacer.
     pub fn untouched(&self) -> bool {
@@ -408,6 +433,15 @@ mod tests {
         assert_eq!(g.to_string(), "or--w-");
         assert_eq!(Gates::try_from("or--w-".to_owned()), Ok(g));
         assert!(Gates::try_from("oo".to_owned()).is_err());
+    }
+
+    #[test]
+    fn paths_overlap_only_on_a_boundary() {
+        assert_eq!(normalize_path(" .\\crates\\kage_i18n\\ "), "crates/kage_i18n");
+        assert!(paths_overlap("crates/a", "crates/a/src/lib.rs"));
+        assert!(paths_overlap("Cargo.lock", "Cargo.lock"));
+        assert!(!paths_overlap("crates/a", "crates/ab"));
+        assert!(!paths_overlap("crates/a/src", "crates/b/src"));
     }
 
     #[test]

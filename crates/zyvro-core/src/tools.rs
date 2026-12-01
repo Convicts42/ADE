@@ -127,6 +127,11 @@ pub struct PlannedTask {
     /// Clés d'autres tâches du plan, ou identifiants de tâches existantes (« T-12 »).
     #[serde(default)]
     pub depends_on: Vec<String>,
+    /// Ce que la tâche modifiera : dossiers ou fichiers du dépôt, au plus juste
+    /// (« crates/kage_i18n », « Cargo.lock » si elle ajoute une dépendance).
+    /// Zyvro ne fait pas travailler en même temps deux tâches qui se recouvrent.
+    #[serde(default)]
+    pub touches: Vec<String>,
 }
 
 /// Proposer le découpage d'une intention en tâches (réservé au manager).
@@ -891,6 +896,12 @@ fn plan_commit(state: &ProjectState, actor: &Actor, input: PlanCommit, now: u64)
             agent: None,
             activity: None,
             summary: None,
+            touches: {
+                let mut touches: Vec<String> = t.touches.iter().map(|p| crate::work::normalize_path(p)).filter(|p| !p.is_empty()).collect();
+                touches.sort();
+                touches.dedup();
+                touches
+            },
             created_at: now,
             updated_at: now,
         })
@@ -1024,6 +1035,7 @@ fn task_row(state: &ProjectState, t: &Task) -> Value {
         "gates": t.gates,
         "agent": t.agent,
         "depends_on": t.depends_on,
+        "touches": t.touches,
     })
 }
 

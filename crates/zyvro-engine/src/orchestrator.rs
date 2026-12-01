@@ -133,6 +133,8 @@ struct Book {
     codex_error: Option<String>,
     /// Dernière lecture réussie : une limite inchangée n'est pas rejournalisée.
     codex_read_at: Option<u64>,
+    /// Où en est la branche du projet par rapport à celle de Zyvro.
+    follow: Option<git::Follow>,
 }
 
 struct Inner {
@@ -177,9 +179,27 @@ impl Orchestrator {
         Self { inner, runtime }
     }
 
+    /// Revient sur une intention entière : ses fusions encore en vigueur sont
+    /// annulées dans la branche principale, en un commit, ses agents arrêtés,
+    /// et elle est abandonnée. Le résultat arrive dans son fil.
+    pub fn revert_intent(&self, intent: IntentId) {
+        self.runtime.spawn(self.inner.clone().revert_intent(intent));
+    }
+
     /// Relit les limites du forfait Codex (environ une seconde, sans rien consommer).
     pub fn refresh_codex_limits(&self) {
         self.runtime.spawn(self.inner.clone().read_codex_limits());
+    }
+
+    /// Où en est la branche courante du projet par rapport à celle de Zyvro
+    /// (`None` avant le premier relevé).
+    pub fn main_follow(&self) -> Option<git::Follow> {
+        self.inner.book().follow.clone()
+    }
+
+    /// Fait suivre la branche de Zyvro maintenant, si le dossier le permet.
+    pub fn follow_now(&self) {
+        self.runtime.spawn(self.inner.clone().sync_main());
     }
 
     /// Une lecture des limites de Codex est en cours ; l'échec de la dernière,
@@ -292,6 +312,137 @@ impl Inner {
         gate
     }
 
+    /// La tâche a son emplacement de travail, ou il en reste un de libre.
+    fn has_room(&self, task: TaskId) -> bool {
+        let root = self.engine.root().to_path_buf();
+        if git::task_dir(&root, task).is_some() {
+            return true;
+        }
+        let alive = self.engine.read(alive_tasks);
+        let held = git::slots(&root).into_iter().filter(|(_, _, t)| t.is_some_and(|t| alive.contains(&t))).count();
+        held < self.config.slots
+    }
+
+    /// Fait suivre la branche de Zyvro à celle du projet, sous le verrou des
+    /// fusions ; si l'humain a commité de son côté, son travail est intégré
+    /// d'abord. Rien ne bouge tant que la branche de Zyvro ne passe plus ses
+    /// vérifications.
+    async fn sync_main(self: Arc<Self>) {
+        let _turn = self.merging.lock().await;
+        self.follow_locked().await;
+    }
+
+    /// Comme [`Self::sync_main`] ; l'appelant tient le verrou des fusions.
+    async fn follow_locked(&self) {
+        if self.main_broken() {
+            return;
+        }
+        let root = self.engine.root().to_path_buf();
+        let state = tokio::task::spawn_blocking(move || {
+            let state = git::follow(&root);
+            match state {
+                git::Follow::Diverged(_) => match git::integration(&root) {
+                    Ok(_) => git::follow(&root),
+                    Err(e) => git::Follow::Failed(e),
+                },
+                other => other,
+            }
+        })
+        .await
+        .unwrap_or_else(|e| git::Follow::Failed(e.to_string()));
+        if let git::Follow::Advanced(n) = &state {
+            let branch = crate::engine::git_branch(self.engine.root()).unwrap_or_else(|| "La branche du projet".to_owned());
+            self.notice(format!("{branch} a suivi la branche de Zyvro : {n} commit{} de plus.", if *n > 1 { "s" } else { "" }));
+        }
+        let changed = {
+            let mut book = self.book();
+            let changed = book.follow.as_ref() != Some(&state);
+            book.follow = Some(state);
+            changed
+        };
+        if changed {
+            self.engine.poke();
+        }
+    }
+
+    /// Arrête les agents qui travaillent pour une intention (sessions, relecteurs).
+    fn stop_intent_agents(&self, intent: IntentId) {
+        let tasks: HashSet<TaskId> = self.engine.read(|s| s.tasks.values().filter(|t| t.intent == intent).map(|t| t.id).collect());
+        let mut guard = self.book();
+        let book = &mut *guard;
+        for (task, running) in book.sessions.iter_mut().chain(book.reviewers.iter_mut()) {
+            if tasks.contains(task)
+                && let Some(stop) = running.stop.take()
+            {
+                let _ = stop.send(());
+            }
+        }
+    }
+
+    /// Revient sur une intention, sous le verrou des fusions : rien d'autre
+    /// ne fusionne pendant ce temps.
+    async fn revert_intent(self: Arc<Self>, id: IntentId) {
+        let _turn = self.merging.lock().await;
+        let Some(intent) = self.engine.read(|s| s.intents.get(&id).cloned()) else { return };
+        if intent.status == IntentStatus::Dropped {
+            return;
+        }
+        self.stop_intent_agents(id);
+        let root = self.engine.root().to_path_buf();
+        let tasks = intent.tasks.clone();
+        let message = format!("Annule l’intention {id} : {}", intent.title());
+        let outcome = tokio::task::spawn_blocking(move || -> Result<Option<(String, Vec<TaskId>)>, String> {
+            let merges = git::live_merges(&root, &tasks)?;
+            if merges.is_empty() {
+                return Ok(None);
+            }
+            let undone: Vec<TaskId> = merges.iter().map(|(_, t)| *t).collect();
+            let shas: Vec<String> = merges.into_iter().map(|(sha, _)| sha).collect();
+            let list: Vec<String> = undone.iter().map(ToString::to_string).collect();
+            let full = format!("{message}\n\nFusions annulées : {}.", list.join(", "));
+            git::revert_merges(&root, &shas, &full).map(|commit| Some((commit, undone)))
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+        let say = |text: String| {
+            let _ = self.engine.call(&Actor::System, tools::INTENT_MESSAGE, json!({ "intent": id, "text": text }));
+        };
+        match outcome {
+            Ok(Some((commit, undone))) => {
+                let list: Vec<String> = undone.iter().map(ToString::to_string).collect();
+                say(format!(
+                    "Zyvro est revenu sur cette intention : les fusions de {} sont annulées dans sa branche, en un commit ({commit}), et ta branche suivra dès que ton dossier sera propre. Elle est abandonnée ; son travail reste dans l’historique Git.",
+                    list.join(", ")
+                ));
+                for task in &undone {
+                    self.system(tools::TASK_UPDATE, json!({ "task": task, "activity": format!("Fusion annulée avec l’intention ({commit})") }));
+                }
+                self.system(tools::INTENT_UPDATE, json!({ "intent": id, "status": "dropped" }));
+                self.notice(format!("Retour sur {id} : {} annulées dans la branche de Zyvro ({commit}).", list.join(", ")));
+                self.follow_locked().await;
+            }
+            Ok(None) => {
+                say("Rien de cette intention n’avait été fusionné : elle est abandonnée, sans rien changer au projet.".to_owned());
+                self.system(tools::INTENT_UPDATE, json!({ "intent": id, "status": "dropped" }));
+            }
+            Err(e) => {
+                self.system(
+                    tools::ASK_HUMAN,
+                    json!({
+                        "kind": "fail",
+                        "title": format!("Le retour sur {id} n’a pas pu se faire"),
+                        "intent": id,
+                        "body": format!("Rien n’a changé dans le projet. {}", truncate(&e, 500)),
+                        "actions": [
+                            { "id": action_id("revert", id), "label": "Réessayer", "key": "R", "variant": "primary" },
+                            { "id": action_id("leave", id), "label": "Laisser ainsi", "key": "L", "variant": "ghost" }
+                        ]
+                    }),
+                );
+            }
+        }
+    }
+
     /// L'emplacement de travail d'une tâche : le sien, ou un libre où elle
     /// s'installe. Une erreur dit pourquoi ; « aucun » si tout est pris.
     async fn workdir(&self, task: TaskId) -> Result<PathBuf, String> {
@@ -378,6 +529,14 @@ impl Inner {
         // avant la première session.
         if self.git {
             exclude_data_dir(self.engine.root()).await;
+            // La branche du projet suit celle de Zyvro dès que le dossier est propre.
+            let this = self.clone();
+            tokio::spawn(async move {
+                loop {
+                    this.clone().sync_main().await;
+                    tokio::time::sleep(FOLLOW_EVERY).await;
+                }
+            });
         }
         // Les réponses déjà données avant ce démarrage ne sont pas rejouées.
         let resolved: Vec<DecisionId> = self.engine.read(|s| {
@@ -503,6 +662,9 @@ impl Inner {
                     }
                     "accept" => {
                         self.system(tools::INTENT_UPDATE, json!({ "intent": intent, "status": "done" }));
+                    }
+                    "revert" => {
+                        tokio::spawn(self.clone().revert_intent(intent));
                     }
                     _ => {}
                 }
@@ -688,6 +850,7 @@ impl Inner {
             let candidates = s
                 .tasks_in(Stage::Review)
                 .filter(|t| !running.contains(&t.id))
+                .filter(|t| s.intents.get(&t.intent).is_none_or(|i| i.status != IntentStatus::Dropped))
                 .filter(|t| !s.open_decisions().any(|d| d.task == Some(t.id) && d.kind == DecisionKind::Review))
                 .map(|t| t.id)
                 .collect();
@@ -716,7 +879,9 @@ impl Inner {
             match step {
                 ReviewStep::Wait => {}
                 ReviewStep::RunChecks => {
-                    if !paused && !self.book().checking.contains(&task.id) {
+                    // Sans emplacement libre, les vérifications attendent qu'il s'en
+                    // libère un (une fusion le rend) : ce n'est pas un échec.
+                    if !paused && !self.book().checking.contains(&task.id) && self.has_room(task.id) {
                         self.start_checks(task);
                     }
                 }
@@ -1043,7 +1208,7 @@ impl Inner {
     /// La branche principale ne passe plus ses vérifications et l'humain n'a
     /// pas encore répondu : rien d'autre n'y est fusionné.
     fn main_broken(&self) -> bool {
-        self.engine.read(|s| s.open_decisions().any(|d| d.requested_by == Actor::System && d.actions.iter().any(|a| a.id.starts_with("revert/"))))
+        self.engine.read(main_is_broken)
     }
 
     /// Les tâches approuvées qui attendaient leur fusion.
@@ -1065,12 +1230,13 @@ impl Inner {
     async fn check_main(self: &Arc<Self>, task: TaskId, commit: String, into: String, command: String) {
         let _turn = self.checking.lock().await;
         let root = self.engine.root().to_path_buf();
+        let place = git::integration_dir(&root);
         self.system(tools::TASK_UPDATE, json!({ "task": task, "activity": format!("Vérification de {into} après la fusion") }));
         let scope = {
-            let (root, commit) = (root.clone(), commit.clone());
+            let (root, place, commit) = (root.clone(), place.clone(), commit.clone());
             tokio::task::spawn_blocking(move || {
                 let changed = git::merge_changed_files(&root, &commit).unwrap_or_default();
-                Scope::of(&changed, |d| std::fs::read_to_string(root.join(d).join("Cargo.toml")).ok())
+                Scope::of(&changed, |d| std::fs::read_to_string(place.join(d).join("Cargo.toml")).ok())
             })
             .await
             .unwrap_or(Scope::Workspace)
@@ -1078,7 +1244,7 @@ impl Inner {
         let log = log_path(&root, &format!("main-{task}")).with_extension("log");
         let result = match scope.expand(&command) {
             None => CheckResult { gate: GateKind::Merge, command: command.clone(), status: CheckStatus::Unneeded, duration_ms: 0, output: String::new() },
-            Some(cmd) => check_runner::run_command(&root, GateKind::Merge, &cmd, &log, self.config.check_timeout).await,
+            Some(cmd) => check_runner::run_command(&place, GateKind::Merge, &cmd, &log, self.config.check_timeout).await,
         };
         let run = CheckRun { commit: commit.clone(), dirty: false, results: vec![result], at: now_ms() };
         let passed = run.passed();
@@ -1090,6 +1256,7 @@ impl Inner {
         if passed {
             self.system(tools::TASK_UPDATE, json!({ "task": task, "activity": format!("Fusionnée dans {into} ({commit}) ; {into} vérifiée") }));
             let _ = tokio::task::spawn_blocking(move || git::cleanup_task(&root, task)).await;
+            self.follow_locked().await;
             return;
         }
         self.system(tools::TASK_UPDATE, json!({ "task": task, "activity": format!("{into} ne passe plus ses vérifications après la fusion") }));
@@ -1155,6 +1322,7 @@ impl Inner {
                         "activity": format!("Fusion annulée ({revert}) : la session reprend sur sa branche")
                     }),
                 );
+                self.follow_locked().await;
             }
             Err(e) => {
                 self.system(
@@ -1179,7 +1347,8 @@ impl Inner {
         }
         let _one_at_a_time = self.merging.lock().await;
         let Some(current) = self.engine.read(|s| s.tasks.get(&task).cloned()) else { return };
-        if current.stage != Stage::Approved {
+        let dropped = self.engine.read(|s| s.intents.get(&current.intent).is_some_and(|i| i.status == IntentStatus::Dropped));
+        if current.stage != Stage::Approved || dropped {
             return;
         }
         self.system(tools::TASK_UPDATE, json!({ "task": task, "gates": [{ "gate": "merge", "state": "running" }], "activity": "Fusion en cours" }));
@@ -1230,6 +1399,7 @@ impl Inner {
                     Some(command) => self.check_main(task, commit, into, command).await,
                     None => {
                         let _ = tokio::task::spawn_blocking(move || git::cleanup_task(&root, task)).await;
+                        self.follow_locked().await;
                     }
                 }
             }
@@ -1334,26 +1504,11 @@ impl Inner {
             if ready.is_empty() {
                 return;
             }
-            // Les tâches qui ont déjà leur emplacement d'abord (elles reprennent),
-            // puis autant de nouvelles qu'il reste d'emplacements libres.
             let root = self.engine.root().to_path_buf();
             let alive = self.engine.read(alive_tasks);
             let holding: HashSet<TaskId> = git::slots(&root).into_iter().filter_map(|(_, _, t)| t).filter(|t| alive.contains(t)).collect();
-            let mut open = self.config.slots.saturating_sub(holding.len());
-            let mut ready = ready;
-            ready.sort_by_key(|t| (!holding.contains(&t.id), t.id));
-            ready
-                .into_iter()
-                .filter(|t| {
-                    if holding.contains(&t.id) || git::worktree_dir(&root, t.id).join(".git").exists() {
-                        return true;
-                    }
-                    let room = open > 0;
-                    open = open.saturating_sub(1);
-                    room
-                })
-                .take(free)
-                .collect()
+            let has_own = |t: TaskId| git::worktree_dir(&root, t).join(".git").exists();
+            self.engine.read(|s| pick_sessions(s, ready, &holding, &has_own, self.config.slots, free))
         };
         if candidates.is_empty() || !self.claude_allows_sessions() {
             return;
@@ -1818,7 +1973,7 @@ fn decision_feedback(decision: &Decision) -> Option<Feedback> {
             Some(Feedback {
                 from: FROM_ZYVRO,
                 text: format!(
-                    "ta branche entre en conflit avec la branche principale ({files}). Intègre-la dans ta branche (git merge), résous les conflits en gardant l’intention des deux côtés, vérifie, puis committe."
+                    "ta branche entre en conflit avec la branche de Zyvro ({files}). Intègre-la dans ta branche (git merge zyvro/integration), résous les conflits en gardant l’intention des deux côtés, vérifie, puis committe."
                 ),
             })
         }
@@ -2082,7 +2237,8 @@ fn plan_proposals(s: &ProjectState, busy: Option<&str>) -> (Vec<Value>, Vec<(Dec
             } else {
                 format!(" · après {}", t.depends_on.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))
             };
-            facts.push(json!({ "label": t.id.to_string(), "text": format!("{} · {} · {}{deps}", t.title, t.role.label(), t.lane.format(t.budget)) }));
+            let touches = if t.touches.is_empty() { String::new() } else { format!(" · touche {}", t.touches.join(", ")) };
+            facts.push(json!({ "label": t.id.to_string(), "text": format!("{} · {} · {}{deps}{touches}", t.title, t.role.label(), t.lane.format(t.budget)) }));
         }
         let budget: Vec<String> = [Lane::Subscription, Lane::Api]
             .into_iter()
@@ -2115,7 +2271,10 @@ fn deliveries(s: &ProjectState, busy: Option<&str>) -> (Vec<IntentId>, Vec<(Deci
         .open_decisions()
         .filter(|d| d.kind == DecisionKind::Delivery)
         .filter(|d| d.intent.and_then(|i| s.intents.get(&i)).is_none_or(|i| i.status != IntentStatus::Delivered))
-        .map(|d| (d.id, "L’intention reprend : de nouvelles tâches lui ont été ajoutées."))
+        .map(|d| {
+            let dropped = d.intent.and_then(|i| s.intents.get(&i)).is_some_and(|i| i.status == IntentStatus::Dropped);
+            (d.id, if dropped { "L’intention est abandonnée." } else { "L’intention reprend : de nouvelles tâches lui ont été ajoutées." })
+        })
         .collect();
     let ready = s
         .intents
@@ -2173,7 +2332,10 @@ fn delivery_ask(s: &ProjectState, intent: &Intent) -> Value {
             s = if n > 1 { "s" } else { "" }
         ),
         "facts": facts,
-        "actions": [{ "id": action_id("accept", intent.id), "label": "Valider", "key": "V", "variant": "primary" }]
+        "actions": [
+            { "id": action_id("accept", intent.id), "label": "Valider", "key": "V", "variant": "primary" },
+            { "id": action_id("revert", intent.id), "label": "Revenir sur l’intention", "key": "R", "variant": "danger" }
+        ]
     })
 }
 
@@ -2224,7 +2386,8 @@ fn tasks_section(state: &ProjectState, intent: &Intent) -> String {
         .map(|id| match state.tasks.get(id) {
             Some(t) => {
                 let report = t.report().map_or_else(String::new, |r| format!(" — {}", truncate(r, 200)));
-                format!("- {} · {} · {}{report}", t.id, t.stage.label(), t.title)
+                let touches = if t.touches.is_empty() { String::new() } else { format!(" [touche {}]", t.touches.join(", ")) };
+                format!("- {} · {} · {}{touches}{report}", t.id, t.stage.label(), t.title)
             }
             None => format!("- {id} · fusionnée depuis plus d’une semaine"),
         })
@@ -2259,8 +2422,9 @@ Tu ne codes pas et tu ne modifies aucun fichier. Pour lire le dépôt, sers-toi 
 1. Lis le fil plus bas et réponds au dernier message de l’humain. Une question, une remarque, une demande de changement : traite-la.
 2. Pars de la carte du projet donnée plus bas : elle dit où vivent les choses. N’explore le dépôt que pour ce qu’elle ne couvre pas. Si elle manque, est fausse ou incomplète pour ce travail, réécris-la avec zyvro_project_map_update : courte et complète, utile au prochain agent.
 3. Le savoir du projet qui semble s’appliquer est donné plus bas : respecte les décisions de l’humain, reprends les conventions dans les briefs. Cherche (zyvro_knowledge_search) seulement ce qui manque.
-4. S’il faut du travail, propose le plan avec zyvro_plan_commit : des tâches petites et vérifiables (une session chacune), un brief précis (quoi, où, limites, comment vérifier), un rôle, des dépendances seulement quand elles sont réelles. \
+4. S’il faut du travail, propose le plan avec zyvro_plan_commit : des tâches petites et vérifiables (une session chacune), un brief précis (quoi, où, limites, comment vérifier), un rôle, des dépendances seulement quand elles sont réelles ; mais une tâche qui documente, teste ou utilise ce qu’une autre crée en dépend, même si elles touchent des fichiers différents (chaque session part de la branche principale telle qu’elle est à son lancement). \
 Budget en jetons entiers : une session coûte déjà environ 50000 jetons au démarrage, compte donc 150000 à 400000 pour une petite tâche, jusqu’à 1000000 pour une grosse. \
+Pour chaque tâche, touches : les dossiers ou fichiers qu’elle modifiera, au plus juste (« crates/kage_i18n », « Cargo.lock » si elle ajoute une dépendance). Zyvro ne fait pas travailler en même temps deux tâches qui touchent les mêmes chemins, pour éviter les conflits de fusion : des tâches vraiment parallèles ont des touches disjointes. \
 L’humain lance le plan lui-même. Tant qu’il ne l’a pas lancé, un nouveau plan remplace toutes les tâches proposées : redonne alors toutes celles que tu veux garder. Sur une intention déjà lancée, ne propose que les tâches à ajouter ; pour changer une tâche lancée qu’aucune session n’a encore prise (« Prête » plus bas), redonne-la modifiée et nomme-la dans replaces, plutôt que d’en ajouter une deuxième qui ferait le même travail.
 5. Si un choix revient vraiment à l’humain et bloque, pose-lui la question avec zyvro_ask_human (intent \"{id}\", au moins deux réponses, une recommandée), puis termine ton tour sans attendre : sa réponse arrivera dans le fil et tu seras relancé. Tes questions restées sans réponse sont closes quand l’humain écrit : s’il n’y a pas répondu dans le fil et qu’elles bloquent encore, repose-les. Une simple précision se demande dans ton message final.
 6. N’appelle ni zyvro_task_update ni zyvro_intent_message. Ton dernier message est ta réponse dans le fil : court, en français, au tutoiement ; dis ce que tu proposes ou réponds, sans recopier le plan (l’humain le voit).
@@ -2328,6 +2492,7 @@ fn session_rules(task: &Task, checks: &Checks, map: Option<&ProjectMap>, knowled
 Rends compte avec l’outil zyvro_task_update (task: \"{id}\") : une ligne d’activité quand tu changes d’étape de travail ; {gates}.
 Le savoir du projet qui semble s’appliquer à ta tâche est plus bas ; les décisions de l’humain s’imposent. Avant de redécouvrir autre chose, cherche (zyvro_knowledge_search). Enregistre ce qui servira aux suivants (zyvro_knowledge_record), court et vérifiable ; la structure du dépôt et les commandes vont dans la carte, pas dans le savoir. Si une entrée est fausse ou incomplète, corrige-la (zyvro_knowledge_update) ou retire-la (zyvro_knowledge_retire) plutôt que d’en ajouter une autre.
 Ne sollicite l’humain (zyvro_ask_human) que si une décision lui revient vraiment ; sinon décide et avance.
+{touches}
 La carte du projet, plus bas, dit où vivent les choses : pars d’elle plutôt que de réexplorer. Si ton travail la rend fausse ou incomplète (module ajouté ou déplacé, fichier clé, commande, convention), réécris-la avec zyvro_project_map_update avant de passer en review.
 Quand le travail est fait et vérifié : committe sur ta branche avec un message clair, puis passe la tâche en review avec zyvro_task_update et une activité qui résume le résultat. Si tu ne peux pas aboutir, signale flag failed avec une activité qui dit pourquoi.
 
@@ -2336,6 +2501,14 @@ Quand le travail est fait et vérifié : committe sur ta branche avec un message
 {map}",
         id = task.id,
         map = map_section(map),
+        touches = if task.touches.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "D’après le plan, ta tâche modifie : {}. D’autres tâches travaillent en parallèle sur le reste du dépôt : restes-y autant que possible, et si tu dois modifier ailleurs, dis-le dans ton compte rendu.",
+                task.touches.join(", ")
+            )
+        },
     )
 }
 
@@ -2491,6 +2664,56 @@ async fn run_agent(
     outcome
 }
 
+/// Les tâches à lancer maintenant, parmi celles qui sont prêtes : celles qui
+/// ont déjà leur emplacement d'abord (elles reprennent), puis autant de
+/// nouvelles qu'il reste d'emplacements libres, sans dépasser `free`. Une
+/// nouvelle tâche ne part pas si elle modifie les mêmes chemins qu'une tâche en
+/// cours, ou qu'une autre choisie au même moment : leurs branches
+/// entreraient en conflit. Une tâche déjà commencée reprend toujours (deux
+/// tâches renvoyées en même temps ne s'attendent pas l'une l'autre).
+fn pick_sessions(
+    s: &ProjectState,
+    mut ready: Vec<Task>,
+    holding: &HashSet<TaskId>,
+    has_own: &dyn Fn(TaskId) -> bool,
+    slots: usize,
+    free: usize,
+) -> Vec<Task> {
+    let mut open = slots.saturating_sub(holding.len());
+    ready.sort_by_key(|t| (!holding.contains(&t.id), t.id));
+    let mut picked: Vec<Task> = Vec::new();
+    for task in ready {
+        if picked.len() >= free {
+            break;
+        }
+        let resuming = s.in_flight(&task);
+        if !resuming && (s.overlap_blocker(&task).is_some() || picked.iter().any(|p| task.overlap_with(p).is_some())) {
+            continue;
+        }
+        if !(holding.contains(&task.id) || has_own(task.id)) {
+            if open == 0 {
+                continue;
+            }
+            open -= 1;
+        }
+        picked.push(task);
+    }
+    picked
+}
+
+/// La branche de Zyvro ne passe plus ses vérifications et l'humain n'a pas
+/// encore répondu : une décision de Zyvro propose de revenir sur la fusion
+/// d'une tâche. (Revenir sur une intention, proposé par sa livraison, ne compte pas.)
+fn main_is_broken(s: &ProjectState) -> bool {
+    s.open_decisions().any(|d| {
+        d.requested_by == Actor::System
+            && d.actions.iter().any(|a| a.id.strip_prefix("revert/").is_some_and(|target| target.parse::<TaskId>().is_ok()))
+    })
+}
+
+/// Toutes les combien la branche du projet essaie de suivre celle de Zyvro.
+const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Les tâches encore en vie : pas fusionnées, d'une intention pas abandonnée.
 /// Leur emplacement de travail leur reste.
 fn alive_tasks(s: &ProjectState) -> HashSet<TaskId> {
@@ -2610,6 +2833,38 @@ mod tests {
     }
 
     #[test]
+    fn tasks_that_touch_the_same_paths_do_not_run_together() {
+        let mut s = ProjectState::default();
+        let mut j = Journal { seq: 0, at: 1_000 };
+        let task = |key: &str, touches: &[&str]| json!({ "key": key, "title": key, "brief": "…", "role": "implementer", "budget": 200000, "touches": touches });
+        j.call(&mut s, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "x" }));
+        let plan = json!({ "intent": "I-1", "tasks": [
+            task("a", &["crates/kage_i18n"]),
+            task("b", &["crates/kage_i18n/src/plural.rs"]),
+            task("c", &["crates/kage_audio", "Cargo.lock"]),
+            task("d", &["./Cargo.lock"]),
+            task("e", &[])
+        ] });
+        j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, plan);
+        j.call(&mut s, Actor::Human, tools::PLAN_LAUNCH, json!({ "intent": "I-1" }));
+        let ready = |s: &ProjectState| s.tasks.values().filter(|t| startable(s, t)).cloned().collect::<Vec<_>>();
+        let none = HashSet::new();
+        let ids = |tasks: Vec<Task>| tasks.into_iter().map(|t| t.id.0).collect::<Vec<_>>();
+        // Au même moment : a, c et e ; b recouvre a, d recouvre c (Cargo.lock).
+        assert_eq!(ids(pick_sessions(&s, ready(&s), &none, &|_| false, 9, 9)), vec![1, 3, 5]);
+        // a tourne : b l'attend, même au tour suivant.
+        j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-1", "stage": "running", "agent": "t-1" }));
+        assert_eq!(s.overlap_blocker(&s.tasks[&TaskId(2)]), Some((TaskId(1), "crates/kage_i18n/src/plural.rs".to_owned())));
+        assert_eq!(ids(pick_sessions(&s, ready(&s), &none, &|_| false, 9, 9)), vec![3, 5]);
+        // Pas plus d'emplacements que prévu, ni de sessions.
+        assert_eq!(ids(pick_sessions(&s, ready(&s), &none, &|_| false, 1, 9)), vec![3]);
+        assert_eq!(ids(pick_sessions(&s, ready(&s), &none, &|_| false, 9, 1)), vec![3]);
+        // a fusionnée : b peut partir.
+        j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-1", "stage": "merged" }));
+        assert!(ids(pick_sessions(&s, ready(&s), &none, &|_| false, 9, 9)).contains(&2));
+    }
+
+    #[test]
     fn a_proposed_plan_waits_for_the_human_then_the_intention_is_delivered() {
         let mut s = ProjectState::default();
         let mut j = Journal { seq: 0, at: 1_000 };
@@ -2648,10 +2903,16 @@ mod tests {
         let ask = delivery_ask(&s, &s.intents[&IntentId(1)]);
         assert_eq!(ask["facts"][0]["text"], json!("Pluriels ajoutés, tests verts."), "le compte rendu de la session, pas la fusion");
         assert_eq!(ask["actions"][0]["id"], json!("accept/I-1"));
+        assert!(!main_is_broken(&s), "une livraison qui propose de revenir sur l’intention ne bloque rien");
 
         // Une suite proposée rouvre l'intention : la livraison n'a plus d'objet.
         j.call(&mut s, Actor::System, tools::INTENT_UPDATE, json!({ "intent": "I-1", "status": "delivered" }));
         j.call(&mut s, Actor::System, tools::ASK_HUMAN, ask);
+        assert!(!main_is_broken(&s), "la livraison ouverte ne bloque ni les fusions ni la branche du projet");
+        let broken = json!({ "kind": "fail", "title": "cassée", "task": "T-3", "actions": [{ "id": "revert/T-3", "label": "Revenir" }, { "id": "keep/T-3", "label": "Garder" }] });
+        let mut with_broken = s.clone();
+        j.call(&mut with_broken, Actor::System, tools::ASK_HUMAN, broken);
+        assert!(main_is_broken(&with_broken));
         j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("suite")] }));
         assert_eq!(s.intents[&IntentId(1)].status, IntentStatus::Planned);
         assert_eq!(deliveries(&s, None).1.len(), 1);
@@ -2877,6 +3138,7 @@ mod tests {
             agent: Some("t-5".into()),
             activity: Some("Vérifications du projet en cours".into()),
             summary: Some("NOTES.md ajouté".into()),
+            touches: Vec::new(),
             created_at: 0,
             updated_at: 0,
         };
@@ -2917,10 +3179,12 @@ mod tests {
             agent: None,
             activity: None,
             summary: None,
+            touches: vec!["HELLO.md".into()],
             created_at: 0,
             updated_at: 0,
         };
         assert!(session_rules(&task, &Checks::default(), None, "").contains("zyvro/T-7"));
+        assert!(session_rules(&task, &Checks::default(), None, "").contains("ta tâche modifie : HELLO.md."));
         let map = ProjectMap { text: "src/ : le code".into(), by: Actor::Manager, at: 0, note: None, version: 3 };
         assert!(session_rules(&task, &Checks::default(), Some(&map), "").ends_with("Carte du projet (version 3, écrite par Manager) :\nsrc/ : le code"));
         let said = |text: &str, from: Actor| zyvro_core::work::Message { from, text: text.into(), at: 0 };

@@ -89,6 +89,8 @@ pub struct Workspace {
     attention: Option<Attention>,
     /// Où mène un clic sur la dernière notification.
     last_notified: Option<View>,
+    /// Le retour sur cette intention attend ta confirmation.
+    pub(crate) confirm_revert: Option<IntentId>,
     /// Alt pressé seul, sans autre touche : au relâchement, le menu s'ouvre.
     alt_armed: bool,
     me: Human,
@@ -143,6 +145,7 @@ impl Workspace {
             window_active: true,
             attention: None,
             last_notified: None,
+            confirm_revert: None,
             alt_armed: false,
             me,
         };

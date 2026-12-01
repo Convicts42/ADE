@@ -334,6 +334,23 @@ impl ProjectState {
         self.open_decisions().count() as u32
     }
 
+    /// Une tâche commencée et pas encore fusionnée : sa branche vit, et ce
+    /// qu'elle modifie entrera en conflit avec une autre qui touche les mêmes chemins.
+    pub fn in_flight(&self, task: &Task) -> bool {
+        !task.untouched()
+            && task.stage != Stage::Merged
+            && self.intents.get(&task.intent).is_none_or(|i| i.status != IntentStatus::Dropped)
+    }
+
+    /// La tâche en cours qui modifie les mêmes chemins que `task`, et lequel :
+    /// `task` l'attend pour commencer.
+    pub fn overlap_blocker(&self, task: &Task) -> Option<(TaskId, String)> {
+        self.tasks
+            .values()
+            .filter(|other| other.id != task.id && self.in_flight(other))
+            .find_map(|other| task.overlap_with(other).map(|path| (other.id, path.to_owned())))
+    }
+
     /// Les tâches proposées d'une intention, pas encore lancées.
     pub fn proposed_tasks(&self, intent: crate::ids::IntentId) -> Vec<&Task> {
         self.tasks.values().filter(|t| t.intent == intent && t.stage == Stage::Draft).collect()

@@ -15,7 +15,7 @@ use zyvro_core::tools;
 use zyvro_core::work::{Flag, Intent, IntentStatus, Message, Stage, Task};
 use zyvro_core::{Actor, IconName};
 use zyvro_engine::engine::now_ms;
-use zyvro_engine::{AgentInfo, AgentKind};
+use zyvro_engine::{AgentInfo, AgentKind, git};
 
 use crate::actions as act;
 use crate::decisions::resolved_line;
@@ -32,12 +32,22 @@ pub(crate) struct Composer {
     _subscription: Subscription,
 }
 
+/// Une tâche d'un plan, avec ce qui la retient.
+struct PlanRow {
+    task: Task,
+    flag: Option<Flag>,
+    /// La tâche en cours qui modifie les mêmes chemins, et lequel.
+    waits_for: Option<(zyvro_core::ids::TaskId, String)>,
+    /// L'intention est abandonnée (sa fusion, s'il y en a eu, a été annulée).
+    dropped: bool,
+}
+
 /// Ce qui se suit dans un fil.
 enum Item {
     Message(Message),
     Decision(Box<Decision>),
     /// Les tâches d'un même plan, à l'heure où il a été proposé.
-    Plan(u64, Vec<(Task, Option<Flag>)>),
+    Plan(u64, Vec<PlanRow>),
 }
 
 impl Item {
@@ -54,9 +64,11 @@ impl Item {
 fn thread_items(s: &zyvro_core::ProjectState, intent: &Intent) -> Vec<Item> {
     let mut items: Vec<Item> = intent.messages.iter().cloned().map(Item::Message).collect();
     items.extend(s.decisions.values().filter(|d| s.intent_of(d) == Some(intent.id)).map(|d| Item::Decision(Box::new(d.clone()))));
-    let mut plans: BTreeMap<u64, Vec<(Task, Option<Flag>)>> = BTreeMap::new();
+    let mut plans: BTreeMap<u64, Vec<PlanRow>> = BTreeMap::new();
     for task in intent.tasks.iter().filter_map(|t| s.tasks.get(t)) {
-        plans.entry(task.created_at).or_default().push((task.clone(), s.effective_flag(task)));
+        let waits_for = s.overlap_blocker(task).filter(|_| task.stage == Stage::Ready && !s.in_flight(task));
+        let dropped = intent.status == IntentStatus::Dropped;
+        plans.entry(task.created_at).or_default().push(PlanRow { task: task.clone(), flag: s.effective_flag(task), waits_for, dropped });
     }
     items.extend(plans.into_iter().map(|(at, tasks)| Item::Plan(at, tasks)));
     items.sort_by_key(Item::at);
@@ -137,6 +149,12 @@ impl Workspace {
             View::Screen(_) => {}
         }
         cx.notify();
+    }
+
+    fn revert_intent(&mut self, id: IntentId, cx: &mut Context<Self>) {
+        self.confirm_revert = None;
+        self.agents.revert_intent(id);
+        self.notify(&format!("Retour sur {id}"), "Zyvro annule ses fusions dans la branche principale ; le résultat arrive dans le fil.", cx);
     }
 
     fn drop_intent(&mut self, id: IntentId, cx: &mut Context<Self>) {
@@ -220,12 +238,55 @@ impl Workspace {
             .child(div().flex_1().min_w_0().truncate().text_size(u(17.)).font_weight(FontWeight::SEMIBOLD).child(intent.title()))
             .child(ui::pill(intent.status.label(), status_tone, true))
             .when(!meta.is_empty(), |h| h.child(div().flex_none().text_size(u(11.)).text_color(theme::text_tertiary()).child(meta)))
-            .when(!closed, |h| {
+            .when(merged > 0 && intent.status != IntentStatus::Dropped, |h| {
+                h.child(
+                    ui::button("intent-revert", "Revenir sur l’intention", ButtonKind::Ghost, None, true)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.confirm_revert = Some(id);
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(!closed && merged == 0, |h| {
                 h.child(
                     ui::button("intent-drop", "Abandonner", ButtonKind::Ghost, None, true)
                         .on_click(cx.listener(move |this, _, _, cx| this.drop_intent(id, cx))),
                 )
             });
+        let confirm = (self.confirm_revert == Some(id)).then(|| {
+            div()
+                .mt(u(10.))
+                .flex()
+                .items_center()
+                .gap(u(10.))
+                .px(u(14.))
+                .py(u(10.))
+                .rounded(u(8.))
+                .border_1()
+                .border_color(Tone::Danger.solid())
+                .bg(Tone::Danger.subtle())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(u(12.))
+                        .line_height(relative(1.5))
+                        .child(format!(
+                            "Annuler dans la branche principale les fusions de {merged} tâche{} de cette intention, en un commit ? Ses agents s’arrêtent, elle est abandonnée ; son travail reste dans l’historique Git.",
+                            if merged > 1 { "s" } else { "" }
+                        )),
+                )
+                .child(
+                    ui::button("intent-revert-yes", "Revenir sur l’intention", ButtonKind::Danger, None, true)
+                        .on_click(cx.listener(move |this, _, _, cx| this.revert_intent(id, cx))),
+                )
+                .child(
+                    ui::button("intent-revert-no", "Garder", ButtonKind::Ghost, None, true).on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_revert = None;
+                        cx.notify();
+                    })),
+                )
+        });
 
         let composer = if intent.status == IntentStatus::Dropped {
             div()
@@ -252,7 +313,7 @@ impl Workspace {
             .flex_col()
             .child(
                 div().flex_none().border_b_1().border_color(theme::border_subtle()).child(
-                    div().w_full().max_w(u(860.)).mx_auto().px(u(32.)).py(u(12.)).child(header),
+                    div().w_full().max_w(u(860.)).mx_auto().px(u(32.)).py(u(12.)).child(header).children(confirm),
                 ),
             )
             .child(
@@ -479,11 +540,67 @@ impl Workspace {
             .collect();
         let no_agents = working.is_empty();
         let paused = self.agents.paused();
+        let branch = self.snapshot.branch.clone().unwrap_or_else(|| "Ta branche".to_owned());
+        let (follow_text, follow_tone, follow_button) = match self.agents.main_follow() {
+            None | Some(git::Follow::UpToDate) | Some(git::Follow::Advanced(_)) => {
+                (format!("{branch} a tout le travail de Zyvro."), Some(Tone::Success), false)
+            }
+            Some(git::Follow::Dirty(n)) => (
+                format!(
+                    "{n} commit{s} de Zyvro attendent : ton dossier a des modifications non commitées. {branch} suivra dès qu’il sera propre.",
+                    s = if n > 1 { "s" } else { "" }
+                ),
+                Some(Tone::Attention),
+                true,
+            ),
+            Some(git::Follow::Diverged(_)) => (
+                format!("Tu as commité sur {branch} : Zyvro intègre ton travail à sa branche, puis {branch} la suit."),
+                None,
+                true,
+            ),
+            Some(git::Follow::Detached) => (
+                "Ton dossier n’est sur aucune de tes branches : la branche de Zyvro attend que tu reviennes sur la tienne.".to_owned(),
+                Some(Tone::Attention),
+                false,
+            ),
+            Some(git::Follow::Failed(e)) => (format!("{branch} n’a pas pu suivre la branche de Zyvro : {e}"), Some(Tone::Danger), true),
+        };
+        let follow_card = ui::card()
+            .flex()
+            .items_center()
+            .gap(u(10.))
+            .px(u(14.))
+            .py(u(10.))
+            .child(ui::dot(follow_tone, true))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(u(12.))
+                    .line_height(relative(1.5))
+                    .child(follow_text)
+                    .child(
+                        div()
+                            .text_size(u(11.))
+                            .text_color(theme::text_tertiary())
+                            .child("Zyvro fusionne et vérifie sur sa branche zyvro/integration, dans son propre dossier ; la tienne suit quand ton dossier est propre."),
+                    ),
+            )
+            .when(follow_button, |c| {
+                c.child(
+                    ui::button("follow-now", "Suivre maintenant", ButtonKind::Secondary, None, true)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.agents.follow_now();
+                            this.notify("Branche du projet", "Zyvro essaie de la faire suivre maintenant.", cx);
+                        })),
+                )
+            });
 
         div()
             .flex()
             .flex_col()
             .gap(u(24.))
+            .child(div().flex().flex_col().gap(u(10.)).child(section_title("Ta branche", None)).child(follow_card))
             .child(
                 div()
                     .flex()
@@ -564,8 +681,8 @@ fn working_row(text: &str) -> AnyElement {
 }
 
 /// Les tâches d'un plan, en direct ; un clic ouvre la revue de la tâche.
-fn plan_card(tasks: &[(Task, Option<Flag>)], sessions: &BTreeMap<String, AgentInfo>, now: u64, cx: &mut Context<Workspace>) -> AnyElement {
-    let proposed = tasks.iter().all(|(t, _)| t.stage == Stage::Draft);
+fn plan_card(tasks: &[PlanRow], sessions: &BTreeMap<String, AgentInfo>, now: u64, cx: &mut Context<Workspace>) -> AnyElement {
+    let proposed = tasks.iter().all(|row| row.task.stage == Stage::Draft);
     let title = if proposed {
         format!("Plan proposé · {} tâche{}", tasks.len(), if tasks.len() > 1 { "s" } else { "" })
     } else {
@@ -577,20 +694,26 @@ fn plan_card(tasks: &[(Task, Option<Flag>)], sessions: &BTreeMap<String, AgentIn
         .flex_col()
         .gap(u(6.))
         .child(div().text_size(u(11.)).text_color(theme::text_tertiary()).child(title))
-        .child(ui::card().overflow_hidden().children(tasks.iter().map(|(task, flag)| task_row(task, *flag, sessions.get(&task.id.to_string()), now, cx))))
+        .child(ui::card().overflow_hidden().children(tasks.iter().map(|row| task_row(row, sessions.get(&row.task.id.to_string()), now, cx))))
         .into_any_element()
 }
 
-fn task_row(task: &Task, flag: Option<Flag>, session: Option<&AgentInfo>, now: u64, cx: &mut Context<Workspace>) -> AnyElement {
-    let tone = flag.map(ui::flag_tone).or_else(|| ui::stage_tone(task.stage));
+fn task_row(row: &PlanRow, session: Option<&AgentInfo>, now: u64, cx: &mut Context<Workspace>) -> AnyElement {
+    let (task, flag) = (&row.task, row.flag);
+    let tone = if row.dropped { None } else { flag.map(ui::flag_tone).or_else(|| ui::stage_tone(task.stage)) };
     let state = match (task.stage, flag) {
+        (Stage::Merged, _) if row.dropped => "fusion annulée".to_owned(),
+        _ if row.dropped => "abandonnée".to_owned(),
         (_, Some(Flag::Failed)) => "en échec".to_owned(),
         (_, Some(Flag::Waiting)) => "t’attend".to_owned(),
         (Stage::Draft, _) => format!("proposée · {}", task.lane.format(task.budget)),
         (Stage::Ready, Some(Flag::Blocked)) => {
             format!("après {}", task.depends_on.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))
         }
-        (Stage::Ready, _) => "prête".to_owned(),
+        (Stage::Ready, _) => match &row.waits_for {
+            Some((other, _)) => format!("après {other}, mêmes fichiers"),
+            None => "prête".to_owned(),
+        },
         (Stage::Running, _) => match session {
             Some(s) => format!("session · {} · {} jetons", ui::ago(s.started_at, now).replace("il y a ", ""), zyvro_core::cost::format_tokens(s.tokens)),
             None => "en cours".to_owned(),
@@ -602,9 +725,11 @@ fn task_row(task: &Task, flag: Option<Flag>, session: Option<&AgentInfo>, now: u
         (Stage::Approved, _) => "fusion en cours".to_owned(),
         (Stage::Merged, _) => "fusionnée".to_owned(),
     };
-    let report = match task.stage {
-        Stage::Draft => None,
-        _ => task.activity.clone().or_else(|| task.summary.clone()),
+    let touches = (!task.touches.is_empty()).then(|| format!("touche {}", task.touches.join(", ")));
+    let report = match (task.stage, &row.waits_for) {
+        (Stage::Draft, _) => touches,
+        (Stage::Ready, Some((other, path))) => Some(format!("{other} modifie aussi {path} : elle partira après sa fusion, pour éviter un conflit")),
+        _ => task.activity.clone().or_else(|| task.summary.clone()).or(touches),
     };
     let id = task.id;
     div()
