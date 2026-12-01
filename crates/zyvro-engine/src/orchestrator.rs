@@ -26,7 +26,7 @@ use zyvro_core::decision::{Decision, DecisionKind};
 use zyvro_core::diff::{DiffStats, parse_unified};
 use zyvro_core::event::EventKind;
 use zyvro_core::ids::{DecisionId, IntentId, TaskId};
-use zyvro_core::knowledge::ProjectMap;
+use zyvro_core::knowledge::{self as kn, KnowledgeKind, ProjectMap};
 use zyvro_core::review::{AgentReview, MAX_REVIEW_ROUNDS, Verdict};
 use zyvro_core::text::{format_duration, format_moment};
 use zyvro_core::tools;
@@ -853,7 +853,8 @@ impl Inner {
             Ok(diff) => {
                 let previous = self.engine.read(|s| latest_review(s, task.id).filter(|r| r.verdict == Verdict::Changes).cloned());
                 let checked = self.engine.read(|s| s.check_runs.get(&task.id).and_then(|v| v.last()).filter(|r| r.passed()).cloned());
-                let prompt = reviewer_prompt(&task, &diff, previous.as_ref(), checked.as_ref());
+                let knowledge = self.engine.read(|s| knowledge_section(s, &format!("{} {}", task.title, task.brief), 4));
+                let prompt = reviewer_prompt(&task, &diff, previous.as_ref(), checked.as_ref(), &knowledge);
                 let token = self.mcp.grant(Actor::Agent(name.clone()));
                 let mut cmd = Command::new(&self.config.codex);
                 cmd.args(["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C"])
@@ -1138,7 +1139,8 @@ impl Inner {
             .current_dir(&root);
         let log = log_path(&root, &format!("manager-{}", intent.id));
         let map = self.engine.read(|s| s.project_map.clone());
-        let outcome = run_agent(cmd, manager_prompt(&intent, note.as_deref(), map.as_ref()), &log, stop, |line| {
+        let knowledge = self.engine.read(|s| knowledge_section(s, &intent.text, KNOWLEDGE_GIVEN));
+        let outcome = run_agent(cmd, manager_prompt(&intent, note.as_deref(), map.as_ref(), &knowledge), &log, stop, |line| {
             let Ok(event) = serde_json::from_str::<Value>(line) else { return LineEffect::None };
             match event["type"].as_str() {
                 Some("turn.completed") => LineEffect::Turn(Tokens::from_codex(&event["usage"])),
@@ -1241,6 +1243,7 @@ impl Inner {
         let resume = self.book().conversations.get(&task.id).cloned();
         let checks = self.engine.read(|s| s.checks.clone()).unwrap_or_default();
         let map = self.engine.read(|s| s.project_map.clone());
+        let knowledge = self.engine.read(|s| knowledge_section(s, &format!("{} {}", task.title, task.brief), KNOWLEDGE_GIVEN));
         let mut cmd = Command::new(&self.config.claude);
         cmd.args(["-p", "--output-format", "stream-json", "--verbose", "--model"])
             .arg(&self.config.session_model)
@@ -1251,7 +1254,7 @@ impl Inner {
             .args(["--permission-prompt-tool", "mcp__zyvro__zyvro_permission_request"])
             .args(["-n", &format!("Zyvro · {}", task.id)])
             .arg("--append-system-prompt")
-            .arg(session_rules(&task, &checks, map.as_ref()))
+            .arg(session_rules(&task, &checks, map.as_ref(), &knowledge))
             .arg("--allowedTools")
             .args(allowed_tools(&checks))
             // Une demande de permission attend l'humain : pas d'abandon après une minute.
@@ -1615,7 +1618,7 @@ fn reviewer_name(task: TaskId) -> String {
     format!("relecture-t-{}", task.0)
 }
 
-fn reviewer_prompt(task: &Task, diff: &str, previous: Option<&AgentReview>, checked: Option<&CheckRun>) -> String {
+fn reviewer_prompt(task: &Task, diff: &str, previous: Option<&AgentReview>, checked: Option<&CheckRun>, knowledge: &str) -> String {
     let stats = DiffStats::of(&parse_unified(diff)).label();
     let checked = checked.map_or_else(String::new, |run| {
         let commands: Vec<&str> = run.results.iter().map(|r| r.command.as_str()).collect();
@@ -1657,8 +1660,11 @@ Changements de la branche par rapport à la branche principale ({stats}) :
 Vérifie, en restant économe (ne lis au-delà du diff que les fichiers nécessaires) :
 - le brief est rempli, sans rien de plus ni de moins ;
 - pas de bug, de régression, de fichier oublié ou hors sujet ;
-- les vérifications annoncées (build, tests) sont plausibles.
+- les vérifications annoncées (build, tests) sont plausibles ;
+- les décisions de l’humain et les conventions ci-dessous sont respectées.
 Ne demande des changements que pour de vrais problèmes, pas pour des préférences de style.
+
+{knowledge}
 
 Rends ton verdict en appelant une seule fois l’outil zyvro_review_submit du serveur MCP « zyvro » : task \"{id}\", verdict \"approve\" ou \"changes\", summary en une à trois phrases, findings (file, line, severity blocking/major/minor, text : ce qui ne va pas et quoi faire ; au moins un pour \"changes\"). Termine par une ligne de résumé.",
         id = task.id,
@@ -1764,6 +1770,28 @@ fn log_path(root: &Path, name: &str) -> PathBuf {
     root.join(DATA_DIR).join("logs").join(format!("{name}-{}.jsonl", now_ms()))
 }
 
+/// Entrées du savoir jointes d'office à un agent, au plus.
+const KNOWLEDGE_GIVEN: usize = 6;
+/// Longueur d'une entrée jointe ; l'agent relit le reste s'il en a besoin.
+const KNOWLEDGE_EXCERPT: usize = 320;
+
+/// Le savoir qui semble s'appliquer à un travail, tel qu'un agent le reçoit à
+/// son lancement : les entrées qui partagent au moins deux termes avec lui,
+/// et les décisions de l'humain qui en partagent un.
+fn knowledge_section(state: &ProjectState, about: &str, limit: usize) -> String {
+    let found: Vec<String> = kn::search(&state.knowledge, about, 11, usize::MAX, false)
+        .into_iter()
+        .filter(|(k, score)| kn::Knowledge::matched(*score) >= 2 || k.kind == KnowledgeKind::Decision)
+        .take(limit)
+        .map(|(k, _)| format!("- {} · {} · {} : {}", k.id, k.kind.label(), k.title, truncate(&k.body.replace('\n', " "), KNOWLEDGE_EXCERPT)))
+        .collect();
+    if found.is_empty() {
+        "Aucune entrée du savoir du projet ne semble s’appliquer.".to_owned()
+    } else {
+        format!("Savoir du projet qui semble s’appliquer (les décisions de l’humain s’imposent) :\n{}", found.join("\n"))
+    }
+}
+
 /// La carte du projet telle qu'un agent la reçoit à son lancement.
 fn map_section(map: Option<&ProjectMap>) -> String {
     match map {
@@ -1772,7 +1800,7 @@ fn map_section(map: Option<&ProjectMap>) -> String {
     }
 }
 
-fn manager_prompt(intent: &Intent, note: Option<&str>, map: Option<&ProjectMap>) -> String {
+fn manager_prompt(intent: &Intent, note: Option<&str>, map: Option<&ProjectMap>, knowledge: &str) -> String {
     let mut prompt = format!(
         "Tu es le manager de Zyvro, l’agent chef d’un atelier où des agents IA écrivent le code et où un humain dirige. \
 Tu découpes les intentions de l’humain en tâches que des sessions Claude Code exécuteront en parallèle, chacune dans son worktree Git. \
@@ -1780,7 +1808,7 @@ Tu ne codes pas et tu ne modifies aucun fichier. Pour lire le dépôt, sers-toi 
 
 Procédure, en restant économe (chaque lecture coûte) :
 1. Pars de la carte du projet donnée plus bas : elle dit où vivent les choses. N’explore le dépôt (en lecture seule) que pour ce qu’elle ne couvre pas. S’il n’y a pas de carte, ou si elle est fausse ou incomplète pour ce découpage, réécris-la avec zyvro_project_map_update : courte et complète, utile au prochain agent (modules et où vit quoi, fichiers clés, commandes de build et de test, conventions).
-2. Cherche dans le savoir du projet (zyvro_knowledge_search) les décisions et conventions qui s’appliquent.
+2. Le savoir du projet qui semble s’appliquer est donné plus bas : respecte les décisions de l’humain, reprends les conventions dans les briefs. Cherche (zyvro_knowledge_search) seulement ce qui manque.
 3. Si un choix revient vraiment à l’humain et bloque le découpage, pose-lui la question avec zyvro_ask_human (au moins deux réponses, une recommandée), puis attends avec zyvro_decision_wait. Sinon, ne le sollicite pas.
 4. Engage le plan avec zyvro_plan_commit : des tâches petites et vérifiables (une session chacune), un brief précis (quoi, où, limites, comment vérifier), un rôle, des dépendances seulement quand elles sont réelles pour garder le parallélisme. \
 Budget en jetons entiers : une session coûte déjà environ 50000 jetons au démarrage, compte donc 150000 à 400000 pour une petite tâche, jusqu’à 1000000 pour une grosse.
@@ -1793,6 +1821,8 @@ Intention {} : « {} »",
         prompt.push_str("\n\n");
         prompt.push_str(note);
     }
+    prompt.push_str("\n\n");
+    prompt.push_str(knowledge);
     prompt.push_str("\n\n");
     prompt.push_str(&map_section(map));
     prompt
@@ -1809,7 +1839,7 @@ fn allowed_tools(checks: &Checks) -> Vec<String> {
     tools
 }
 
-fn session_rules(task: &Task, checks: &Checks, map: Option<&ProjectMap>) -> String {
+fn session_rules(task: &Task, checks: &Checks, map: Option<&ProjectMap>, knowledge: &str) -> String {
     let gates = if checks.is_empty() {
         "les barrières build et tests quand tu les lances (running) puis leur résultat (passed ou failed)".to_owned()
     } else {
@@ -1823,10 +1853,12 @@ fn session_rules(task: &Task, checks: &Checks, map: Option<&ProjectMap>) -> Stri
     format!(
         "Tu es une session de travail de Zyvro, sur la tâche {id}. Tu travailles dans un worktree Git dédié, sur la branche zyvro/{id} : ne touche à rien en dehors de ce dossier.
 Rends compte avec l’outil zyvro_task_update (task: \"{id}\") : une ligne d’activité quand tu changes d’étape de travail ; {gates}.
-Avant de redécouvrir une convention ou un choix, cherche dans le savoir du projet (zyvro_knowledge_search). Enregistre ce qui servira aux suivants (zyvro_knowledge_record), court et vérifiable.
+Le savoir du projet qui semble s’appliquer à ta tâche est plus bas ; les décisions de l’humain s’imposent. Avant de redécouvrir autre chose, cherche (zyvro_knowledge_search). Enregistre ce qui servira aux suivants (zyvro_knowledge_record), court et vérifiable ; la structure du dépôt et les commandes vont dans la carte, pas dans le savoir. Si une entrée est fausse ou incomplète, corrige-la (zyvro_knowledge_update) ou retire-la (zyvro_knowledge_retire) plutôt que d’en ajouter une autre.
 Ne sollicite l’humain (zyvro_ask_human) que si une décision lui revient vraiment ; sinon décide et avance.
 La carte du projet, plus bas, dit où vivent les choses : pars d’elle plutôt que de réexplorer. Si ton travail la rend fausse ou incomplète (module ajouté ou déplacé, fichier clé, commande, convention), réécris-la avec zyvro_project_map_update avant de passer en review.
 Quand le travail est fait et vérifié : committe sur ta branche avec un message clair, puis passe la tâche en review avec zyvro_task_update et une activité qui résume le résultat. Si tu ne peux pas aboutir, signale flag failed avec une activité qui dit pourquoi.
+
+{knowledge}
 
 {map}",
         id = task.id,
@@ -2263,6 +2295,23 @@ mod tests {
     }
 
     #[test]
+    fn agents_receive_the_knowledge_that_applies() {
+        let mut s = ProjectState::default();
+        let mut j = Journal { seq: 0, at: 1_000 };
+        let fact = |title: &str, body: &str| json!({ "kind": "convention", "title": title, "body": body });
+        j.call(&mut s, Actor::Agent("t-1".into()), tools::KNOWLEDGE_RECORD, fact("Tests unitaires dans le module concerné", "Sous #[cfg(test)] mod tests, à côté du code."));
+        j.call(&mut s, Actor::Agent("t-1".into()), tools::KNOWLEDGE_RECORD, fact("Messages de commit en français", "Une ligne au présent."));
+        j.call(&mut s, Actor::Manager, tools::ASK_HUMAN, json!({ "kind": "question", "title": "Format des durées affichées", "choices": [{ "key": "1", "label": "« 5 h 20 »" }, { "key": "2", "label": "« 5:20 »" }] }));
+        j.call(&mut s, Actor::Human, tools::DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "1" }));
+
+        let given = knowledge_section(&s, "Ajouter un test unitaire pour format_duration avec 59 secondes", 6);
+        assert!(given.contains("K-1 · Convention · Tests unitaires dans le module concerné"), "{given}");
+        assert!(given.contains("K-3 · Décision · Format des durées affichées"), "{given}");
+        assert!(!given.contains("K-2"), "sans rapport : {given}");
+        assert_eq!(knowledge_section(&s, "Changer le logo", 6), "Aucune entrée du savoir du projet ne semble s’appliquer.");
+    }
+
+    #[test]
     fn an_abandoned_intent_starts_no_session() {
         let mut s = ProjectState::default();
         let mut j = Journal { seq: 0, at: 1_000 };
@@ -2310,7 +2359,7 @@ mod tests {
         assert_eq!(step(&s, "c2"), ReviewStep::StartReview);
         assert_eq!(pending_feedback(&s, TaskId(1)), None);
         // Un passage réussi n'efface pas la relecture : elle vient ensuite, et c'est elle qu'on lit.
-        let prompt = reviewer_prompt(&s.tasks[&TaskId(1)], "", None, s.check_runs[&TaskId(1)].last());
+        let prompt = reviewer_prompt(&s.tasks[&TaskId(1)], "", None, s.check_runs[&TaskId(1)].last(), "");
         assert!(prompt.contains("Vérifications lancées par Zyvro sur ce commit : tests réussi (npm test)"), "{prompt}");
     }
 
@@ -2348,13 +2397,13 @@ mod tests {
             updated_at: 0,
         };
         let diff = "diff --git a/NOTES.md b/NOTES.md\nnew file mode 100644\n--- /dev/null\n+++ b/NOTES.md\n@@ -0,0 +1,2 @@\n+Bienvenue !\n+Deuxième ligne\n";
-        let prompt = reviewer_prompt(&task, diff, None, None);
+        let prompt = reviewer_prompt(&task, diff, None, None, "Aucune entrée du savoir du projet ne semble s’appliquer.");
         assert!(prompt.contains("Brief du manager :\nUne seule ligne."));
         assert!(prompt.contains("(1 fichier, +2 −0)") || prompt.contains("+2"), "{prompt}");
         assert!(prompt.contains("+Deuxième ligne"));
         assert!(prompt.contains("task \"T-5\""));
         let long = format!("{diff}{}", "+x\n".repeat(40_000));
-        assert!(reviewer_prompt(&task, &long, None, None).contains("diff tronqué"));
+        assert!(reviewer_prompt(&task, &long, None, None, "").contains("diff tronqué"));
     }
 
     #[test]
@@ -2385,14 +2434,14 @@ mod tests {
             created_at: 0,
             updated_at: 0,
         };
-        assert!(session_rules(&task, &Checks::default(), None).contains("zyvro/T-7"));
+        assert!(session_rules(&task, &Checks::default(), None, "").contains("zyvro/T-7"));
         let map = ProjectMap { text: "src/ : le code".into(), by: Actor::Manager, at: 0, note: None, version: 3 };
-        assert!(session_rules(&task, &Checks::default(), Some(&map)).ends_with("Carte du projet (version 3, écrite par Manager) :\nsrc/ : le code"));
+        assert!(session_rules(&task, &Checks::default(), Some(&map), "").ends_with("Carte du projet (version 3, écrite par Manager) :\nsrc/ : le code"));
         let intent = Intent { id: IntentId(1), text: "x".into(), author: Actor::Human, status: IntentStatus::Open, created_at: 0, tasks: Vec::new() };
-        assert!(manager_prompt(&intent, None, None).ends_with("Pas encore de carte du projet."));
-        assert!(manager_prompt(&intent, None, Some(&map)).contains("Pars de la carte du projet"));
+        assert!(manager_prompt(&intent, None, None, "").ends_with("Pas encore de carte du projet."));
+        assert!(manager_prompt(&intent, None, Some(&map), "").contains("Pars de la carte du projet"));
         let checks = Checks { build: None, tests: Some("npm test".into()), format: None };
-        assert!(session_rules(&task, &checks, None).contains("pas les barrières tests : Zyvro lance lui-même"));
+        assert!(session_rules(&task, &checks, None, "").contains("pas les barrières tests : Zyvro lance lui-même"));
         assert!(allowed_tools(&checks).contains(&"Bash(npm test:*)".to_owned()));
         assert!(session_prompt(&task).starts_with("Tâche T-7 : Ajouter HELLO.md"));
     }

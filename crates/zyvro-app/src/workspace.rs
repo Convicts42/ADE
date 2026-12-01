@@ -52,6 +52,8 @@ pub struct Workspace {
     pub(crate) review: Option<Review>,
     /// Le formulaire des vérifications, tant que les Réglages sont ouverts.
     pub(crate) checks_form: Option<crate::checks_form::ChecksForm>,
+    /// L'écran Savoir : recherche, ajout, correction, retrait.
+    pub(crate) knowledge_view: Option<crate::knowledge_view::KnowledgeView>,
     toast_seq: u64,
     /// Alt pressé seul, sans autre touche : au relâchement, le menu s'ouvre.
     alt_armed: bool,
@@ -100,6 +102,7 @@ impl Workspace {
             intent: None,
             review: None,
             checks_form: None,
+            knowledge_view: None,
             toast_seq: 0,
             alt_armed: false,
             me,
@@ -183,6 +186,11 @@ impl Workspace {
                     self.open_checks_form(window, cx);
                 } else {
                     self.checks_form = None;
+                }
+                if dest == Destination::Knowledge {
+                    self.open_knowledge_view(window, cx);
+                } else {
+                    self.knowledge_view = None;
                 }
             }
             Action::TogglePalette => {
@@ -387,7 +395,9 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Pendant qu'on écrit un retour, « g » puis « n » sont des lettres, pas
         // un raccourci : « ligne » ne doit pas ouvrir Needs you.
-        let typing = self.review.as_ref().is_some_and(|r| r.writing()) || self.checks_form.as_ref().is_some_and(|f| f.typing());
+        let typing = self.review.as_ref().is_some_and(|r| r.writing())
+            || self.checks_form.as_ref().is_some_and(|f| f.typing())
+            || self.knowledge_view.as_ref().is_some_and(|v| v.typing());
         let key_context = if self.has_overlay() || typing { "Workspace overlay" } else { act::WORKSPACE };
 
         div()

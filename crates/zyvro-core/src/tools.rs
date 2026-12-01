@@ -17,11 +17,11 @@ use crate::actor::Actor;
 use crate::checks::Checks;
 use crate::decision::{Choice, Decision, DecisionAction, DecisionKind, Fact, Resolution};
 use crate::event::{EventKind, TaskPatch};
-use crate::ids::{DecisionId, IntentId, TaskId};
-use crate::knowledge::{Knowledge, KnowledgeKind, MAP_MAX_CHARS, ProjectMap};
+use crate::ids::{DecisionId, IntentId, KnowledgeId, TaskId};
+use crate::knowledge::{self as kn, Knowledge, KnowledgeKind, MAP_MAX_CHARS, ProjectMap, Retirement};
 use crate::review::{AgentReview, Finding, Verdict};
 use crate::state::ProjectState;
-use crate::text::fold;
+
 use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Lane, Role, Stage, Task};
 
 pub const INTENT_SUBMIT: &str = "zyvro_intent_submit";
@@ -41,6 +41,8 @@ pub const COSTS: &str = "zyvro_costs";
 pub const REVIEW_SUBMIT: &str = "zyvro_review_submit";
 pub const CHECKS_SET: &str = "zyvro_checks_set";
 pub const PROJECT_MAP: &str = "zyvro_project_map";
+pub const KNOWLEDGE_UPDATE: &str = "zyvro_knowledge_update";
+pub const KNOWLEDGE_RETIRE: &str = "zyvro_knowledge_retire";
 pub const PROJECT_MAP_UPDATE: &str = "zyvro_project_map_update";
 /// Outil de permission des sessions Claude Code (`--permission-prompt-tool`).
 /// Exécuté par le moteur, car il attend la réponse de l'humain.
@@ -217,11 +219,47 @@ pub struct KnowledgeRecord {
 /// Chercher dans le savoir du projet avant de redécouvrir quelque chose.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct KnowledgeSearch {
-    /// Mots à chercher (sans tenir compte des accents) ; vide pour les plus récents.
+    /// Ce que tu cherches, en quelques mots ou en une phrase (accents et
+    /// pluriels indifférents) ; les entrées les plus pertinentes d'abord. Vide :
+    /// les plus récentes.
     #[serde(default)]
     pub query: String,
     #[serde(default)]
     pub limit: Option<u32>,
+    /// Seulement ce type d'entrées.
+    #[serde(default)]
+    pub kind: Option<KnowledgeKind>,
+    /// Inclure les entrées retirées (pour l'historique).
+    #[serde(default)]
+    pub include_retired: bool,
+}
+
+/// Corriger une entrée du savoir devenue fausse ou incomplète.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct KnowledgeUpdate {
+    /// L'entrée (« K-12 »).
+    pub id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Le texte complet, corrigé.
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    /// Ce qui change et pourquoi, en une phrase.
+    pub note: String,
+}
+
+/// Retirer une entrée du savoir devenue fausse ou inutile.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct KnowledgeRetire {
+    /// L'entrée (« K-12 »).
+    pub id: String,
+    /// Pourquoi elle ne vaut plus.
+    pub reason: String,
+    /// L'entrée qui la remplace, s'il y en a une (« K-30 »).
+    #[serde(default)]
+    pub replaced_by: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -453,16 +491,30 @@ pub fn catalog() -> Vec<ToolSpec> {
         ToolSpec {
             name: KNOWLEDGE_RECORD,
             title: "Enregistrer du savoir",
-            description: "Ajoute au savoir du projet une convention, un fait établi ou une leçon, pour les agents qui viendront après. Court et vérifiable.",
+            description: "Ajoute au savoir du projet une convention, un fait établi ou une leçon, pour les agents qui viendront après. Court et vérifiable. Refusé si une entrée dit déjà la même chose : corrige-la plutôt (zyvro_knowledge_update). La structure du dépôt et les commandes vont dans la carte du projet, pas ici.",
             read_only: false,
             schema: schema::<KnowledgeRecord>,
         },
         ToolSpec {
             name: KNOWLEDGE_SEARCH,
             title: "Chercher dans le savoir",
-            description: "Cherche dans le savoir du projet (décisions de l’humain, conventions, faits, leçons). À consulter avant de redécouvrir quelque chose.",
+            description: "Cherche dans le savoir du projet (décisions de l’humain, conventions, faits, leçons), les entrées les plus pertinentes d’abord : n’importe quel mot de la requête compte. À consulter avant de redécouvrir quelque chose.",
             read_only: true,
             schema: schema::<KnowledgeSearch>,
+        },
+        ToolSpec {
+            name: KNOWLEDGE_UPDATE,
+            title: "Corriger du savoir",
+            description: "Corrige une entrée du savoir devenue fausse ou incomplète, plutôt que d’en ajouter une autre. Les décisions de l’humain ne sont modifiables que par lui.",
+            read_only: false,
+            schema: schema::<KnowledgeUpdate>,
+        },
+        ToolSpec {
+            name: KNOWLEDGE_RETIRE,
+            title: "Retirer du savoir",
+            description: "Retire une entrée du savoir devenue fausse ou inutile, avec la raison (et l’entrée qui la remplace, s’il y en a une). Elle ne sera plus proposée aux agents. Les décisions de l’humain ne sont retirées que par lui.",
+            read_only: false,
+            schema: schema::<KnowledgeRetire>,
         },
         ToolSpec {
             name: PERMISSION_REQUEST,
@@ -589,6 +641,8 @@ pub fn execute(state: &ProjectState, actor: &Actor, tool: &str, input: Value, no
         }
         KNOWLEDGE_RECORD => knowledge_record(state, actor, args(input)?, now),
         KNOWLEDGE_SEARCH => Ok(knowledge_search(state, args(input)?)),
+        KNOWLEDGE_UPDATE => knowledge_update(state, actor, args(input)?),
+        KNOWLEDGE_RETIRE => knowledge_retire(state, actor, args(input)?, now),
         PROJECT_STATUS => Ok(project_status(state)),
         COSTS => Ok(costs(state, args(input)?, now)),
         REVIEW_SUBMIT => review_submit(state, actor, args(input)?, now),
@@ -926,18 +980,10 @@ fn decision_resolve(state: &ProjectState, actor: &Actor, input: DecisionResolve,
         if let Some(context) = &decision.body {
             body.push_str(&format!("\nContexte : {context}"));
         }
-        events.push(EventKind::KnowledgeRecorded {
-            entry: Knowledge {
-                id: kid,
-                kind: KnowledgeKind::Decision,
-                title: decision.title.clone(),
-                body,
-                tags: Vec::new(),
-                source: Some(id),
-                by: Actor::Human,
-                at: now,
-            },
-        });
+        let mut entry = Knowledge::new(kid, KnowledgeKind::Decision, decision.title.clone(), body, Actor::Human, now);
+        entry.source = Some(id);
+        entry.task = decision.task;
+        events.push(EventKind::KnowledgeRecorded { entry });
         recorded = Some(kid);
     }
     Ok(Outcome {
@@ -957,27 +1003,110 @@ fn decision_view(d: &Decision) -> Value {
     })
 }
 
+/// La tâche d'un agent d'après son nom (« t-5 », « relecture-t-5 » → T-5).
+fn agent_task(actor: &Actor) -> Option<TaskId> {
+    let Actor::Agent(name) = actor else { return None };
+    name.rsplit_once("t-").and_then(|(_, n)| n.parse().ok()).map(TaskId)
+}
+
+fn clean_tags(tags: Vec<String>) -> Vec<String> {
+    let mut tags: Vec<String> = tags.into_iter().map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty()).collect();
+    tags.sort();
+    tags.dedup();
+    tags
+}
+
 fn knowledge_record(state: &ProjectState, actor: &Actor, input: KnowledgeRecord, now: u64) -> Result<Outcome, ToolError> {
     let title = input.title.trim().to_owned();
     let body = input.body.trim().to_owned();
     require(!title.is_empty() && !body.is_empty(), "une entrée de savoir a un titre et un texte")?;
+    if input.kind == KnowledgeKind::Decision && *actor != Actor::Human {
+        return Err(ToolError::Forbidden("une décision vient de l’humain : pose-lui la question (zyvro_ask_human)".into()));
+    }
+    if let Some(same) = kn::duplicate_of(&state.knowledge, &title) {
+        return Err(ToolError::Invalid(format!(
+            "existe déjà : {} « {} » ; corrige-la plutôt que d’en ajouter une autre",
+            same.id, same.title
+        )));
+    }
     let id = state.next_knowledge_id();
-    let entry = Knowledge { id, kind: input.kind, title, body, tags: input.tags, source: None, by: actor.clone(), at: now };
+    let mut entry = Knowledge::new(id, input.kind, title, body, actor.clone(), now);
+    entry.tags = clean_tags(input.tags);
+    entry.task = agent_task(actor);
     Ok(Outcome { events: vec![EventKind::KnowledgeRecorded { entry }], output: json!({ "knowledge": id }) })
 }
 
+/// L'entrée à changer, si cet acteur a le droit d'y toucher.
+fn editable<'a>(state: &'a ProjectState, actor: &Actor, id: &str) -> Result<&'a Knowledge, ToolError> {
+    let id: KnowledgeId = parse_id(id)?;
+    let entry = state.knowledge.iter().find(|k| k.id == id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
+    if *actor == Actor::System {
+        return Err(ToolError::Forbidden("le savoir est écrit par ceux qui l’apprennent".into()));
+    }
+    if entry.belongs_to_human() && *actor != Actor::Human {
+        return Err(ToolError::Forbidden(format!(
+            "{id} vient de l’humain : lui seul la change. Si elle te semble fausse, demande-lui (zyvro_ask_human)"
+        )));
+    }
+    Ok(entry)
+}
+
+fn knowledge_update(state: &ProjectState, actor: &Actor, input: KnowledgeUpdate) -> Result<Outcome, ToolError> {
+    let entry = editable(state, actor, &input.id)?;
+    require(entry.is_active(), format!("{} est retirée", entry.id))?;
+    let title = input.title.map(|t| t.trim().to_owned()).filter(|t| *t != entry.title);
+    let body = input.body.map(|b| b.trim().to_owned()).filter(|b| *b != entry.body);
+    let tags = input.tags.map(clean_tags).filter(|t| *t != entry.tags);
+    require(title.as_ref().is_none_or(|t| !t.is_empty()) && body.as_ref().is_none_or(|b| !b.is_empty()), "un titre ou un texte vide")?;
+    require(title.is_some() || body.is_some() || tags.is_some(), "rien ne change")?;
+    let note = input.note.trim().to_owned();
+    require(!note.is_empty(), "dis en une phrase ce qui change")?;
+    let id = entry.id;
+    Ok(Outcome {
+        events: vec![EventKind::KnowledgeRevised { id, title, body, tags, note }],
+        output: json!({ "knowledge": id, "revisions": entry.revisions + 1 }),
+    })
+}
+
+fn knowledge_retire(state: &ProjectState, actor: &Actor, input: KnowledgeRetire, now: u64) -> Result<Outcome, ToolError> {
+    let entry = editable(state, actor, &input.id)?;
+    require(entry.is_active(), format!("{} est déjà retirée", entry.id))?;
+    let reason = input.reason.trim().to_owned();
+    require(!reason.is_empty(), "dis pourquoi elle ne vaut plus")?;
+    let replaced_by: Option<KnowledgeId> = input.replaced_by.as_deref().map(parse_id).transpose()?;
+    if let Some(other) = replaced_by {
+        require(other != entry.id, "une entrée ne se remplace pas elle-même")?;
+        require(state.knowledge.iter().any(|k| k.id == other && k.is_active()), format!("{other} n’existe pas ou est retirée"))?;
+    }
+    let id = entry.id;
+    let retirement = Retirement { reason, replaced_by, by: actor.clone(), at: now };
+    Ok(Outcome { events: vec![EventKind::KnowledgeRetired { id, retirement }], output: json!({ "knowledge": id, "retired": true }) })
+}
+
+fn knowledge_row(k: &Knowledge) -> Value {
+    let mut row = json!({ "id": k.id, "kind": k.kind, "title": k.title, "body": k.body, "tags": k.tags, "by": k.by.label() });
+    if let Some(source) = k.source {
+        row["source"] = json!(source);
+    }
+    if let Some(task) = k.task {
+        row["task"] = json!(task);
+    }
+    if let Some(r) = &k.retired {
+        row["retired"] = json!({ "reason": r.reason, "replaced_by": r.replaced_by });
+    }
+    row
+}
+
 fn knowledge_search(state: &ProjectState, input: KnowledgeSearch) -> Outcome {
-    let words: Vec<String> = fold(&input.query).split_whitespace().map(str::to_owned).collect();
     let limit = input.limit.map_or(DEFAULT_SEARCH_LIMIT, |l| l.clamp(1, 50) as usize);
-    let rows: Vec<Value> = state
-        .knowledge
-        .iter()
-        .rev()
-        .filter(|k| k.matches(&words))
+    let rows: Vec<Value> = kn::search(&state.knowledge, &input.query, 1, usize::MAX, input.include_retired)
+        .into_iter()
+        .filter(|(k, _)| input.kind.is_none_or(|kind| k.kind == kind))
         .take(limit)
-        .map(|k| json!({ "id": k.id, "kind": k.kind, "title": k.title, "body": k.body, "tags": k.tags, "source": k.source }))
+        .map(|(k, _)| knowledge_row(k))
         .collect();
-    Outcome::read(json!({ "results": rows }))
+    let hint = if rows.is_empty() { Some("Rien de pertinent : ce que tu vas apprendre mérite peut-être d’être enregistré.") } else { None };
+    Outcome::read(json!({ "results": rows, "hint": hint }))
 }
 
 fn project_status(state: &ProjectState) -> Outcome {
@@ -1156,6 +1285,44 @@ mod tests {
         )
         .unwrap();
         s
+    }
+
+    #[test]
+    fn knowledge_stays_true_and_the_human_keeps_his_decisions() {
+        let mut s = planned_state();
+        let session = Actor::Agent("t-1".into());
+        let fact = json!({ "kind": "fact", "title": "Dépôt sans build ni tests", "body": "Rien à construire.", "tags": [" Build ", "build", "Tests"] });
+        run(&mut s, session.clone(), KNOWLEDGE_RECORD, fact).unwrap();
+        let k1 = s.knowledge[0].clone();
+        assert_eq!((k1.task, k1.tags.clone()), (Some(TaskId(1)), vec!["build".to_owned(), "tests".to_owned()]));
+
+        // Même chose dite autrement : refusée, avec un renvoi vers l'existante.
+        let again = json!({ "kind": "fact", "title": "Dépôt sans tests ni build", "body": "…" });
+        let refused = run(&mut s, Actor::Agent("t-2".into()), KNOWLEDGE_RECORD, again).unwrap_err();
+        assert!(refused.to_string().contains("K-1"), "{refused}");
+        // Une décision ne s'invente pas.
+        let decision = json!({ "kind": "decision", "title": "Choisir React", "body": "…" });
+        assert!(matches!(run(&mut s, Actor::Manager, KNOWLEDGE_RECORD, decision), Err(ToolError::Forbidden(_))));
+
+        // Corriger, puis retirer avec un remplaçant.
+        assert!(matches!(run(&mut s, session.clone(), KNOWLEDGE_UPDATE, json!({ "id": "K-1", "note": "rien" })), Err(ToolError::Invalid(_))));
+        run(&mut s, Actor::Agent("t-2".into()), KNOWLEDGE_UPDATE, json!({ "id": "K-1", "body": "Rien à construire ; npm test arrive.", "note": "précision" })).unwrap();
+        assert_eq!((s.knowledge[0].revisions, s.knowledge[0].revised.as_ref().map(|r| r.2.as_str())), (1, Some("précision")));
+        run(&mut s, session.clone(), KNOWLEDGE_RECORD, json!({ "kind": "fact", "title": "Tests lancés par npm test", "body": "node test.js" })).unwrap();
+        run(&mut s, session.clone(), KNOWLEDGE_RETIRE, json!({ "id": "K-1", "reason": "le dépôt a des tests", "replaced_by": "K-2" })).unwrap();
+        let search = run(&mut s, session.clone(), KNOWLEDGE_SEARCH, json!({ "query": "build tests du dépôt" })).unwrap();
+        let ids: Vec<&str> = search["results"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, vec!["K-2"]);
+        assert!(matches!(run(&mut s, session.clone(), KNOWLEDGE_UPDATE, json!({ "id": "K-1", "body": "x", "note": "y" })), Err(ToolError::Invalid(_))), "retirée");
+
+        // Une réponse de l'humain devient une décision que lui seul change.
+        run(&mut s, Actor::Manager, ASK_HUMAN, json!({ "kind": "question", "title": "Langue de la doc ?", "task": "T-1", "choices": [{ "key": "fr", "label": "Français" }, { "key": "en", "label": "Anglais" }] })).unwrap();
+        run(&mut s, Actor::Human, DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "fr" })).unwrap();
+        let k3 = s.knowledge.last().unwrap().clone();
+        assert_eq!((k3.kind, k3.task), (KnowledgeKind::Decision, Some(TaskId(1))));
+        let retire = json!({ "id": k3.id, "reason": "je ne suis pas d’accord" });
+        assert!(matches!(run(&mut s, Actor::Manager, KNOWLEDGE_RETIRE, retire.clone()), Err(ToolError::Forbidden(_))));
+        run(&mut s, Actor::Human, KNOWLEDGE_RETIRE, retire).unwrap();
     }
 
     #[test]

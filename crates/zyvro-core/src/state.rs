@@ -153,6 +153,26 @@ impl ProjectState {
                 self.last_knowledge = self.last_knowledge.max(entry.id.0);
                 self.knowledge.push(entry.clone());
             }
+            EventKind::KnowledgeRevised { id, title, body, tags, note } => {
+                if let Some(k) = self.knowledge.iter_mut().find(|k| k.id == *id) {
+                    if let Some(title) = title {
+                        k.title = title.clone();
+                    }
+                    if let Some(body) = body {
+                        k.body = body.clone();
+                    }
+                    if let Some(tags) = tags {
+                        k.tags = tags.clone();
+                    }
+                    k.revisions += 1;
+                    k.revised = Some((event.actor.clone(), event.at, note.clone()));
+                }
+            }
+            EventKind::KnowledgeRetired { id, retirement } => {
+                if let Some(k) = self.knowledge.iter_mut().find(|k| k.id == *id) {
+                    k.retired = Some(retirement.clone());
+                }
+            }
             EventKind::RunRecorded { run } => self.costs.record(run),
             EventKind::UsageObserved { limit } => self.costs.observe(limit),
             EventKind::ReviewSubmitted { task, review } => self.reviews.entry(*task).or_default().push(review.clone()),

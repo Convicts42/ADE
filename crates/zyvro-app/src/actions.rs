@@ -62,6 +62,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Close, Some("IntentDialog > Input")),
         KeyBinding::new("escape", Close, Some("ReviewNote > Input")),
         KeyBinding::new("escape", Close, Some("ChecksForm > Input")),
+        KeyBinding::new("escape", Close, Some("KnowledgeView > Input")),
     ]);
 }
 

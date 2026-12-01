@@ -13,6 +13,7 @@ mod assets;
 mod checks_form;
 mod icons;
 mod intent;
+mod knowledge_view;
 mod overlays;
 mod palette;
 mod rail;

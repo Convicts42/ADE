@@ -7,8 +7,8 @@ use crate::actor::Actor;
 use crate::checks::{CheckRun, Checks};
 use crate::cost::{Run, UsageLimit, format_tokens};
 use crate::decision::{Decision, Resolution};
-use crate::ids::{DecisionId, IntentId, TaskId};
-use crate::knowledge::{Knowledge, ProjectMap};
+use crate::ids::{DecisionId, IntentId, KnowledgeId, TaskId};
+use crate::knowledge::{Knowledge, ProjectMap, Retirement};
 use crate::review::AgentReview;
 use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Stage, Task};
 
@@ -36,6 +36,19 @@ pub enum EventKind {
     DecisionRequested { decision: Decision },
     DecisionResolved { decision: DecisionId, resolution: Resolution },
     KnowledgeRecorded { entry: Knowledge },
+    /// Une entrée du savoir corrigée ; les champs absents ne changent pas.
+    KnowledgeRevised {
+        id: KnowledgeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tags: Option<Vec<String>>,
+        note: String,
+    },
+    /// Une entrée du savoir retirée : fausse ou devenue inutile.
+    KnowledgeRetired { id: KnowledgeId, retirement: Retirement },
     /// Un lancement d'agent terminé et ce qu'il a consommé (constaté par Zyvro).
     RunRecorded { run: Run },
     /// Une limite d'abonnement, telle qu'une CLI l'a rapportée.
@@ -120,6 +133,8 @@ impl EventKind {
                 format!("{decision} : « {} » ({})", resolution.label, resolution.by.label())
             }
             EventKind::KnowledgeRecorded { entry } => format!("Savoir {} : {}", entry.id, entry.title),
+            EventKind::KnowledgeRevised { id, note, .. } => format!("Savoir {id} corrigé : {note}"),
+            EventKind::KnowledgeRetired { id, retirement } => format!("Savoir {id} retiré : {}", retirement.reason),
             EventKind::RunRecorded { run } => format!(
                 "{} : {} jetons hors cache",
                 run.agent,

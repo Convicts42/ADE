@@ -163,6 +163,29 @@ réécrivent quand leur travail la rend fausse (`zyvro_project_map_update`, vers
 le dépôt de Zyvro : la première intention (sans carte) a coûté au manager 40 k jetons hors cache
 et 3 commandes d'exploration, la suivante (avec carte) 31 k et 2 commandes ciblées.
 
+**Le savoir du projet.** Les décisions de l'humain (ses réponses aux questions des agents, ou ce
+qu'il écrit lui-même), les conventions, les faits et les leçons. Il reste vrai avec le temps :
+
+- **Trouvé** : la recherche classe par pertinence (d'abord le nombre de mots de la requête
+  trouvés, puis où : titre, étiquettes, texte), sans tenir compte des accents, des pluriels ni des
+  mots vides ; une question en langage courant suffit. Avant, tous les mots devaient apparaître :
+  dans les journaux d'essai, 18 recherches d'agents sur 20 ne trouvaient rien.
+- **Donné d'office** : le manager, chaque session et le relecteur reçoivent avec leur consigne les
+  entrées qui s'appliquent à leur travail (celles qui partagent au moins deux termes avec lui, et
+  les décisions de l'humain qui en partagent un), six au plus.
+- **Tenu à jour** : une entrée fausse se corrige (`zyvro_knowledge_update`, avec ce qui change)
+  ou se retire (`zyvro_knowledge_retire`, avec la raison et son remplaçant) ; une entrée retirée
+  n'est plus proposée mais reste lisible. Une nouvelle entrée qui dit la même chose qu'une
+  autre est refusée, avec un renvoi vers l'existante. Chaque entrée garde la tâche où un agent l'a
+  apprise.
+- **À l'humain** : seul l'humain écrit une décision, et seul lui corrige ou retire ses décisions et
+  ce qu'il a écrit ; un agent qui les trouve fausses doit lui poser la question.
+
+Essayé sur le dépôt d'essai, sans aucune commande possible pour le manager : pour « ajouter à
+NOTES.md une ligne qui explique comment lancer les tests », il n'a fait que deux appels (écrire la
+carte, engager le plan), et son brief reprend ce que dit le savoir (tests par `npm test`, NOTES.md
+sur une seule ligne) : 27 k jetons et 34 s, contre 45 k et 62 s pour une intention comparable avant.
+
 ### Les outils : la même surface pour l'humain et les agents
 
 L'interface appelle les mêmes outils que les agents, avec les mêmes règles. Chaque outil a une
@@ -178,7 +201,8 @@ entrée typée dont le schéma JSON est publié aux agents.
 | `zyvro_decision_wait`     | tous                     | Attend la réponse (jusqu'à 10 min)                        |
 | `zyvro_decision_resolve`  | humain, Zyvro ; manager pour les permissions | Répond ; une réponse humaine à une question devient du savoir |
 | `zyvro_permission_request`| sessions (automatique)   | Outil de permission de Claude Code : la demande devient une décision |
-| `zyvro_knowledge_record` / `_search` | tous          | Enregistre et cherche dans le savoir du projet            |
+| `zyvro_knowledge_record` / `_search` | tous (décisions : humain) | Enregistre (doublons refusés) et cherche, par pertinence, dans le savoir du projet |
+| `zyvro_knowledge_update` / `_retire` | tous ; ce qui vient de l'humain : lui seul | Corrige ou retire une entrée du savoir |
 | `zyvro_costs`             | tous                     | Jetons consommés (jour, 7 et 30 jours, par tâche) et limites des abonnements |
 | `zyvro_review_submit`     | relecteur (jamais l'auteur) | Rend la relecture croisée demandée : verdict, résumé, points précis |
 | `zyvro_checks_set`        | humain, Zyvro sur ton accord | Commandes de vérification du projet (build, tests, format) |
@@ -236,7 +260,11 @@ agent à la main ; `zyvro-serve` fait de même sans interface.
 - **Agents** : ceux qui travaillent (manager, sessions, relecteurs ; jetons, cible, depuis quand),
   puis le journal du manager.
 - **Savoir** : la carte du projet en tête (version, auteur, dernier changement), puis les
-  décisions de l'humain, conventions, faits, leçons.
+  décisions de l'humain, conventions, faits, leçons, cherchés comme les agents les cherchent (les
+  plus pertinents d'abord). « Ajouter » écrit une entrée (son type, son titre, son texte, ses
+  étiquettes) ; chaque entrée se corrige ou se retire avec sa raison, et garde sa provenance
+  (décision, tâche) et ses corrections. Les entrées retirées sont masquées, affichables à la
+  demande. Pendant la saisie, les raccourcis à lettres se taisent.
 - Les **Réglages** disent aussi combien de travail terminé a été archivé.
 - **Réglages** : projet, serveur MCP, façon dont les agents sont lancés, et les vérifications du
   projet à modifier (un champ par commande ; Entrée enregistre, Échap quitte le champ ; « Proposer
