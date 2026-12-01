@@ -23,15 +23,23 @@ mod status_bar;
 mod theme;
 mod thread;
 mod title_bar;
+mod tray;
 mod ui;
 mod workspace;
 
 use gpui_kit::base::{Theme, ThemeAppearance};
 use gpui_kit::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
 use gpui_kit::{App, Bounds, Hsla, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size};
 use zyvro_engine::{AgentsConfig, Engine, McpServer, Orchestrator};
 
+use crate::tray::TrayEvent;
 use crate::workspace::Workspace;
+
+/// La première fermeture de la fenêtre explique que Zyvro continue.
+static TOLD_BACKGROUND: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     let root = std::env::args().nth(1).unwrap_or_else(|| ".".into());
@@ -60,10 +68,16 @@ fn main() {
         println!("humain   {}", mcp.grant(zyvro_core::Actor::Human));
     }
 
+    let name = engine.name();
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
         apply_base_theme(cx);
         actions::bind_keys(cx);
+        // L'icône de la zone de notification : sans elle, fermer la fenêtre quitte Zyvro.
+        let in_tray = tray::install(&format!("Zyvro · {name}"));
+        if cfg!(debug_assertions) {
+            println!("icône    {}", tray::handle().map_or_else(|| "refusée".to_owned(), |h| format!("{h:#x}")));
+        }
 
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         let options = WindowOptions {
@@ -79,7 +93,25 @@ fn main() {
             ..Default::default()
         };
 
-        gpui_kit::open_window(options, cx, |window, cx| {
+        let (window_handle, workspace) = gpui_kit::open_window(options, cx, |window, cx| {
+            if let Ok(raw) = raw_window_handle::HasWindowHandle::window_handle(window)
+                && let raw_window_handle::RawWindowHandle::Win32(w) = raw.as_raw()
+            {
+                tray::set_main_window(w.hwnd.get());
+            }
+            // Fermer la fenêtre la cache : les agents continuent, l'icône la rouvre.
+            if in_tray {
+                window.on_window_should_close(cx, |_, _| {
+                    tray::hide_main();
+                    if !TOLD_BACKGROUND.swap(true, Ordering::Relaxed) {
+                        tray::notify(
+                            "Zyvro continue en arrière-plan",
+                            "Les agents travaillent ; je te préviens quand une décision t’attend. Un clic sur l’icône rouvre Zyvro, le clic droit permet de quitter.",
+                        );
+                    }
+                    false
+                });
+            }
             let workspace = cx.new(|cx| Workspace::new(engine, mcp, agents, cx));
             let focus = workspace.read(cx).focus.clone();
             window.focus(&focus, cx);
@@ -87,6 +119,29 @@ fn main() {
         })
         .expect("ouverture de la fenêtre Zyvro");
         cx.activate(true);
+
+        // Les clics sur l'icône, relevés quatre fois par seconde.
+        if in_tray {
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(250)).await;
+                    while let Some(event) = tray::try_event() {
+                        let quit = event == TrayEvent::Quit;
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            workspace.update(cx, |ws, cx| match event {
+                                TrayEvent::Quit => ws.run(zyvro_core::Action::Quit, window, cx),
+                                TrayEvent::Open => ws.reopen(false, window, cx),
+                                TrayEvent::NotificationClicked => ws.reopen(true, window, cx),
+                            })
+                        });
+                        if quit {
+                            return;
+                        }
+                    }
+                }
+            })
+            .detach();
+        }
     });
 }
 

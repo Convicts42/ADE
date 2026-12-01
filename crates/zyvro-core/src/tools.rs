@@ -135,6 +135,10 @@ pub struct PlanCommit {
     /// L'intention découpée (« I-3 »).
     pub intent: String,
     pub tasks: Vec<PlannedTask>,
+    /// Tâches déjà lancées mais qu'aucune session n'a prises, que ce plan
+    /// remplace (« T-4 ») ; les tâches seulement proposées sont remplacées d'office.
+    #[serde(default)]
+    pub replaces: Vec<String>,
 }
 
 /// Lancer les tâches proposées d'une intention (réservé à l'humain).
@@ -496,7 +500,7 @@ pub fn catalog() -> Vec<ToolSpec> {
         ToolSpec {
             name: PLAN_COMMIT,
             title: "Proposer un plan",
-            description: "Réservé au manager. Propose le découpage d’une intention en tâches avec leurs dépendances, rôles, voies et budgets. L’humain lance le plan ; jusque-là, un nouveau plan remplace les tâches proposées. Sur une intention déjà lancée, les tâches s’ajoutent et sont proposées à leur tour.",
+            description: "Réservé au manager. Propose le découpage d’une intention en tâches avec leurs dépendances, rôles, voies et budgets. L’humain lance le plan ; jusque-là, un nouveau plan remplace les tâches proposées. Sur une intention déjà lancée, les tâches s’ajoutent et sont proposées à leur tour ; pour changer une tâche lancée qu’aucune session n’a encore prise, redonne-la et nomme-la dans replaces.",
             read_only: false,
             schema: schema::<PlanCommit>,
         },
@@ -808,8 +812,18 @@ fn plan_commit(state: &ProjectState, actor: &Actor, input: PlanCommit, now: u64)
     let intent_id: IntentId = parse_id(&input.intent)?;
     let intent = state.intents.get(&intent_id).ok_or_else(|| ToolError::NotFound(intent_id.to_string()))?;
     require(intent.status != IntentStatus::Dropped, format!("{intent_id} est abandonnée"))?;
-    // Le nouveau plan remplace les tâches encore proposées de cette intention.
-    let replaces: Vec<TaskId> = state.proposed_tasks(intent_id).iter().map(|t| t.id).collect();
+    // Le nouveau plan remplace les tâches encore proposées de cette intention,
+    // et celles, lancées mais pas commencées, qu'il nomme.
+    let mut replaces: Vec<TaskId> = state.proposed_tasks(intent_id).iter().map(|t| t.id).collect();
+    for named in &input.replaces {
+        let id: TaskId = parse_id(named)?;
+        let task = state.tasks.get(&id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
+        require(task.intent == intent_id, format!("{id} n’est pas une tâche de {intent_id}"))?;
+        require(task.untouched(), format!("{id} est déjà commencée : elle ne peut plus être remplacée"))?;
+        if !replaces.contains(&id) {
+            replaces.push(id);
+        }
+    }
     require(!input.tasks.is_empty(), "le plan ne contient aucune tâche")?;
     require(input.tasks.len() <= MAX_PLAN_TASKS, format!("au plus {MAX_PLAN_TASKS} tâches par plan"))?;
 
@@ -1533,6 +1547,16 @@ mod tests {
         assert_eq!(s.tasks[&TaskId(3)].stage, Stage::Ready);
         assert_eq!(s.tasks[&TaskId(4)].stage, Stage::Draft);
         assert_eq!(s.intents[&IntentId(1)].status, IntentStatus::Planned);
+        // Une tâche lancée qu'aucune session n'a prise se remplace en la nommant…
+        let revised = json!({ "intent": "I-1", "tasks": [task("a3"), task("c")], "replaces": ["T-3"] });
+        run(&mut s, Actor::Manager, PLAN_COMMIT, revised).unwrap();
+        assert!(!s.tasks.contains_key(&TaskId(3)) && !s.tasks.contains_key(&TaskId(4)));
+        assert_eq!(s.intents[&IntentId(1)].tasks, vec![TaskId(5), TaskId(6)]);
+        // … mais plus une fois commencée.
+        run(&mut s, Actor::Human, PLAN_LAUNCH, json!({ "intent": "I-1" })).unwrap();
+        run(&mut s, Actor::System, TASK_UPDATE, json!({ "task": "T-5", "stage": "running", "agent": "t-5" })).unwrap();
+        let late = json!({ "intent": "I-1", "tasks": [task("a4")], "replaces": ["T-5"] });
+        assert!(matches!(run(&mut s, Actor::Manager, PLAN_COMMIT, late), Err(ToolError::Invalid(_))));
     }
 
     #[test]

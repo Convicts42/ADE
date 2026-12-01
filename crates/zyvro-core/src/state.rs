@@ -140,9 +140,8 @@ impl ProjectState {
                 }
             }
             EventKind::PlanCommitted { intent, tasks, proposed, replaces } => {
-                // Seules des tâches encore proposées peuvent être remplacées.
-                let replaced: Vec<TaskId> =
-                    replaces.iter().copied().filter(|id| self.tasks.get(id).is_some_and(|t| t.stage == Stage::Draft)).collect();
+                // Seules des tâches pas encore commencées peuvent être remplacées.
+                let replaced: Vec<TaskId> = replaces.iter().copied().filter(|id| self.tasks.get(id).is_some_and(Task::untouched)).collect();
                 for id in &replaced {
                     self.tasks.remove(id);
                 }

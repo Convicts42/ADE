@@ -367,6 +367,16 @@ pub struct Task {
 }
 
 impl Task {
+    /// Pas encore commencée : proposée, ou lancée sans qu'aucune session l'ait
+    /// prise. Un nouveau plan peut encore la remplacer.
+    pub fn untouched(&self) -> bool {
+        match self.stage {
+            Stage::Draft => true,
+            Stage::Ready => self.agent.is_none() && self.spent == 0 && self.summary.is_none(),
+            _ => false,
+        }
+    }
+
     /// Ce que la session a fait, sinon ce qui se passe en ce moment.
     pub fn report(&self) -> Option<&str> {
         self.summary.as_deref().or(self.activity.as_deref())

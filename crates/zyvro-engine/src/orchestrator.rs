@@ -55,15 +55,21 @@ pub struct AgentsConfig {
     pub cross_review: bool,
     /// Une commande de vérification au plus (`ZYVRO_CHECK_TIMEOUT`, en minutes).
     pub check_timeout: std::time::Duration,
+    /// Emplacements de travail gardés d'une tâche à l'autre, avec leurs builds
+    /// (`ZYVRO_SLOTS` ; une de plus que de sessions, pour qu'une tâche en revue
+    /// n'empêche pas la suivante de partir).
+    pub slots: usize,
 }
 
 impl Default for AgentsConfig {
     fn default() -> Self {
         let env = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
+        let max_sessions = env("ZYVRO_MAX_SESSIONS").and_then(|v| v.parse().ok()).unwrap_or(2);
         Self {
             codex: env("ZYVRO_CODEX").unwrap_or_else(|| "codex".into()),
             claude: env("ZYVRO_CLAUDE").unwrap_or_else(|| "claude".into()),
-            max_sessions: env("ZYVRO_MAX_SESSIONS").and_then(|v| v.parse().ok()).unwrap_or(2),
+            max_sessions,
+            slots: env("ZYVRO_SLOTS").and_then(|v| v.parse().ok()).filter(|n: &usize| *n > 0).unwrap_or(max_sessions + 1),
             session_model: env("ZYVRO_SESSION_MODEL").unwrap_or_else(|| "sonnet".into()),
             enabled: env("ZYVRO_AGENTS").is_none_or(|v| v != "off"),
             cross_review: env("ZYVRO_REVIEW").is_none_or(|v| v != "off"),
@@ -284,6 +290,18 @@ impl Inner {
             ));
         }
         gate
+    }
+
+    /// L'emplacement de travail d'une tâche : le sien, ou un libre où elle
+    /// s'installe. Une erreur dit pourquoi ; « aucun » si tout est pris.
+    async fn workdir(&self, task: TaskId) -> Result<PathBuf, String> {
+        let alive = self.engine.read(alive_tasks);
+        let (root, slots) = (self.engine.root().to_path_buf(), self.config.slots);
+        exclude_data_dir(&root).await;
+        tokio::task::spawn_blocking(move || git::take_slot(&root, task, slots, &|t| alive.contains(&t)))
+            .await
+            .map_err(|e| e.to_string())?
+            .and_then(|dir| dir.ok_or_else(|| format!("les {slots} emplacements de travail sont pris")))
     }
 
     /// Ce que Zyvro a fait seul : dans le fil « Atelier ».
@@ -855,7 +873,7 @@ impl Inner {
         };
         let run = match head {
             None => None,
-            Some(commit) => Some(match prepare_worktree(&root, task.id).await {
+            Some(commit) => Some(match self.workdir(task.id).await {
                 Ok(dir) => {
                     let log = log_path(&root, &format!("checks-{}", task.id)).with_extension("log");
                     // Les crates touchées par la branche, d'après ses manifestes.
@@ -881,7 +899,7 @@ impl Inner {
                             command: (*cmd).to_owned(),
                             status: zyvro_core::checks::CheckStatus::Failed,
                             duration_ms: 0,
-                            output: format!("le worktree n’a pas pu être préparé : {e}"),
+                            output: format!("l’emplacement de travail n’a pas pu être préparé : {e}"),
                         })
                         .collect(),
                     at: now_ms(),
@@ -932,8 +950,11 @@ impl Inner {
         let started_at = now_ms();
         let name = reviewer_name(task.id);
         let root = self.engine.root().to_path_buf();
-        let worktree = git::worktree_dir(&root, task.id);
-        let workdir = if worktree.exists() { worktree } else { root.clone() };
+        let found = {
+            let (root, id) = (root.clone(), task.id);
+            tokio::task::spawn_blocking(move || git::task_dir(&root, id)).await.ok().flatten()
+        };
+        let workdir = found.unwrap_or_else(|| root.clone());
         let diff = {
             let root = root.clone();
             let id = task.id;
@@ -1309,14 +1330,30 @@ impl Inner {
             }
             let busy: HashSet<TaskId> = book.sessions.keys().copied().chain(book.held_tasks.iter().copied()).collect();
             drop(book);
-            self.engine.read(|s| {
-                s.tasks
-                    .values()
-                    .filter(|t| !busy.contains(&t.id) && startable(s, t))
-                    .take(free)
-                    .cloned()
-                    .collect()
-            })
+            let ready: Vec<Task> = self.engine.read(|s| s.tasks.values().filter(|t| !busy.contains(&t.id) && startable(s, t)).cloned().collect());
+            if ready.is_empty() {
+                return;
+            }
+            // Les tâches qui ont déjà leur emplacement d'abord (elles reprennent),
+            // puis autant de nouvelles qu'il reste d'emplacements libres.
+            let root = self.engine.root().to_path_buf();
+            let alive = self.engine.read(alive_tasks);
+            let holding: HashSet<TaskId> = git::slots(&root).into_iter().filter_map(|(_, _, t)| t).filter(|t| alive.contains(t)).collect();
+            let mut open = self.config.slots.saturating_sub(holding.len());
+            let mut ready = ready;
+            ready.sort_by_key(|t| (!holding.contains(&t.id), t.id));
+            ready
+                .into_iter()
+                .filter(|t| {
+                    if holding.contains(&t.id) || git::worktree_dir(&root, t.id).join(".git").exists() {
+                        return true;
+                    }
+                    let room = open > 0;
+                    open = open.saturating_sub(1);
+                    room
+                })
+                .take(free)
+                .collect()
         };
         if candidates.is_empty() || !self.claude_allows_sessions() {
             return;
@@ -1469,10 +1506,10 @@ impl Inner {
             this.engine.poke();
         };
 
-        let workdir = match prepare_worktree(&root, task.id).await {
+        let workdir = match self.workdir(task.id).await {
             Ok(dir) => dir,
             Err(e) => {
-                self.fail_task(&task, &format!("Le worktree n’a pas pu être créé : {e}"), None);
+                self.fail_task(&task, &format!("L’emplacement de travail n’a pas pu être préparé : {e}"), None);
                 finish(&self);
                 return;
             }
@@ -2224,7 +2261,7 @@ Tu ne codes pas et tu ne modifies aucun fichier. Pour lire le dépôt, sers-toi 
 3. Le savoir du projet qui semble s’appliquer est donné plus bas : respecte les décisions de l’humain, reprends les conventions dans les briefs. Cherche (zyvro_knowledge_search) seulement ce qui manque.
 4. S’il faut du travail, propose le plan avec zyvro_plan_commit : des tâches petites et vérifiables (une session chacune), un brief précis (quoi, où, limites, comment vérifier), un rôle, des dépendances seulement quand elles sont réelles. \
 Budget en jetons entiers : une session coûte déjà environ 50000 jetons au démarrage, compte donc 150000 à 400000 pour une petite tâche, jusqu’à 1000000 pour une grosse. \
-L’humain lance le plan lui-même. Tant qu’il ne l’a pas lancé, un nouveau plan remplace toutes les tâches proposées : redonne alors toutes celles que tu veux garder. Sur une intention déjà lancée, ne propose que les tâches à ajouter.
+L’humain lance le plan lui-même. Tant qu’il ne l’a pas lancé, un nouveau plan remplace toutes les tâches proposées : redonne alors toutes celles que tu veux garder. Sur une intention déjà lancée, ne propose que les tâches à ajouter ; pour changer une tâche lancée qu’aucune session n’a encore prise (« Prête » plus bas), redonne-la modifiée et nomme-la dans replaces, plutôt que d’en ajouter une deuxième qui ferait le même travail.
 5. Si un choix revient vraiment à l’humain et bloque, pose-lui la question avec zyvro_ask_human (intent \"{id}\", au moins deux réponses, une recommandée), puis termine ton tour sans attendre : sa réponse arrivera dans le fil et tu seras relancé. Tes questions restées sans réponse sont closes quand l’humain écrit : s’il n’y a pas répondu dans le fil et qu’elles bloquent encore, repose-les. Une simple précision se demande dans ton message final.
 6. N’appelle ni zyvro_task_update ni zyvro_intent_message. Ton dernier message est ta réponse dans le fil : court, en français, au tutoiement ; dis ce que tu proposes ou réponds, sans recopier le plan (l’humain le voit).
 
@@ -2287,7 +2324,7 @@ fn session_rules(task: &Task, checks: &Checks, map: Option<&ProjectMap>, knowled
         )
     };
     format!(
-        "Tu es une session de travail de Zyvro, sur la tâche {id}. Tu travailles dans un worktree Git dédié, sur la branche zyvro/{id} : ne touche à rien en dehors de ce dossier.
+        "Tu es une session de travail de Zyvro, sur la tâche {id}. Tu travailles dans un emplacement de travail Git, sur la branche zyvro/{id} : ne touche à rien en dehors de ce dossier. Les builds des tâches précédentes y sont gardés (target/, node_modules/…) : ne recompile pas tout, seul ce qui change sera reconstruit.
 Rends compte avec l’outil zyvro_task_update (task: \"{id}\") : une ligne d’activité quand tu changes d’étape de travail ; {gates}.
 Le savoir du projet qui semble s’appliquer à ta tâche est plus bas ; les décisions de l’humain s’imposent. Avant de redécouvrir autre chose, cherche (zyvro_knowledge_search). Enregistre ce qui servira aux suivants (zyvro_knowledge_record), court et vérifiable ; la structure du dépôt et les commandes vont dans la carte, pas dans le savoir. Si une entrée est fausse ou incomplète, corrige-la (zyvro_knowledge_update) ou retire-la (zyvro_knowledge_retire) plutôt que d’en ajouter une autre.
 Ne sollicite l’humain (zyvro_ask_human) que si une décision lui revient vraiment ; sinon décide et avance.
@@ -2454,33 +2491,14 @@ async fn run_agent(
     outcome
 }
 
-/// Prépare le worktree de la tâche (`.zyvro/worktrees/T-n`, branche `zyvro/T-n`).
-async fn prepare_worktree(root: &Path, task: TaskId) -> std::io::Result<PathBuf> {
-    let dir = root.join(DATA_DIR).join("worktrees").join(task.to_string());
-    if dir.join(".git").exists() {
-        return Ok(dir);
-    }
-    exclude_data_dir(root).await;
-    let branch = format!("zyvro/{task}");
-    let git = |args: Vec<String>| {
-        let mut cmd = Command::new("git");
-        cmd.arg("-C").arg(root).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000);
-        cmd
-    };
-    let path = dir.display().to_string();
-    let created = git(vec!["worktree".into(), "add".into(), "-b".into(), branch.clone(), path.clone(), "HEAD".into()]).output().await?;
-    if created.status.success() {
-        return Ok(dir);
-    }
-    // La branche existe déjà (essai précédent) : on la reprend.
-    let reused = git(vec!["worktree".into(), "add".into(), path, branch]).output().await?;
-    if reused.status.success() {
-        Ok(dir)
-    } else {
-        Err(std::io::Error::other(String::from_utf8_lossy(&reused.stderr).trim().to_owned()))
-    }
+/// Les tâches encore en vie : pas fusionnées, d'une intention pas abandonnée.
+/// Leur emplacement de travail leur reste.
+fn alive_tasks(s: &ProjectState) -> HashSet<TaskId> {
+    s.tasks
+        .values()
+        .filter(|t| t.stage != Stage::Merged && s.intents.get(&t.intent).is_none_or(|i| i.status != IntentStatus::Dropped))
+        .map(|t| t.id)
+        .collect()
 }
 
 /// `.zyvro/` (journal, worktrees, journaux d'agents) n'a rien à faire dans

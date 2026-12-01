@@ -34,7 +34,7 @@ impl Workspace {
             ("Serveur MCP", self.mcp.url()),
         ];
         let sessions = if self.agents.sessions_possible() {
-            format!("{} au plus en même temps · modèle {} · un worktree Git par tâche", config.max_sessions, config.session_model)
+            format!("{} au plus en même temps · modèle {}", config.max_sessions, config.session_model)
         } else {
             "désactivées : ce dossier n’est pas un dépôt Git (chaque session travaille dans son worktree)".to_owned()
         };
@@ -42,6 +42,13 @@ impl Workspace {
             ("Lancements", if self.agents.paused() { "suspendus".to_owned() } else { "actifs".to_owned() }),
             ("Manager", format!("{} exec · lecture seule · outils Zyvro approuvés d’avance", config.codex)),
             ("Sessions", sessions),
+            (
+                "Emplacements",
+                format!(
+                    "{} worktrees gardés d’une tâche à l’autre avec leurs builds (.zyvro\\worktrees\\slot-1…) : seul ce qui change est recompilé · ZYVRO_SLOTS",
+                    config.slots
+                ),
+            ),
             (
                 "Relecture croisée",
                 if config.cross_review {
@@ -73,7 +80,7 @@ impl Workspace {
                 div()
                     .text_size(u(12.))
                     .text_color(theme::text_tertiary())
-                    .child("Variables d’environnement : ZYVRO_MAX_SESSIONS, ZYVRO_SESSION_MODEL, ZYVRO_AGENTS=off, ZYVRO_REVIEW=off, ZYVRO_CHECK_TIMEOUT (minutes), ZYVRO_CODEX, ZYVRO_CLAUDE."),
+                    .child("Variables d’environnement : ZYVRO_MAX_SESSIONS, ZYVRO_SLOTS, ZYVRO_SESSION_MODEL, ZYVRO_AGENTS=off, ZYVRO_REVIEW=off, ZYVRO_CHECK_TIMEOUT (minutes), ZYVRO_CODEX, ZYVRO_CLAUDE."),
             )
             .into_any_element()
     }

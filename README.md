@@ -18,6 +18,11 @@ Sans argument, Zyvro ouvre le dossier courant. Il range son journal dans `<proje
 (exclu de Git dès l'ouverture). Il faut `codex` (manager) et `claude` (sessions) dans le PATH,
 connectés à leurs comptes.
 
+**Fermer la fenêtre ne quitte pas Zyvro** : elle se cache, les agents continuent, et l'icône de
+Zyvro reste dans la zone de notification (un Z bleu, avec une pastille ambre quand une décision
+t'attend ; son infobulle dit combien). Un clic la rouvre ; son clic droit propose « Quitter
+Zyvro », comme le menu de l'app, et quitter arrête les agents.
+
 Sur un gros dépôt existant, par exemple un moteur de jeu en workspace Rust, une session à la fois
 et des vérifications plus longues pour commencer :
 
@@ -48,25 +53,26 @@ tu tranches ; le reste suit les **réglages du projet** au lieu de te poser des 
    lui écrire à tout moment (`zyvro_intent_message`) ; sur une intention lancée, il propose les
    tâches à ajouter, que tu lances à leur tour.
 4. **Les sessions** (Claude Code) prennent les tâches lancées dont les dépendances sont
-   satisfaites, chacune dans son worktree Git (`.zyvro/worktrees/T-n`, branche `zyvro/T-n`).
+   satisfaites, chacune sur sa branche `zyvro/T-n`, dans un **emplacement de travail** (voir
+   plus bas).
    Elles rendent compte par les outils Zyvro, enregistrent ce qu'elles apprennent dans le savoir,
    committent sur leur branche puis passent la tâche en revue avec un compte rendu. Une question
    qui te revient, ou une commande hors de ce qui leur est accordé, t'arrive dans le fil de
    l'intention ; la session attend ta réponse (jusqu'à 24 h).
 5. **Zyvro vérifie** : il lance lui-même les commandes du projet (build, tests, format) sur le
-   dernier commit de la branche, dans le worktree de la tâche, une à la fois, 30 minutes au plus
-   chacune. Si le worktree a des modifications non commitées ou si une vérification échoue, la
+   dernier commit de la branche, dans l'emplacement de la tâche, une à la fois, 30 minutes au plus
+   chacune. Si l'emplacement a des modifications non commitées ou si une vérification échoue, la
    session reprend avec la fin de la sortie ; au second échec, c'est à toi de trancher. La sortie
    complète est dans `.zyvro/logs/checks-T-n-….log`.
 6. **Un second agent relit** : un relecteur Codex (un autre modèle que la session, sur ton forfait
-   ChatGPT, en lecture seule dans le worktree) reçoit le brief, le compte rendu et le diff, puis
+   ChatGPT, en lecture seule dans l'emplacement de la tâche) reçoit le brief, le compte rendu et le diff, puis
    rend son verdict avec `zyvro_review_submit`. S'il trouve de vrais problèmes, la session reprend
    avec ses remarques (fichier, ligne, gravité) sans te déranger. Après deux tours sans accord,
    c'est à toi de trancher.
 7. **Zyvro fusionne les tâches vertes** : vérifications passées et relecture approuvée, la branche
    est fusionnée dans la branche courante du projet (`--no-ff`, un commit « Fusionne T-n : … »), la
-   branche principale est vérifiée (« Après fusion », plus bas), puis le worktree et la branche sont
-   supprimés. Il ne fusionne que dans une branche propre. Un premier conflit est confié d'office à
+   branche principale est vérifiée (« Après fusion », plus bas), puis la branche est supprimée et
+   l'emplacement libéré, avec ses builds, pour la tâche suivante. Il ne fusionne que dans une branche propre. Un premier conflit est confié d'office à
    la session, qui intègre la branche principale ; au second, c'est à toi. Sans relecture (coupée,
    ou Codex en pause), ou si tu coupes la fusion automatique dans les Réglages
    (`zyvro_policy_set`), la tâche t'attend dans une « Revue à faire » : son compte rendu, l'ampleur
@@ -122,7 +128,22 @@ Essayé sur le dépôt d'essai : une fusion qui passe (vérification réussie, b
 une branche qui réussit ses propres tests mais casse la branche principale une fois fusionnée :
 décision, annulation (`main` repasse), tâche de nouveau prête sur sa branche.
 
-Accordé d'office aux sessions : les modifications de fichiers dans leur worktree, Git en lecture,
+**Les emplacements de travail** : des worktrees gardés d'une tâche à l'autre
+(`.zyvro/worktrees/slot-1`, `slot-2`…, une de plus que de sessions ; `ZYVRO_SLOTS`). Une nouvelle
+tâche s'installe dans un emplacement libre, remis propre et placé sur la branche principale à
+jour, mais qui garde ce que Git ignore : `target/`, `node_modules/`. Le chemin ne change pas, ce
+que Cargo exige pour réutiliser ses builds incrémentaux : seul ce que la tâche change est
+recompilé. Une tâche garde son emplacement jusqu'à sa fusion (sa session y reprend sa
+conversation) ; il est libéré par la fusion ou l'abandon de l'intention. Quand tous sont pris, les
+tâches suivantes attendent. Chaque emplacement garde ses builds sur le disque : sur un gros
+workspace Rust, compte la taille d'un `target/` de développement par emplacement.
+
+Mesuré avec `cargo run --release -p zyvro-engine --example slot_bench -- <dossier vide>` (un
+workspace généré : une grosse crate, une petite qui en dépend ; deux tâches qui ne touchent que la
+petite ; sans sccache) : la seconde tâche build en 0,4 s dans le même emplacement, contre 5,0 s
+dans un worktree neuf comme avant, qui recompile tout.
+
+Accordé d'office aux sessions : les modifications de fichiers dans leur emplacement, Git en lecture,
 en commit et en fusion, les outils Zyvro, les vérifications du projet et les commandes autorisées
 dans les Réglages. « Pour la session » accorde un outil pour toute la tâche ; « Toujours dans ce
 projet (T) » ajoute le début de la commande (« cargo clippy », « npm run ») aux réglages, et plus
@@ -254,7 +275,7 @@ entrée typée dont le schéma JSON est publié aux agents.
 | `zyvro_intent_submit`     | humain, manager          | Donne une intention, premier message de son fil           |
 | `zyvro_intent_message`    | humain, manager          | Écrit dans le fil ; un message de l'humain est remis au manager |
 | `zyvro_intent_update`     | humain, manager, Zyvro   | Clôt, abandonne ou rouvre une intention                   |
-| `zyvro_plan_commit`       | manager                  | Propose un plan (dépendances, rôles, budgets ; cycles et budgets écrits en milliers refusés) ; remplace les tâches pas encore lancées |
+| `zyvro_plan_commit`       | manager                  | Propose un plan (dépendances, rôles, budgets ; cycles et budgets écrits en milliers refusés) ; remplace les tâches proposées, et celles qu'il nomme (`replaces`) tant qu'aucune session ne les a prises |
 | `zyvro_plan_launch`       | humain, Zyvro sur ta réponse | Lance les tâches proposées d'une intention            |
 | `zyvro_policy_set`        | humain                   | Réglages : fusion automatique, seuil d'usage, commandes autorisées |
 | `zyvro_task_update`       | agents, manager, humain  | Étape, barrières, consommation, activité, exception       |
@@ -300,11 +321,12 @@ La RAM se joue donc sur les sessions. Ce qui la tient :
 
 ## Réglages
 
-Variables d'environnement : `ZYVRO_MAX_SESSIONS` (2), `ZYVRO_SESSION_MODEL` (`sonnet`),
+Variables d'environnement : `ZYVRO_MAX_SESSIONS` (2), `ZYVRO_SLOTS` (emplacements de travail,
+une de plus que de sessions), `ZYVRO_SESSION_MODEL` (`sonnet`),
 `ZYVRO_AGENTS=off` (aucun lancement au démarrage), `ZYVRO_REVIEW=off` (pas de relecture croisée :
 tu relis seul), `ZYVRO_CHECK_TIMEOUT` (minutes par commande de vérification, 30),
 `ZYVRO_CODEX`, `ZYVRO_CLAUDE` (chemins des CLI). La palette propose aussi « Suspendre ou reprendre les agents ». Sans dépôt Git, les
-sessions sont désactivées (chaque session a besoin de son worktree) ; le manager fonctionne.
+sessions sont désactivées (chaque session a besoin de son emplacement) ; le manager fonctionne.
 
 En build de debug, `zyvro` affiche au démarrage l'URL MCP et des jetons (manager, agent, humain),
 pour brancher un agent à la main ; `zyvro-serve` fait de même sans interface, et avec `--agents`
@@ -331,6 +353,14 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
   quitte le champ) ; une suite sur une intention terminée rouvre la discussion. Un clic sur une
   tâche ouvre sa revue : compte rendu, brief, vérifications, tours de relecture, diff (Échap
   revient au fil). Les touches affichées répondent à la première décision ouverte du fil.
+- **Les notifications** : quand la fenêtre n'est pas sous tes yeux (cachée, ou une autre
+  application au premier plan), Zyvro te prévient par une notification Windows de ce qui vient
+  d'arriver pour toi — une décision ouverte (plan à lancer, question, livraison, permission…) ou
+  une réponse du manager. Une décision que Zyvro tranche seul dans la foulée n'est pas signalée ;
+  une réponse et une décision du même fil n'en font qu'une ; plusieurs à la fois, une seule
+  notification. Un clic dessus ouvre Zyvro sur le fil concerné. « Ne pas déranger » (barre
+  d'état, palette) les tait. Elles passent par l'icône de la zone de notification : rien à
+  installer, rien de plus qui tourne.
 - **L'Atelier** : les agents au travail (manager, sessions, relecteurs ; jetons, depuis quand), les
   décisions qui ne relèvent d'aucune intention, et ce que Zyvro a fait seul (vérifications
   adoptées, pause d'un abonnement, fusion annulée…).

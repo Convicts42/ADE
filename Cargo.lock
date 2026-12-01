@@ -7407,7 +7407,9 @@ name = "zyvro"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "raw-window-handle",
  "serde_json",
+ "windows-sys 0.61.2",
  "zyvro-core",
  "zyvro-engine",
 ]

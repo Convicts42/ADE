@@ -3,6 +3,7 @@
 //! L'interface n'est qu'une passerelle : elle lit l'état du moteur et agit par
 //! les mêmes outils que les agents, en tant qu'humain.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,9 +34,23 @@ pub struct Toast {
     pub text: String,
 }
 
+/// Ce qui a déjà été signalé à l'humain.
+#[derive(Default)]
+struct Attention {
+    decisions: HashSet<DecisionId>,
+    /// Réponses du manager déjà vues, par intention.
+    replies: HashMap<IntentId, usize>,
+}
+
+/// Ce qui vient d'arriver pour l'humain.
+enum Signal {
+    Decision(DecisionId),
+    Reply(IntentId),
+}
+
 /// Ce que montre la zone principale : le fil d'une intention, une nouvelle
 /// intention à écrire, ou un espace (Atelier, Projet, Coûts, Réglages).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum View {
     Intent(IntentId),
     NewIntent,
@@ -68,6 +83,12 @@ pub struct Workspace {
     /// L'écran Savoir : recherche, ajout, correction, retrait.
     pub(crate) knowledge_view: Option<crate::knowledge_view::KnowledgeView>,
     toast_seq: u64,
+    /// La fenêtre a le clavier : pas de notification Windows pour ce qu'on voit déjà.
+    window_active: bool,
+    /// Ce qui a déjà été signalé (décisions, réponses du manager) ; `None` avant le premier relevé.
+    attention: Option<Attention>,
+    /// Où mène un clic sur la dernière notification.
+    last_notified: Option<View>,
     /// Alt pressé seul, sans autre touche : au relâchement, le menu s'ouvre.
     alt_armed: bool,
     me: Human,
@@ -119,6 +140,9 @@ impl Workspace {
             checks_form: None,
             knowledge_view: None,
             toast_seq: 0,
+            window_active: true,
+            attention: None,
+            last_notified: None,
             alt_armed: false,
             me,
         };
@@ -206,6 +230,109 @@ impl Workspace {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.snapshot = self.build_snapshot();
+        self.watch_attention(cx);
+        cx.notify();
+    }
+
+    /// Relève ce qui vient d'arriver pour l'humain — une décision ouverte, une
+    /// réponse du manager — et le signale par une notification Windows quand
+    /// la fenêtre n'est pas sous ses yeux. Une décision que Zyvro tranche seul
+    /// dans la foulée n'est pas signalée. « Ne pas déranger » les tait toutes.
+    fn watch_attention(&mut self, cx: &mut Context<Self>) {
+        let (open, replies) = self.engine.read(|s| {
+            let open: Vec<DecisionId> = s.open_decisions().map(|d| d.id).collect();
+            let replies: Vec<(IntentId, usize)> =
+                s.intents.values().map(|i| (i.id, i.messages.iter().filter(|m| m.from == Actor::Manager).count())).collect();
+            (open, replies)
+        });
+        let agents = self.snapshot.agents_active;
+        let tooltip = match (open.len(), agents) {
+            (0, 0) => format!("Zyvro · {}", self.engine.name()),
+            (0, n) => format!("Zyvro · {} · {n} agent{} au travail", self.engine.name(), if n > 1 { "s" } else { "" }),
+            (1, _) => format!("Zyvro · {} · une décision t’attend", self.engine.name()),
+            (n, _) => format!("Zyvro · {} · {n} décisions t’attendent", self.engine.name()),
+        };
+        crate::tray::set_status(&tooltip, !open.is_empty());
+
+        let first = self.attention.is_none();
+        let seen = self.attention.get_or_insert_with(Attention::default);
+        let mut fresh = Vec::new();
+        for id in open {
+            if seen.decisions.insert(id) && !first {
+                fresh.push(Signal::Decision(id));
+            }
+        }
+        for (intent, count) in replies {
+            let before = seen.replies.insert(intent, count).unwrap_or(0);
+            if count > before && !first {
+                fresh.push(Signal::Reply(intent));
+            }
+        }
+        if fresh.is_empty() || self.dnd || self.in_sight() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(1500)).await;
+            this.update(cx, |ws, _| ws.signal(fresh)).ok();
+        })
+        .detach();
+    }
+
+    /// La fenêtre est visible et a le clavier.
+    fn in_sight(&self) -> bool {
+        self.window_active && !crate::tray::hidden()
+    }
+
+    fn signal(&mut self, fresh: Vec<Signal>) {
+        if self.dnd || self.in_sight() {
+            return;
+        }
+        let mut items: Vec<(View, String, String)> = self.engine.read(|s| {
+            fresh
+                .iter()
+                .filter_map(|signal| match signal {
+                    Signal::Decision(id) => {
+                        let d = s.decisions.get(id).filter(|d| d.is_open())?;
+                        let intent = s.intent_of(d);
+                        let place = intent.and_then(|i| s.intents.get(&i)).map_or_else(|| "Atelier".to_owned(), |i| i.title());
+                        let view = intent.map_or(View::Screen(Destination::Atelier), View::Intent);
+                        Some((view, format!("{} · {place}", d.kind.label()), d.title.clone()))
+                    }
+                    Signal::Reply(id) => {
+                        let intent = s.intents.get(id)?;
+                        let said = intent.messages.iter().rev().find(|m| m.from == Actor::Manager)?;
+                        Some((View::Intent(*id), format!("Le manager a répondu · {}", intent.title()), said.text.replace("**", "")))
+                    }
+                })
+                .collect()
+        });
+        // Une décision et une réponse dans le même fil : la décision suffit.
+        let decided: HashSet<View> = items.iter().filter(|(_, title, _)| !title.starts_with("Le manager a répondu")).map(|(v, ..)| *v).collect();
+        items.retain(|(view, title, _)| !(title.starts_with("Le manager a répondu") && decided.contains(view)));
+        let Some(first) = items.first().cloned() else { return };
+        let (title, text) = if items.len() == 1 {
+            (first.1, first.2)
+        } else {
+            let list: Vec<&str> = items.iter().take(3).map(|(_, t, _)| t.as_str()).collect();
+            (format!("Zyvro · {} choses t’attendent", items.len()), list.join(" · "))
+        };
+        self.last_notified = Some(first.0);
+        if cfg!(debug_assertions) {
+            println!("notification  {title} — {text}");
+        }
+        crate::tray::notify(&title, &text);
+    }
+
+    /// La fenêtre revient (icône ou notification) : après un clic sur une
+    /// notification, elle s'ouvre sur ce qu'elle annonçait.
+    pub(crate) fn reopen(&mut self, from_notification: bool, window: &mut Window, cx: &mut Context<Self>) {
+        crate::tray::show_main();
+        if from_notification && let Some(view) = self.last_notified.take() {
+            match view {
+                View::Intent(id) => self.select_intent(id, window, cx),
+                other => self.set_view(other, window, cx),
+            }
+        }
         cx.notify();
     }
 
@@ -283,6 +410,7 @@ impl Workspace {
             Action::Minimize => window.minimize_window(),
             Action::Quit => {
                 self.agents.stop_all();
+                crate::tray::remove();
                 cx.quit();
             }
         }
@@ -405,6 +533,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window_active = window.is_window_active();
         // Pendant qu'on écrit un retour, « g » puis « n » sont des lettres, pas
         // un raccourci : « page » ne doit pas ouvrir le Projet.
         self.ensure_composer(window, cx);

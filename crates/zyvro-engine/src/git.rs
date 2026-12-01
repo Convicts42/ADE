@@ -1,9 +1,16 @@
 //! Git, côté moteur : le diff d'une tâche, sa fusion, le nettoyage.
 //!
-//! Chaque tâche travaille sur sa branche `zyvro/T-n`, dans son worktree
-//! `.zyvro/worktrees/T-n`. La revue montre le diff de cette branche depuis son
-//! point de départ ; la fusion se fait dans la branche courante du projet,
-//! seulement si elle est propre, et s'annule entièrement en cas de conflit.
+//! Chaque tâche travaille sur sa branche `zyvro/T-n`, dans un **emplacement**
+//! de travail : un worktree gardé d'une tâche à l'autre
+//! (`.zyvro/worktrees/slot-1`…), avec ce que Git ignore (`target/`,
+//! `node_modules/`). Une nouvelle tâche s'y installe sur la branche principale à
+//! jour et ne recompile que ce qui a changé ; le chemin ne change pas, ce que
+//! Cargo exige pour réutiliser ses builds incrémentaux. La tâche garde son
+//! emplacement jusqu'à sa fusion (sa session y reprend sa conversation).
+//!
+//! La revue montre le diff de la branche depuis son point de départ ; la fusion
+//! se fait dans la branche courante du projet, seulement si elle est propre, et
+//! s'annule entièrement en cas de conflit.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -17,8 +24,88 @@ pub fn task_branch(task: TaskId) -> String {
     format!("zyvro/{task}")
 }
 
+/// L'ancien worktree d'une tâche (`.zyvro/worktrees/T-n`), d'avant les emplacements.
 pub fn worktree_dir(root: &Path, task: TaskId) -> PathBuf {
     root.join(DATA_DIR).join("worktrees").join(task.to_string())
+}
+
+const SLOT_PREFIX: &str = "slot-";
+
+/// L'emplacement de travail n° `n`.
+pub fn slot_dir(root: &Path, n: usize) -> PathBuf {
+    root.join(DATA_DIR).join("worktrees").join(format!("{SLOT_PREFIX}{n}"))
+}
+
+/// Les emplacements qui existent, dans l'ordre, et la tâche dont chacun porte
+/// la branche (aucune s'il est détaché).
+pub fn slots(root: &Path) -> Vec<(usize, PathBuf, Option<TaskId>)> {
+    let Ok(text) = git_text(root, &["worktree", "list", "--porcelain"]) else { return Vec::new() };
+    let mut found = Vec::new();
+    for block in text.split("\n\n") {
+        let path = block.lines().find_map(|l| l.strip_prefix("worktree ")).map(PathBuf::from);
+        let branch = block.lines().find_map(|l| l.strip_prefix("branch refs/heads/"));
+        let Some(path) = path else { continue };
+        let in_zyvro = path.parent().and_then(|p| p.file_name()).is_some_and(|f| f == "worktrees");
+        let number = path.file_name().and_then(|f| f.to_str()).and_then(|f| f.strip_prefix(SLOT_PREFIX)).and_then(|n| n.parse().ok());
+        let Some(n) = number.filter(|_| in_zyvro) else { continue };
+        let task = branch.and_then(|b| b.strip_prefix("zyvro/")).and_then(|t| t.parse().ok());
+        found.push((n, slot_dir(root, n), task));
+    }
+    found.sort_by_key(|(n, ..)| *n);
+    found
+}
+
+/// Où travaille une tâche : son ancien worktree, ou l'emplacement qui porte sa branche.
+pub fn task_dir(root: &Path, task: TaskId) -> Option<PathBuf> {
+    let legacy = worktree_dir(root, task);
+    if legacy.join(".git").exists() {
+        return Some(legacy);
+    }
+    slots(root).into_iter().find(|(_, _, t)| *t == Some(task)).map(|(_, dir, _)| dir)
+}
+
+/// Installe une tâche dans un emplacement : le sien si elle en a déjà un, sinon
+/// le premier libre parmi `count` (jamais créé, détaché, ou qui porte une tâche
+/// qui n'est plus en vie : fusionnée, abandonnée). L'emplacement est remis
+/// propre — fichiers suivis et non suivis — mais garde ce que Git ignore.
+/// `Ok(None)` : tous les emplacements sont pris.
+pub fn take_slot(root: &Path, task: TaskId, count: usize, alive: &dyn Fn(TaskId) -> bool) -> Result<Option<PathBuf>, String> {
+    if let Some(dir) = task_dir(root, task) {
+        return Ok(Some(dir));
+    }
+    let taken = slots(root);
+    let free = (1..=count.max(1)).find(|n| match taken.iter().find(|(m, ..)| m == n) {
+        None => true,
+        Some((_, _, holder)) => holder.is_none_or(|t| !alive(t)),
+    });
+    let Some(n) = free else { return Ok(None) };
+    let dir = slot_dir(root, n);
+    let base = git_text(root, &["rev-parse", "HEAD"])?.trim().to_owned();
+    let branch = task_branch(task);
+    if !taken.iter().any(|(m, ..)| *m == n) {
+        let _ = git(root, &["worktree", "prune"]);
+        // Un dossier resté là sans être un worktree (effacé à la main de Git) : Git
+        // ne peut pas l'occuper.
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+        }
+        let path = dir.display().to_string();
+        if branch_exists(root, &branch) {
+            git_text(root, &["worktree", "add", &path, &branch])?;
+        } else {
+            git_text(root, &["worktree", "add", "-b", &branch, &path, &base])?;
+        }
+        return Ok(Some(dir));
+    }
+    // Ce que la tâche précédente a laissé part ; ce que Git ignore reste.
+    git_text(&dir, &["reset", "--hard", "--quiet"])?;
+    git_text(&dir, &["clean", "-fdq"])?;
+    if branch_exists(root, &branch) {
+        git_text(&dir, &["switch", "--quiet", &branch])?;
+    } else {
+        git_text(&dir, &["switch", "--quiet", "-c", &branch, &base])?;
+    }
+    Ok(Some(dir))
 }
 
 fn git(root: &Path, args: &[&str]) -> std::io::Result<Output> {
@@ -166,11 +253,15 @@ pub fn revert_merge(root: &Path, commit: &str, message: &str) -> Result<String, 
     git_text(root, &["rev-parse", "--short", "HEAD"]).map(|s| s.trim().to_owned())
 }
 
-/// Après la fusion : retire le worktree et la branche de la tâche.
+/// Après la fusion : l'emplacement lâche la branche de la tâche (il garde ses
+/// builds pour la suivante), puis la branche est supprimée. Un ancien worktree
+/// de tâche est retiré.
 pub fn cleanup_task(root: &Path, task: TaskId) {
     let dir = worktree_dir(root, task);
     if dir.exists() {
         let _ = git(root, &["worktree", "remove", "--force", &dir.display().to_string()]);
+    } else if let Some((_, slot, _)) = slots(root).into_iter().find(|(_, _, t)| *t == Some(task)) {
+        let _ = git(&slot, &["switch", "--detach", "--quiet"]);
     }
     // `-d` : seulement si elle est bien fusionnée.
     let _ = git(root, &["branch", "-d", &task_branch(task)]);
@@ -202,6 +293,50 @@ mod tests {
         run(&["add", "."]);
         run(&["commit", "-q", "-m", "Travail de la tâche"]);
         run(&["checkout", "-q", "main"]);
+    }
+
+    #[test]
+    fn a_slot_is_kept_from_one_task_to_the_next_with_its_builds() {
+        let dir = repo("slots");
+        std::fs::write(dir.join(".gitignore"), "target/\n").unwrap();
+        let run = |at: &Path, args: &[&str]| assert!(git(at, args).unwrap().status.success(), "git {args:?}");
+        run(&dir, &["add", "."]);
+        run(&dir, &["commit", "-q", "-m", "Ignorer target"]);
+        std::fs::create_dir_all(dir.join(".git").join("info")).unwrap();
+        std::fs::write(dir.join(".git").join("info").join("exclude"), "/.zyvro/\n").unwrap();
+        let everyone = |_: TaskId| true;
+
+        // Deux emplacements : deux tâches, puis plus de place.
+        let one = take_slot(&dir, TaskId(1), 2, &everyone).unwrap().unwrap();
+        let two = take_slot(&dir, TaskId(2), 2, &everyone).unwrap().unwrap();
+        assert_eq!((one.clone(), two.clone()), (slot_dir(&dir, 1), slot_dir(&dir, 2)));
+        assert_eq!(take_slot(&dir, TaskId(3), 2, &everyone).unwrap(), None, "tout est pris");
+        assert_eq!(take_slot(&dir, TaskId(1), 2, &everyone).unwrap(), Some(one.clone()), "une tâche garde le sien");
+        assert_eq!(task_dir(&dir, TaskId(2)), Some(two));
+
+        // T-1 travaille, laisse un build et un brouillon, puis fusionne.
+        std::fs::create_dir_all(one.join("target")).unwrap();
+        std::fs::write(one.join("target").join("build.bin"), "chaud").unwrap();
+        std::fs::write(one.join("A.md"), "a\n").unwrap();
+        run(&one, &["add", "A.md"]);
+        run(&one, &["commit", "-q", "-m", "Travail de T-1"]);
+        std::fs::write(one.join("brouillon.txt"), "oublié").unwrap();
+        assert!(matches!(merge_task(&dir, TaskId(1), "A"), MergeOutcome::Merged { .. }));
+        cleanup_task(&dir, TaskId(1));
+        assert!(!branch_exists(&dir, "zyvro/T-1"));
+        assert_eq!(slots(&dir)[0], (1, one.clone(), None), "l’emplacement reste, détaché");
+
+        // T-3 s'y installe : main à jour, le build est encore là, le brouillon non.
+        assert_eq!(take_slot(&dir, TaskId(3), 2, &everyone).unwrap(), Some(one.clone()));
+        assert!(one.join("A.md").exists(), "parti de la branche principale à jour");
+        assert_eq!(std::fs::read_to_string(one.join("target").join("build.bin")).unwrap(), "chaud");
+        assert!(!one.join("brouillon.txt").exists());
+        assert_eq!(git_text(&one, &["branch", "--show-current"]).unwrap().trim(), "zyvro/T-3");
+
+        // Une tâche qui n'est plus en vie (intention abandonnée) libère le sien.
+        let alive = |t: TaskId| t != TaskId(2);
+        assert_eq!(take_slot(&dir, TaskId(4), 2, &alive).unwrap(), Some(slot_dir(&dir, 2)));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
