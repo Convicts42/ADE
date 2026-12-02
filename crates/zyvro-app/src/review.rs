@@ -74,6 +74,9 @@ enum Section {
     Review,
 }
 
+/// Autant que de sections : leur état ouvert ou fermé se range à leur place.
+const SECTIONS: usize = Section::Review as usize + 1;
+
 pub(crate) struct Review {
     pub(crate) task: TaskId,
     diff: ReviewDiff,
@@ -83,7 +86,7 @@ pub(crate) struct Review {
     /// Le défilement du contenu : la liste des fichiers y saute.
     scroll: ScrollHandle,
     /// Sections ouvertes ou fermées à la main (sinon leur état par défaut).
-    sections: [Option<bool>; 4],
+    sections: [Option<bool>; SECTIONS],
     /// Fichiers repliés à la main.
     collapsed: HashSet<usize>,
     /// Fichiers affichés en entier malgré la limite.
@@ -349,7 +352,7 @@ impl Workspace {
             note: None,
             full_report: false,
             scroll: ScrollHandle::new(),
-            sections: [None; 4],
+            sections: [None; SECTIONS],
             collapsed: HashSet::new(),
             forced: HashSet::new(),
             current: None,
