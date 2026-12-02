@@ -145,6 +145,7 @@ pub fn action_primary_active() -> Rgba { rgb(0x2A5FD0) }
 // Infobulles : claires sur le fond sombre.
 pub fn tooltip_bg() -> Rgba { rgb(0xCDD2DB) }
 pub fn tooltip_fg() -> Rgba { rgb(0x0B0C10) }
+pub fn tooltip_key_border() -> Rgba { rgba(0x00000033) }
 
 // Diff
 pub fn diff_add_bg() -> Rgba { rgba(0x3DBE7E1C) }

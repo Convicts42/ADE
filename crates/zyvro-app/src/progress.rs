@@ -17,7 +17,6 @@ use crate::ui;
 use crate::workspace::Workspace;
 
 /// Gardé pour l'écran « Maintenant » : la même durée que [`ui::elapsed`].
-pub(crate) use crate::ui::elapsed as clock;
 
 /// Étapes en direct montrées pour un agent, dans l'avancement comme dans la revue.
 pub(crate) const LIVE_STEPS: usize = 4;

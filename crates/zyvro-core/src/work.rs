@@ -308,6 +308,16 @@ impl Role {
             Role::BuildFixer => "build-fixer",
         }
     }
+
+    /// Le rôle tel que l'humain le lit.
+    pub fn display(self) -> &'static str {
+        match self {
+            Role::Explorer => "Exploration",
+            Role::Implementer => "Implémentation",
+            Role::Reviewer => "Relecture",
+            Role::BuildFixer => "Réparation du build",
+        }
+    }
 }
 
 /// La voie de facturation : elle change l'unité du budget.
@@ -326,6 +336,14 @@ impl Lane {
         match self {
             Lane::Subscription => "Ultra",
             Lane::Api => "API",
+        }
+    }
+
+    /// La voie telle que l'humain la lit.
+    pub fn display(self) -> &'static str {
+        match self {
+            Lane::Subscription => "Abonnement",
+            Lane::Api => "API à l’usage",
         }
     }
 

@@ -12,7 +12,6 @@ use zyvro_core::{Action, IconName, ProjectState};
 use zyvro_engine::engine::now_ms;
 use zyvro_engine::{AgentInfo, AgentKind};
 
-use crate::progress::clock;
 use crate::screens::{limit_meter, mono, section_title};
 use crate::theme::{self, Identity, Tone, radius, sp, text, u};
 use crate::ui::{self, ButtonKind};
@@ -514,7 +513,7 @@ fn live_card(a: AgentInfo, intent: Option<IntentId>, about: String, now: u64, cx
                         .text_size(u(text::XS))
                         .font_features(theme::tabular())
                         .text_color(theme::text_tertiary())
-                        .child(format!("{} · {} jetons", clock(now.saturating_sub(a.started_at)), format_tokens(a.tokens))),
+                        .child(format!("{} · {} jetons", ui::elapsed(now.saturating_sub(a.started_at)), format_tokens(a.tokens))),
                 ),
         )
         .child(
@@ -538,7 +537,7 @@ fn live_card(a: AgentInfo, intent: Option<IntentId>, about: String, now: u64, cx
                         .whitespace_nowrap()
                         .font_features(theme::tabular())
                         .text_color(theme::text_tertiary())
-                        .child(clock(now.saturating_sub(s.at))),
+                        .child(ui::elapsed(now.saturating_sub(s.at))),
                 )
                 .child(div().flex_1().min_w_0().truncate().text_color(if i == 0 { theme::text_primary() } else { theme::text_secondary() }).child(s.text))
         }))

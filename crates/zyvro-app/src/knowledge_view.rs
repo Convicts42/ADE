@@ -223,7 +223,7 @@ impl Workspace {
         let (id, reason) = (*id, reason.read(cx).value().trim().to_owned());
         match self.engine.call(&Actor::Human, tools::KNOWLEDGE_RETIRE, json!({ "id": id, "reason": reason })) {
             Ok(_) => {
-                self.notify(&format!("Savoir {id} retiré"), &reason, cx);
+                self.notify_success("Entrée de savoir retirée", &reason, cx);
                 self.close_knowledge_form(window, cx);
             }
             Err(e) => self.notify("Retrait refusé", &e.to_string(), cx),

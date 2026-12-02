@@ -2612,7 +2612,7 @@ fn plan_proposals(s: &ProjectState, busy: Option<&str>) -> (Vec<Value>, Vec<(Dec
                 format!(" · après {}", t.depends_on.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))
             };
             let touches = if t.touches.is_empty() { String::new() } else { format!(" · touche {}", t.touches.join(", ")) };
-            facts.push(json!({ "label": t.id.to_string(), "text": format!("{} · {} · {}{deps}{touches}", t.title, t.role.label(), t.lane.format(t.budget)) }));
+            facts.push(json!({ "label": t.id.to_string(), "text": format!("{} · {} · {}{deps}{touches}", t.title, t.role.display(), t.lane.format(t.budget)) }));
         }
         let budget: Vec<String> = [Lane::Subscription, Lane::Api]
             .into_iter()

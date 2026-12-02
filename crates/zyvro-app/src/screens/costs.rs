@@ -367,7 +367,8 @@ fn days_section(ledger: &Ledger, now: u64) -> Div {
             .flex_col()
             .gap(u(sp::S6))
             .p(u(sp::S7))
-            .child(div().flex().gap(u(sp::S7)).child(legend("Claude", CLAUDE)).child(legend("Codex", CODEX)))
+            // La graduation du haut est posée au-dessus de sa ligne : la légende lui laisse la place.
+            .child(div().flex().gap(u(sp::S7)).pb(u(sp::S4)).child(legend("Claude", CLAUDE)).child(legend("Codex", CODEX)))
             .child(
                 div()
                     .flex()

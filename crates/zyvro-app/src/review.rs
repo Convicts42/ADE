@@ -438,7 +438,7 @@ impl Workspace {
         match result {
             Ok(out) => {
                 let label = out["label"].as_str().unwrap_or(answer).to_owned();
-                self.notify(&format!("Réponse enregistrée pour {decision}"), &format!("« {label} »."), cx);
+                self.notify_success("Réponse enregistrée", &format!("« {label} »."), cx);
             }
             Err(e) => self.notify("Réponse refusée", &e.to_string(), cx),
         }
@@ -728,8 +728,8 @@ fn header(task: &Task, flag: Option<Flag>, live: Option<&AgentInfo>, panel: bool
         ui::button("review-close", "Retour", ButtonKind::Ghost, Some("Échap"), true).on_click(cx.listener(|this, _, w, cx| this.close_review(w, cx)))
     };
     let facts = [
-        task.role.label().to_owned(),
-        task.lane.label().to_owned(),
+        task.role.display().to_owned(),
+        task.lane.display().to_owned(),
         format!("budget {}", task.budget_label()),
     ];
     div()
@@ -928,7 +928,7 @@ fn report_line(line: &str) -> AnyElement {
         .text_size(u(text::CONTROL))
         .line_height(relative(leading::NORMAL))
         .text_color(theme::text_secondary())
-        .child(trimmed.replace("**", ""))
+        .child(crate::markdown::plain_text(trimmed))
         .into_any_element()
 }
 

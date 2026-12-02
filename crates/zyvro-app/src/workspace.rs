@@ -520,7 +520,7 @@ impl Workspace {
                         Signal::Reply(id) => {
                             let intent = s.intents.get(id)?;
                             let said = intent.messages.iter().rev().find(|m| m.from == Actor::Manager)?;
-                            Some((root.clone(), View::Intent(*id), format!("{prefix}Le manager a répondu · {}", intent.title()), said.text.replace("**", "")))
+                            Some((root.clone(), View::Intent(*id), format!("{prefix}Le manager a répondu · {}", intent.title()), crate::markdown::plain_text(&said.text)))
                         }
                     })
                     .collect::<Vec<_>>()
