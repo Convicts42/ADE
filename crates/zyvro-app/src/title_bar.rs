@@ -13,7 +13,7 @@ use zyvro_core::model::Activity;
 use zyvro_core::{Action, IconName};
 
 use crate::assets::{WindowGlyph, window_glyph_path};
-use crate::theme::{self, Tone, radius, size, sp, text, u};
+use crate::theme::{self, Tone, leading, radius, size, sp, text, u};
 use crate::ui;
 use crate::workspace::Workspace;
 
@@ -64,7 +64,7 @@ impl Workspace {
                     .rounded(u(radius::MD))
                     .text_size(u(text::CONTROL))
                     .font_weight(FontWeight::MEDIUM)
-                    .line_height(relative(1.))
+                    .line_height(relative(leading::TIGHT))
                     .cursor_pointer()
                     .group(group.clone())
                     .map(|d| {
@@ -111,7 +111,7 @@ impl Workspace {
                     .px(u(sp::S5))
                     .text_size(u(text::CONTROL))
                     .font_weight(FontWeight::MEDIUM)
-                    .line_height(relative(1.))
+                    .line_height(relative(leading::TIGHT))
                     .text_color(theme::text_tertiary())
                     .tooltip(ui::tooltip(format!("Ouverture de {}", root.display())))
                     .child(ui::running_dot("project-opening-dot", true))
