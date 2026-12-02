@@ -1630,10 +1630,18 @@ impl Workspace {
     /// Des tâches prêtes qui ne démarrent pas : pourquoi, et quoi faire.
     fn held_bar(&self, stuck: &[String], blocker: &zyvro_engine::StartBlocker, stacked: bool, cx: &mut Context<Self>) -> AnyElement {
         let who = match stuck {
-            [one] => format!("{one} est prête mais ne démarre pas"),
-            many => format!("{} sont prêtes mais ne démarrent pas", many.join(", ")),
+            [one] => format!("{one} attend : {}", blocker.short),
+            many => format!("{} attendent : {}", many.join(", "), blocker.short),
         };
+        let paused = self.agents.paused();
         let mut buttons: Vec<AnyElement> = Vec::new();
+        if paused {
+            buttons.push(
+                ui::button_icon("held-resume", IconName::Play, "Reprendre les agents", ButtonKind::Primary, true)
+                    .on_click(cx.listener(|this, _, w, cx| this.run(zyvro_core::Action::ToggleAgents, w, cx)))
+                    .into_any_element(),
+            );
+        }
         if blocker.needs_git {
             buttons.push(
                 ui::button("held-git-init", "Initialiser Git ici", ButtonKind::Primary, None, true)
@@ -1659,7 +1667,9 @@ impl Workspace {
                 .on_click(cx.listener(|this, _, w, cx| this.run(zyvro_core::Action::Navigate(zyvro_core::Destination::Settings), w, cx)))
                 .into_any_element(),
         );
-        banner_with_actions(ui::banner(Tone::Attention, IconName::Pause, who, Some(blocker.long.clone().into())), buttons, stacked).into_any_element()
+        // Suspendus : le bouton dit déjà quoi faire, l'explication longue serait de trop.
+        let body = (!paused).then(|| blocker.long.clone().into());
+        banner_with_actions(ui::banner(Tone::Attention, IconName::Pause, ui::capitalize(&who), body), buttons, stacked).into_any_element()
     }
 
     /// Les réponses à un plan : « Lancer le plan », « Ajuster » (le champ), « Abandonner ».
@@ -2032,10 +2042,13 @@ fn delivery_done(d: &Decision, stats: Stats, now: u64) -> AnyElement {
 fn noise_line(noise: &[&Decision], open: bool, cx: &mut Context<Workspace>) -> AnyElement {
     let by_you = noise.iter().filter(|d| d.resolution.as_ref().is_some_and(|r| r.by == Actor::Human)).count();
     let n = noise.len();
+    let what = format!("{} {}", ui::plural(n, "permission"), ui::plural_word(n, "réglée"));
     let who = if by_you == n {
-        format!(", {} par toi", ui::plural_word(n, "traitée"))
+        format!("{what} par toi")
+    } else if by_you == 0 {
+        format!("{what} par Zyvro")
     } else {
-        format!(" ({by_you} par toi, les autres closes par Zyvro)")
+        format!("{what} · {by_you} par toi")
     };
     div()
         .id(SharedString::from(format!("noise-{}", noise[0].id)))
@@ -2051,7 +2064,7 @@ fn noise_line(noise: &[&Decision], open: bool, cx: &mut Context<Workspace>) -> A
                 .flex()
                 .flex_wrap()
                 .gap_x(u(sp::S3))
-                .child(format!("{} de permission des sessions{who}", ui::plural(n, "demande")))
+                .child(who)
                 .child(div().text_color(Tone::Accent.text()).child(if open { "Replier" } else { "Voir" })),
         ))
         .into_any_element()

@@ -2635,7 +2635,7 @@ fn plan_proposals(s: &ProjectState, busy: Option<&str>) -> (Vec<Value>, Vec<(Dec
         asks.push(json!({
             "kind": "plan",
             "intent": intent.id,
-            "title": format!("Plan pour {} : {n} tâche{}", intent.id, if n > 1 { "s" } else { "" }),
+            "title": format!("Plan à lancer : {n} tâche{}", if n > 1 { "s" } else { "" }),
             "body": intent.title(),
             "facts": facts,
             "actions": [
@@ -2754,7 +2754,7 @@ fn delivery_ask(s: &ProjectState, intent: &Intent) -> Value {
     json!({
         "kind": "delivery",
         "intent": intent.id,
-        "title": format!("{} est livrée : {}", intent.id, intent.title()),
+        "title": format!("Livrée : {}", intent.title()),
         "body": format!(
             "{n} tâche{s} fusionnée{s}. Valide pour clore l’intention, ou écris au manager dans le fil pour une suite.",
             s = if n > 1 { "s" } else { "" }
