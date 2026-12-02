@@ -1251,6 +1251,131 @@ pub fn key_hint(keys: &[&str], t: impl Into<SharedString>) -> Div {
         .child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(t.into()))
 }
 
+
+// ---------------------------------------------------------------------------
+// Écrans secondaires : méta, lignes de réglage, puces, états vides compacts
+// ---------------------------------------------------------------------------
+
+/// Texte d'appoint discret (méta d'une carte, légende, date).
+pub fn meta(t: impl Into<SharedString>) -> Div {
+    div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(t.into())
+}
+
+/// La couleur d'un fournisseur en pastille ronde (légendes, titres, lignes).
+pub fn identity_swatch(who: Identity) -> Div {
+    div().flex_none().size(u(8.)).rounded_full().bg(who.fg())
+}
+
+/// La colonne de gauche d'une ligne de réglage : libellé, puis une ligne d'aide.
+/// Même largeur relative partout : les contrôles s'alignent d'une ligne à l'autre.
+fn setting_label(label_text: SharedString, hint: Option<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(u(sp::S1))
+        .flex_none()
+        .w(relative(0.4))
+        .min_w(u(200.))
+        .child(div().text_size(u(text::BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text_primary()).child(label_text))
+        .when_some(hint, |d, h| d.child(div().text_size(u(text::XS)).line_height(relative(leading::NORMAL)).text_color(theme::text_tertiary()).child(h)))
+}
+
+/// Ligne de réglage : libellé et aide à gauche, contrôle aligné à droite.
+/// Passe à la ligne quand la place manque (zoom, fenêtre étroite).
+pub fn setting_row(label_text: impl Into<SharedString>, hint: Option<SharedString>, control: impl IntoElement) -> Div {
+    row()
+        .flex_wrap()
+        .gap(u(sp::S7))
+        .py(u(sp::S5))
+        .child(setting_label(label_text.into(), hint))
+        .child(div().flex().flex_1().min_w(u(200.)).flex_wrap().items_center().justify_end().gap(u(sp::S4)).child(control))
+}
+
+/// Ligne d'information : libellé à gauche, valeur à droite qui passe à la ligne.
+pub fn info_row(label_text: impl Into<SharedString>, value: impl IntoElement) -> Div {
+    row()
+        .flex_wrap()
+        .items_start()
+        .gap(u(sp::S7))
+        .py(u(sp::S5))
+        .child(setting_label(label_text.into(), None))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(u(sp::S1))
+                .flex_1()
+                .min_w(u(200.))
+                .text_size(u(text::BASE))
+                .line_height(relative(leading::NORMAL))
+                .text_color(theme::text_secondary())
+                .child(value),
+        )
+}
+
+/// Chemin, URL, commande : chasse fixe lisible, qui passe à la ligne.
+pub fn path_text(t: impl Into<SharedString>) -> Div {
+    div().font_family(theme::font_mono()).text_size(u(text::SM)).text_color(theme::text_code()).child(t.into())
+}
+
+/// Puce retirable (commande autorisée…) : le texte, puis un bouton croix.
+/// `armed` : le retrait attend sa confirmation, la puce passe en teinte danger.
+pub fn chip(armed: bool) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(u(sp::S2))
+        .h(u(size::CONTROL_SM))
+        .pl(u(sp::S4))
+        .pr(u(sp::S1))
+        .rounded(u(radius::SM))
+        .border_1()
+        .border_color(if armed { Tone::Danger.border() } else { theme::border_default() })
+        .bg(if armed { Tone::Danger.subtle() } else { theme::bg_inset() })
+        .font_family(theme::font_mono())
+        .text_size(u(text::SM))
+        .text_color(if armed { Tone::Danger.text() } else { theme::text_code() })
+        .whitespace_nowrap()
+}
+
+/// La croix d'une [`chip`] : 20 px pour tenir dans les 24 de la puce (bordure comprise).
+pub fn chip_remove(id: impl Into<ElementId>, hint: impl Into<SharedString>) -> Stateful<Div> {
+    icon_button_sized(id, IconName::Close, hint, 20., 12.)
+}
+
+/// État vide compact, sur une ligne : « aucun résultat », « rien dans l'heure ».
+pub fn empty_inline(icon_name: IconName, t: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(u(sp::S5))
+        .px(u(sp::S7))
+        .py(u(sp::S6))
+        .rounded(u(radius::LG))
+        .border_1()
+        .border_dashed()
+        .border_color(theme::border_default())
+        .text_size(u(text::SM))
+        .line_height(relative(leading::NORMAL))
+        .text_color(theme::text_secondary())
+        .child(icon(icon_name, 16., theme::text_tertiary()))
+        .child(div().flex_1().min_w_0().child(t.into()))
+}
+
+/// Une zone qui défile au-delà de `max_h` (px à 100 %), avec sa barre ; plus
+/// courte, elle prend la hauteur de son contenu. `content` doit avoir un id.
+pub fn scroll_y_max(id: impl Into<ElementId>, handle: &ScrollHandle, max_h: f32, content: Stateful<Div>) -> Div {
+    let id: ElementId = id.into();
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .child(content.track_scroll(handle).overflow_y_scroll().max_h(u(max_h)))
+        .child(div().absolute().inset_0().child(Scrollbar::vertical(handle).id(id).mode(ScrollbarMode::Scrolling).viewport_from_layout()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

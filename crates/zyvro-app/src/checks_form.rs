@@ -4,24 +4,28 @@
 
 use gpui_kit::base::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, FontWeight, Subscription, Window, div, relative};
+use gpui_kit::{AnyElement, Context, Entity, Subscription, Window, div, relative};
 use serde_json::json;
+use zyvro_core::Actor;
 use zyvro_core::checks::Checks;
 use zyvro_core::tools;
 use zyvro_core::work::GateKind;
-use zyvro_core::Actor;
 use zyvro_engine::checks::detect_in;
 
 use crate::actions as act;
 use crate::screens::section_title;
-use crate::theme::{self, Tone, u};
+use crate::theme::{self, Tone, leading, sp, text, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
 
+/// L'état des Réglages qui ne vit pas dans le moteur : le formulaire des
+/// vérifications, et la commande autorisée dont le retrait attend sa confirmation.
 pub(crate) struct ChecksForm {
     fields: Vec<(GateKind, Entity<InputState>)>,
     /// Le champ qui a le clavier : pendant ce temps, les raccourcis à lettres se taisent.
     focused: Option<GateKind>,
+    /// Commande autorisée à retirer, après confirmation.
+    pub(crate) removing: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -31,21 +35,24 @@ impl ChecksForm {
     }
 }
 
+/// Largeur sous laquelle un champ passe à la ligne : deux par ligne d'ordinaire.
+const FIELD_MIN_W: f32 = 260.;
+
 fn field_label(gate: GateKind) -> &'static str {
     match gate {
-        GateKind::Build => "Build",
+        GateKind::Build => "Compilation",
         GateKind::Tests => "Tests",
         GateKind::Format => "Format",
         _ => "Après fusion",
     }
 }
 
-fn example(gate: GateKind) -> &'static str {
+fn field_help(gate: GateKind) -> &'static str {
     match gate {
-        GateKind::Build => "cargo build, npm run build",
-        GateKind::Tests => "cargo test, npm test",
-        GateKind::Format => "cargo fmt --check, npm run lint",
-        _ => "cargo xtask gate --workspace, sur la branche de Zyvro après chaque fusion",
+        GateKind::Build => "Par exemple : cargo build, npm run build.",
+        GateKind::Tests => "Par exemple : cargo test, npm test.",
+        GateKind::Format => "Par exemple : cargo fmt --check, npm run lint.",
+        _ => "Sur la branche de Zyvro, après chaque fusion ; par exemple : cargo xtask gate --workspace.",
     }
 }
 
@@ -59,11 +66,7 @@ impl Workspace {
         let mut fields = Vec::new();
         let mut subscriptions = Vec::new();
         for (gate, value) in [(GateKind::Build, current.build), (GateKind::Tests, current.tests), (GateKind::Format, current.format), (GateKind::Merge, current.after_merge)] {
-            let input = cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(format!("Aucune — par exemple {}", example(gate)))
-                    .default_value(value.unwrap_or_default())
-            });
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Vide : pas de vérification").default_value(value.unwrap_or_default()));
             subscriptions.push(cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, window, cx| {
                 match event {
                     InputEvent::Focus => this.set_focused(Some(gate)),
@@ -75,7 +78,7 @@ impl Workspace {
             }));
             fields.push((gate, input));
         }
-        self.checks_form = Some(ChecksForm { fields, focused: None, _subscriptions: subscriptions });
+        self.checks_form = Some(ChecksForm { fields, focused: None, removing: None, _subscriptions: subscriptions });
     }
 
     fn set_focused(&mut self, gate: Option<GateKind>) {
@@ -84,24 +87,29 @@ impl Workspace {
         }
     }
 
+    /// Demande la confirmation du retrait d'une commande autorisée (`None` : annule).
+    pub(crate) fn arm_command_removal(&mut self, command: Option<String>, cx: &mut Context<Self>) {
+        if let Some(form) = self.checks_form.as_mut() {
+            form.removing = command;
+        }
+        cx.notify();
+    }
+
     /// Les commandes telles qu'écrites dans le formulaire.
     fn form_checks(&self, cx: &Context<Self>) -> Option<Checks> {
         let form = self.checks_form.as_ref()?;
-        let value = |gate: GateKind| {
-            form.fields.iter().find(|(g, _)| *g == gate).map(|(_, input)| input.read(cx).value().to_string())
-        };
+        let value = |gate: GateKind| form.fields.iter().find(|(g, _)| *g == gate).map(|(_, input)| input.read(cx).value().to_string());
         Some(Checks { build: value(GateKind::Build), tests: value(GateKind::Tests), format: value(GateKind::Format), after_merge: value(GateKind::Merge) }.normalized())
     }
 
     fn save_checks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(checks) = self.form_checks(cx) else { return };
-        let input = json!({ "build": checks.build, "tests": checks.tests, "format": checks.format });
+        let input = json!({ "build": checks.build, "tests": checks.tests, "format": checks.format, "after_merge": checks.after_merge });
         match self.engine.call(&Actor::Human, tools::CHECKS_SET, input) {
             Ok(_) => {
                 // La proposition de Zyvro, si elle attendait encore, n'a plus lieu d'être.
-                let proposals: Vec<_> = self.engine.read(|s| {
-                    s.open_decisions().filter(|d| d.actions.iter().any(|a| a.id == "use/checks")).map(|d| d.id).collect()
-                });
+                let proposals: Vec<_> =
+                    self.engine.read(|s| s.open_decisions().filter(|d| d.actions.iter().any(|a| a.id == "use/checks")).map(|d| d.id).collect());
                 for id in proposals {
                     self.engine.expire(id, "Remplacée par tes réglages.");
                 }
@@ -145,23 +153,21 @@ impl Workspace {
         let Some(form) = self.checks_form.as_ref() else { return div().into_any_element() };
         let changed = written.as_ref() != Some(&saved.clone().unwrap_or_default());
         let status = match (&saved, changed) {
-            (_, true) => ("Non enregistré", Some(Tone::Attention)),
+            (_, true) => ("Non enregistrées", Some(Tone::Attention)),
             (None, false) => ("Pas encore choisies", None),
             (Some(c), false) if c.is_empty() => ("Aucune", None),
             (Some(_), false) => ("Enregistrées", Some(Tone::Success)),
         };
+        let save = if changed {
+            ui::button("checks-save", "Enregistrer", ButtonKind::Primary, None, false).on_click(cx.listener(|this, _, w, cx| this.save_checks(w, cx)))
+        } else {
+            ui::button_disabled("checks-save", "Enregistrer", ButtonKind::Primary, false)
+        };
         div()
             .flex()
             .flex_col()
-            .gap(u(10.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(u(10.))
-                    .child(section_title("Vérifications du projet", None))
-                    .child(ui::pill(status.0, status.1, true)),
-            )
+            .gap(u(sp::S5))
+            .child(div().flex().items_center().gap(u(sp::S5)).child(section_title("Vérifications du projet", None)).child(ui::pill(status.0, status.1, true)))
             .child(
                 ui::card()
                     .id("checks-form")
@@ -174,65 +180,51 @@ impl Workspace {
                     .flex_col()
                     .child(
                         div()
-                            .px(u(16.))
-                            .py(u(12.))
-                            .border_b_1()
-                            .border_color(theme::border_subtle())
-                            .text_size(u(12.))
-                            .line_height(relative(1.5))
-                            .text_color(theme::text_secondary())
-                            .child("Zyvro les lance lui-même sur la branche de chaque tâche, avant toute relecture ; les sessions peuvent aussi les lancer sans te demander. Elles exécutent le code écrit par les sessions. Un champ vide : pas de vérification de ce type. Dans un workspace Rust, {packages} devient les crates touchées par la tâche (-p a -p b), ou --workspace si sa configuration change ; la commande n’est pas lancée si aucune crate n’est touchée."),
-                    )
-                    .children(form.fields.iter().map(|(gate, input)| {
-                        let focused = form.focused == Some(*gate);
-                        div()
                             .flex()
-                            .items_center()
-                            .gap(u(16.))
-                            .px(u(16.))
-                            .min_h(u(44.))
+                            .flex_col()
+                            .gap(u(sp::S2))
+                            .px(u(sp::S7))
+                            .py(u(sp::S6))
                             .border_b_1()
                             .border_color(theme::border_subtle())
-                            .child(
-                                div()
-                                    .w(u(120.))
-                                    .flex_none()
-                                    .text_size(u(12.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme::text_secondary())
-                                    .child(field_label(*gate)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .px(u(10.))
-                                    .py(u(6.))
-                                    .rounded(u(6.))
-                                    .bg(gpui_kit::rgb(0x0A0B0F))
-                                    .border_1()
-                                    .border_color(if focused { theme::focus_ring() } else { theme::border_default() })
-                                    .font_family(theme::font_mono())
-                                    .text_size(u(12.))
-                                    .child(Input::new(input)),
-                            )
-                    }))
+                            .text_size(u(text::SM))
+                            .line_height(relative(leading::NORMAL))
+                            .text_color(theme::text_secondary())
+                            .child("Zyvro les lance sur la branche de chaque tâche, avant toute relecture ; elles exécutent le code écrit par les sessions.")
+                            .child(ui::meta(
+                                "Dans une commande Rust, {packages} devient les crates que la tâche touche (-p a -p b), ou --workspace si la configuration change.",
+                            )),
+                    )
+                    .child(div().flex().flex_wrap().gap(u(sp::S7)).px(u(sp::S7)).py(u(sp::S6)).children(form.fields.iter().map(|(gate, input)| {
+                        let focused = form.focused == Some(*gate);
+                        div().flex_1().min_w(u(FIELD_MIN_W)).child(ui::field(
+                            field_label(*gate),
+                            ui::input_frame(focused, false)
+                                .px(u(sp::S5))
+                                .py(u(sp::S3))
+                                .font_family(theme::font_mono())
+                                .text_size(u(text::SM))
+                                .child(Input::new(input)),
+                            Some(field_help(*gate).into()),
+                            None,
+                        ))
+                    })))
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
-                            .gap(u(8.))
-                            .px(u(16.))
-                            .py(u(12.))
-                            .child(div().flex_1().text_size(u(11.)).text_color(theme::text_tertiary()).child("Entrée pour enregistrer, Échap pour quitter le champ"))
+                            .gap(u(sp::S4))
+                            .px(u(sp::S7))
+                            .py(u(sp::S6))
+                            .border_t_1()
+                            .border_color(theme::border_subtle())
+                            .child(div().flex_1().min_w(u(FIELD_MIN_W)).child(ui::meta("Entrée enregistre ; Échap quitte le champ.")))
                             .child(
-                                ui::button("checks-detect", "Proposer d’après le dépôt", ButtonKind::Ghost, None, true)
+                                ui::button("checks-detect", "Proposer d’après le dépôt", ButtonKind::Ghost, None, false)
                                     .on_click(cx.listener(|this, _, w, cx| this.propose_from_repo(w, cx))),
                             )
-                            .child(
-                                ui::button("checks-save", "Enregistrer", ButtonKind::Primary, None, true)
-                                    .on_click(cx.listener(|this, _, w, cx| this.save_checks(w, cx))),
-                            ),
+                            .child(save),
                     ),
             )
             .into_any_element()

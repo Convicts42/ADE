@@ -166,9 +166,10 @@ pub enum Level {
 
 impl Level {
     pub fn of(percent: u8) -> Self {
+        use crate::cost::{QUOTA_ASK_PERCENT, QUOTA_WARN_PERCENT};
         match percent {
-            90.. => Self::Critical,
-            80.. => Self::Warn,
+            p if p >= QUOTA_ASK_PERCENT => Self::Critical,
+            p if p >= QUOTA_WARN_PERCENT => Self::Warn,
             _ => Self::Calm,
         }
     }

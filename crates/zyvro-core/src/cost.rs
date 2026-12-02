@@ -21,6 +21,8 @@ use crate::text::local_day;
 pub const RECENT_RUNS: usize = 200;
 /// Au-delà, Zyvro demande avant de lancer d'autres sessions sur cet abonnement.
 pub const QUOTA_ASK_PERCENT: u8 = 90;
+/// Au-delà, la jauge se colore et le manager est prévenu qu'il doit découper court.
+pub const QUOTA_WARN_PERCENT: u8 = 80;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -224,7 +226,7 @@ impl UsageLimit {
                 };
                 let status = if reached || percent >= 100 {
                     "rejected"
-                } else if percent >= 80 {
+                } else if percent >= QUOTA_WARN_PERCENT {
                     "allowed_warning"
                 } else {
                     "allowed"

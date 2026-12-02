@@ -736,7 +736,7 @@ impl Inner {
     fn limits_note(&self) -> Option<String> {
         let now = now_ms();
         let limit = self.engine.read(|s| s.costs.tightest(Provider::Claude, now).cloned())?;
-        (limit.percent >= 80).then(|| {
+        (limit.percent >= zyvro_core::cost::QUOTA_WARN_PERCENT).then(|| {
             let reset = limit.resets_at.map_or_else(String::new, |r| format!(", réinitialisée dans {}", format_duration(r.saturating_sub(now))));
             format!(
                 "Attention : la limite {} de l’abonnement Claude, que consomment les sessions, est à {} %{reset}. Découpe au plus juste : peu de tâches, budgets serrés.",
