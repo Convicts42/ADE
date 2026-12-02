@@ -167,7 +167,9 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn render_thread(&mut self, id: IntentId, cx: &mut Context<Self>) -> AnyElement {
+    /// `beside` : l'avancement est montré à côté ; le fil ne garde alors des
+    /// plans qu'une ligne.
+    pub(crate) fn render_thread(&mut self, id: IntentId, beside: bool, cx: &mut Context<Self>) -> AnyElement {
         let now = now_ms();
         let open_task = self.review.as_ref().map(|r| r.task);
         let agents = self.agents.agents();
@@ -221,7 +223,28 @@ impl Workspace {
             agents.iter().filter(|a| a.kind != AgentKind::Manager).map(|a| (a.target.clone(), a.clone())).collect();
 
         let mut rows: Vec<AnyElement> = Vec::new();
+        // Les permissions déjà traitées : une ligne qui les compte, dépliable.
+        let mut noise: Vec<&Decision> = Vec::new();
+        let show_noise = self.show_noise;
+        let flush = |noise: &mut Vec<&Decision>, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>| {
+            if noise.is_empty() {
+                return;
+            }
+            if show_noise {
+                rows.extend(noise.iter().map(|d| resolved_line(d, now)));
+            }
+            rows.push(noise_line(noise, show_noise, cx));
+            noise.clear();
+        };
         for item in &items {
+            if let Item::Decision(d) = item
+                && !d.is_open()
+                && d.kind.is_permission()
+            {
+                noise.push(d);
+                continue;
+            }
+            flush(&mut noise, &mut rows, cx);
             rows.push(match item {
                 Item::Message(m) => self.message_row(m, now),
                 Item::Decision(d) if d.is_open() && d.kind == DecisionKind::Plan => self.plan_bar(d, first_open == Some(d.id), cx),
@@ -230,9 +253,11 @@ impl Workspace {
                     self.decision_card(d, title, first_open == Some(d.id), now, cx)
                 }
                 Item::Decision(d) => resolved_line(d, now),
+                Item::Plan(_, tasks) if beside => plan_line(tasks),
                 Item::Plan(_, tasks) => plan_card(tasks, &sessions, open_task, now, cx),
             });
         }
+        flush(&mut noise, &mut rows, cx);
         if let Some(b) = blocker.as_ref().filter(|_| !stuck.is_empty()) {
             rows.push(self.held_bar(&stuck, b, cx));
         }
@@ -773,6 +798,58 @@ fn step_row(text: &str) -> AnyElement {
         .text_size(u(11.5))
         .text_color(theme::text_secondary())
         .child(text.to_owned())
+        .into_any_element()
+}
+
+/// Les demandes de permission traitées, repliées en une ligne.
+fn noise_line(noise: &[&Decision], open: bool, cx: &mut Context<Workspace>) -> AnyElement {
+    let by_you = noise.iter().filter(|d| d.resolution.as_ref().is_some_and(|r| r.by == Actor::Human)).count();
+    let n = noise.len();
+    let text = format!(
+        "{n} demande{s} de permission des sessions{}",
+        if by_you == n { format!(", traitée{s} par toi", s = if n > 1 { "s" } else { "" }) } else { format!(" ({by_you} par toi, les autres closes par Zyvro)") },
+        s = if n > 1 { "s" } else { "" }
+    );
+    div()
+        .id(SharedString::from(format!("noise-{}", noise[0].id)))
+        .flex()
+        .items_center()
+        .gap(u(8.))
+        .pl(u(34.))
+        .text_size(u(11.5))
+        .text_color(theme::text_tertiary())
+        .cursor_pointer()
+        .hover(|s| s.text_color(theme::text_secondary()))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.show_noise = !this.show_noise;
+            cx.notify();
+        }))
+        .child(div().w(u(14.)).h(u(1.)).bg(theme::border_default()))
+        .child(text)
+        .child(div().text_color(Tone::Accent.text()).child(if open { "replier" } else { "voir" }))
+        .into_any_element()
+}
+
+/// Un plan quand son avancement est montré à côté : une ligne.
+fn plan_line(tasks: &[PlanRow]) -> AnyElement {
+    let proposed = tasks.iter().all(|row| row.task.stage == Stage::Draft);
+    let n = tasks.len();
+    let merged = tasks.iter().filter(|r| r.task.stage == Stage::Merged).count();
+    let ids: Vec<String> = tasks.iter().map(|r| r.task.id.to_string()).collect();
+    let text = if proposed {
+        format!("Plan proposé · {n} tâche{} ({}) · détail à droite", if n > 1 { "s" } else { "" }, ids.join(", "))
+    } else {
+        format!("Plan · {n} tâche{} ({}) · {merged} fusionnée{} · avancement à droite", if n > 1 { "s" } else { "" }, ids.join(", "), if merged > 1 { "s" } else { "" })
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(u(8.))
+        .pl(u(34.))
+        .text_size(u(12.))
+        .text_color(theme::text_secondary())
+        .child(ui::dot(if merged == n { Some(Tone::Success) } else if proposed { None } else { Some(Tone::Running) }, true))
+        .child(text)
         .into_any_element()
 }
 

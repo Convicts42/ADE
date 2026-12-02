@@ -18,6 +18,7 @@ mod instance;
 mod knowledge_view;
 mod overlays;
 mod palette;
+mod progress;
 mod projects;
 mod review;
 mod screens;

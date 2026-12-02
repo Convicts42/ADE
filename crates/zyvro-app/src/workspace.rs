@@ -77,6 +77,8 @@ pub struct Workspace {
     pub(crate) thread_scroll: ScrollHandle,
     /// Le fil affiché et son nombre d'éléments : un de plus, on descend le voir.
     pub(crate) thread_seen: Option<(View, usize)>,
+    /// Les demandes de permission traitées sont dépliées dans le fil.
+    pub(crate) show_noise: bool,
     /// La revue d'une tâche, ouverte par-dessus le fil.
     pub(crate) review: Option<Review>,
     /// Le formulaire des vérifications, tant que les Réglages sont ouverts.
@@ -148,6 +150,7 @@ impl Workspace {
             composer: None,
             thread_scroll: ScrollHandle::new(),
             thread_seen: None,
+            show_noise: false,
             review: None,
             checks_form: None,
             knowledge_view: None,
@@ -818,7 +821,7 @@ impl Render for Workspace {
                                     .min_w_0()
                                     .min_h_0()
                                     .flex()
-                                    .child(div().flex_1().min_w(u(420.)).min_h_0().child(self.render_thread(id, cx)))
+                                    .child(div().flex_1().min_w(u(420.)).min_h_0().child(self.render_thread(id, true, cx)))
                                     .child(
                                         div()
                                             .id("review-panel")
@@ -832,7 +835,24 @@ impl Render for Workspace {
                                             .bg(theme::bg_panel())
                                             .child(self.render_review(true, window, cx)),
                                     ),
-                                (false, View::Intent(id)) => div().flex_1().min_w_0().min_h_0().child(self.render_thread(id, cx)),
+                                // L'avancement à côté du fil, toujours visible quand il y a des tâches.
+                                (false, View::Intent(id)) if side_by_side(window) && self.read(|s| s.intents.get(&id).is_some_and(|i| !i.tasks.is_empty())) => div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .flex()
+                                    .child(div().flex_1().min_w(u(420.)).min_h_0().child(self.render_thread(id, true, cx)))
+                                    .child(
+                                        div()
+                                            .w(u(440.))
+                                            .flex_none()
+                                            .h_full()
+                                            .border_l_1()
+                                            .border_color(theme::border_subtle())
+                                            .bg(theme::bg_panel())
+                                            .child(self.render_progress(id, cx)),
+                                    ),
+                                (false, View::Intent(id)) => div().flex_1().min_w_0().min_h_0().child(self.render_thread(id, false, cx)),
                                 (false, View::NewIntent) => div().flex_1().min_w_0().min_h_0().child(self.render_new_intent(cx)),
                                 (true, _) => div().flex_1().min_w_0().child(
                                     div().id("main").size_full().overflow_y_scroll().child(self.render_review(false, window, cx)),
