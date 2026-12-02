@@ -1,19 +1,19 @@
 //! La barre latérale : les intentions, chacune avec son fil, rangées par ce
-//! qu'elles attendent ; puis l'Atelier, le Projet, les Coûts et les Réglages.
+//! qu'elles attendent ; puis « Maintenant », la Mémoire, les Coûts et les Réglages.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, FontWeight, SharedString, div};
+use gpui_kit::{AnyElement, Context, FontWeight, SharedString, div};
 use zyvro_core::ids::IntentId;
 use zyvro_core::work::{IntentStatus, Stage};
 use zyvro_core::{Action, Destination, IconName, ProjectState};
 use zyvro_engine::AgentKind;
 
-use crate::theme::{self, Tone, u};
-use crate::ui;
-use crate::workspace::{View, Workspace};
+use crate::theme::{self, Tone, radius, size, sp, text, u};
+use crate::ui::{self, Lead};
+use crate::workspace::{Edge, View, Workspace, edge_handle};
 
-/// Intentions terminées montrées au plus ; les autres restent dans le journal.
-const DONE_SHOWN: usize = 12;
+/// Intentions terminées montrées d'emblée ; les autres se déplient.
+pub(crate) const DONE_SHOWN: usize = 12;
 
 /// Une intention dans la barre latérale.
 pub(crate) struct Row {
@@ -30,7 +30,8 @@ pub(crate) fn idle_ready(s: &ProjectState, t: &zyvro_core::work::Task) -> bool {
 }
 
 /// Les intentions, en trois groupes : celles qui t'attendent, celles qui
-/// avancent, celles qui sont terminées. Les plus récentes d'abord.
+/// avancent, celles qui sont terminées (toutes : l'affichage en replie une
+/// partie). Les plus récentes d'abord.
 pub(crate) fn sidebar_rows(s: &ProjectState, manager_on: Option<&str>, held: Option<&str>) -> (Vec<Row>, Vec<Row>, Vec<Row>) {
     let (mut waiting, mut active, mut done) = (Vec::new(), Vec::new(), Vec::new());
     for intent in s.intents.values().rev() {
@@ -38,15 +39,13 @@ pub(crate) fn sidebar_rows(s: &ProjectState, manager_on: Option<&str>, held: Opt
             continue;
         }
         let open: Vec<_> = s.open_decisions().filter(|d| s.intent_of(d) == Some(intent.id)).collect();
-        let row = |note: String, tone: Option<Tone>| Row { id: intent.id, title: intent.title(), note, tone, waiting: open.len() };
+        let row = |note: String, tone: Option<Tone>| Row { id: intent.id, title: intent.title(), note: ui::capitalize(&note), tone, waiting: open.len() };
         if let Some(first) = open.first() {
             waiting.push(row(first.kind.label().to_owned(), Some(Tone::Attention)));
             continue;
         }
         if intent.status == IntentStatus::Done {
-            if done.len() < DONE_SHOWN {
-                done.push(row("terminée".to_owned(), Some(Tone::Success)));
-            }
+            done.push(row("terminée".to_owned(), Some(Tone::Success)));
             continue;
         }
         let tasks: Vec<_> = intent.tasks.iter().filter_map(|t| s.tasks.get(t)).collect();
@@ -54,6 +53,7 @@ pub(crate) fn sidebar_rows(s: &ProjectState, manager_on: Option<&str>, held: Opt
         let merged = archived + tasks.iter().filter(|t| t.stage == Stage::Merged).count();
         let working = tasks.iter().filter(|t| matches!(t.stage, Stage::Running | Stage::Verifying | Stage::Review | Stage::Approved)).count();
         let stuck = held.filter(|_| tasks.iter().any(|t| idle_ready(s, t)));
+        let total = intent.tasks.len();
         let (note, tone) = if let Some(why) = stuck {
             (format!("en pause : {why}"), Some(Tone::Attention))
         } else if manager_on == Some(intent.id.to_string().as_str()) {
@@ -65,8 +65,8 @@ pub(crate) fn sidebar_rows(s: &ProjectState, manager_on: Option<&str>, held: Opt
                 IntentStatus::Open => ("en discussion".to_owned(), None),
                 IntentStatus::Proposed => ("plan proposé".to_owned(), None),
                 IntentStatus::Delivered => ("livrée".to_owned(), Some(Tone::Success)),
-                _ if working > 0 => (format!("{merged}/{} fusionnées · {working} en cours", intent.tasks.len()), Some(Tone::Running)),
-                _ => (format!("{merged}/{} fusionnées", intent.tasks.len()), None),
+                _ if working > 0 => (format!("{merged}/{total} {} · {working} en cours", ui::plural_word(merged, "fusionnée")), Some(Tone::Running)),
+                _ => (format!("{merged}/{total} {}", ui::plural_word(merged, "fusionnée")), None),
             }
         };
         active.push(row(note, tone));
@@ -86,6 +86,7 @@ impl Workspace {
             (w, a, d, atelier)
         });
         let name = self.engine.name();
+        let root = self.engine.root().display().to_string();
         let waiting_commits = match self.agents.main_follow() {
             Some(zyvro_engine::git::Follow::Dirty(n) | zyvro_engine::git::Follow::Diverged(n)) => n,
             _ => 0,
@@ -93,172 +94,190 @@ impl Workspace {
         let branch = self.snapshot.branch.clone().map(|b| if waiting_commits > 0 { format!("{b} · {waiting_commits} en attente") } else { b });
         let view = self.view;
         let new_on = view == View::NewIntent;
+        let width = self.sidebar_w;
+        // Au-delà, le titre est coupé : l'infobulle le donne en entier (estimation
+        // à 6,5 px par caractère, une fois ôtés marges, repère et pastille).
+        let fits = ((width - 80.) / 6.5).max(8.) as usize;
+
+        let done_total = done.len();
+        let hidden = done_total.saturating_sub(DONE_SHOWN);
+        let show_all = self.show_all_done;
+        let done: Vec<Row> = if show_all { done } else { done.into_iter().take(DONE_SHOWN).collect() };
 
         let groups = [("T’attend", waiting), ("En cours", active), ("Terminées", done)];
-        let mut sections = Vec::new();
+        let mut sections: Vec<AnyElement> = Vec::new();
         for (title, rows) in groups {
             if rows.is_empty() {
                 continue;
             }
+            let count = if title == "Terminées" { done_total } else { rows.len() };
             sections.push(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(u(2.))
-                    .child(div().px(u(8.)).pt(u(12.)).pb(u(4.)).text_size(u(11.)).text_color(theme::text_tertiary()).child(title))
-                    .children(rows.into_iter().map(|row| intent_row(row, view, cx))),
+                    .gap(u(sp::S1))
+                    .child(group_header(title, count))
+                    .children(rows.into_iter().map(|row| intent_row(row, view, fits, cx)))
+                    .when(title == "Terminées" && hidden > 0, |d| d.child(more_row(show_all, hidden, cx)))
+                    .into_any_element(),
             );
         }
         let empty = sections.is_empty();
 
         div()
+            .relative()
             .flex()
             .flex_none()
             .flex_col()
-            .w(u(264.))
+            .w(u(width))
             .bg(theme::bg_panel())
             .border_r_1()
             .border_color(theme::border_subtle())
             .child(
                 div()
+                    .id("sidebar-project")
                     .flex()
                     .items_center()
-                    .gap(u(8.))
-                    .px(u(14.))
-                    .pt(u(12.))
-                    .pb(u(8.))
+                    .gap(u(sp::S4))
+                    .px(u(sp::S7))
+                    .pt(u(sp::S6))
+                    .pb(u(sp::S4))
+                    .tooltip(ui::tooltip(root))
                     .child(ui::icon(IconName::Cube, 16., theme::text_secondary()))
                     .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
-                    .when_some(branch, |row, branch| row.child(ui::tag(branch))),
-            )
-            .child(
-                div().px(u(8.)).child(
-                    div()
-                        .id("new-intent")
-                        .flex()
-                        .items_center()
-                        .gap(u(8.))
-                        .px(u(8.))
-                        .h(u(32.))
-                        .rounded(u(6.))
-                        .border_1()
-                        .border_color(if new_on { theme::focus_ring() } else { theme::border_default() })
-                        .when(new_on, |d| d.bg(theme::bg_selected()))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme::bg_hover()))
-                        .on_click(cx.listener(|this, _, w, cx| this.run(Action::NewIntent, w, cx)))
-                        .child(ui::icon(IconName::Plus, 14., theme::text_primary()))
-                        .child(div().flex_1().text_size(u(12.5)).child("Nouvelle intention"))
-                        .child(ui::kbd_group(&["Ctrl", "N"])),
-                ),
-            )
-            .child(div().px(u(8.)).pt(u(6.)).child(now_row(view == View::Screen(Destination::Atelier), busy, atelier as u32, cx)))
-            .child(
-                div()
-                    .id("sidebar-intents")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(u(8.))
-                    .pb(u(8.))
-                    .children(sections)
-                    .when(empty, |d| {
-                        d.child(
+                    // La branche cède toujours la place au nom du projet.
+                    .when_some(branch, |row, branch| {
+                        row.child(
                             div()
-                                .px(u(8.))
-                                .pt(u(16.))
-                                .text_size(u(12.))
-                                .text_color(theme::text_tertiary())
-                                .child("Pas encore d’intention. Dis ce que tu veux obtenir : le manager te répond dans son fil."),
+                                .id("sidebar-branch")
+                                .flex()
+                                .flex_none()
+                                .max_w(u(width * 0.42))
+                                .min_w_0()
+                                .tooltip(ui::tooltip(format!("Branche : {branch}")))
+                                .child(ui::tag(branch)),
                         )
                     }),
             )
             .child(
+                div().px(u(sp::S4)).child(
+                    div()
+                        .id("new-intent")
+                        .flex()
+                        .items_center()
+                        .gap(u(sp::S4))
+                        .px(u(sp::S4))
+                        .h(u(size::ROW))
+                        .rounded(u(radius::MD))
+                        .border_1()
+                        .border_color(if new_on { theme::focus_ring() } else { theme::border_default() })
+                        .when(new_on, |d| d.bg(theme::bg_selected()))
+                        .text_color(theme::text_primary())
+                        .cursor_pointer()
+                        .when(!new_on, |d| d.hover(|s| s.bg(theme::bg_hover()).border_color(theme::border_strong())))
+                        .active(|s| s.bg(theme::bg_active()))
+                        .tooltip(ui::tooltip_keys("Dire au manager ce que tu veux obtenir", &["Ctrl", "N"]))
+                        .on_click(cx.listener(|this, _, w, cx| this.run(Action::NewIntent, w, cx)))
+                        .child(ui::icon(IconName::Plus, 14., theme::text_primary()))
+                        .child(div().flex_1().text_size(u(text::CONTROL)).child("Nouvelle intention"))
+                        .child(ui::kbd_group(&["Ctrl", "N"])),
+                ),
+            )
+            .child(div().px(u(sp::S4)).pt(u(sp::S3)).child(now_row(view == View::Screen(Destination::Atelier), busy, atelier as u32, cx)))
+            .child(ui::scroll_y(
+                "sidebar-scrollbar",
+                &self.sidebar_scroll,
+                div()
+                    .id("sidebar-intents")
+                    .flex()
+                    .flex_col()
+                    .px(u(sp::S4))
+                    .pb(u(sp::S4))
+                    .children(sections)
+                    .when(empty, |d| {
+                        d.child(
+                            div()
+                                .px(u(sp::S4))
+                                .pt(u(sp::S7))
+                                .text_size(u(text::SM))
+                                .text_color(theme::text_tertiary())
+                                .child("Pas encore d’intention : dis au manager ce que tu veux obtenir."),
+                        )
+                    }),
+            ))
+            .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(u(2.))
-                    .px(u(8.))
-                    .py(u(8.))
+                    .gap(u(sp::S1))
+                    .px(u(sp::S4))
+                    .py(u(sp::S4))
                     .border_t_1()
                     .border_color(theme::border_subtle())
-                    .children(Destination::ALL.into_iter().filter(|d| *d != Destination::Atelier).map(|dest| nav_row(dest, view == View::Screen(dest), 0, cx))),
+                    .children(Destination::ALL.into_iter().filter(|d| *d != Destination::Atelier).map(|dest| nav_row(dest, view == View::Screen(dest), cx))),
             )
+            .child(edge_handle("sidebar-resize", Edge::Sidebar, self.resizing).right_0())
     }
 }
 
-fn intent_row(row: Row, view: View, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+/// En-tête d'un groupe d'intentions : petites capitales et compteur.
+fn group_header(title: &str, count: usize) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(u(sp::S3))
+        .px(u(sp::S4))
+        .pt(u(sp::S6))
+        .pb(u(sp::S2))
+        .child(ui::label(title))
+        .child(div().text_size(u(text::XS)).text_color(theme::text_disabled()).font_features(theme::tabular()).child(count.to_string()))
+}
+
+fn intent_row(row: Row, view: View, fits: usize, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
     let on = view == View::Intent(row.id);
     let id = row.id;
-    div()
-        .id(SharedString::from(format!("intent-{id}")))
-        .flex()
-        .items_start()
-        .gap(u(8.))
-        .px(u(8.))
-        .py(u(6.))
-        .rounded(u(6.))
-        .cursor_pointer()
-        .when(on, |d| d.bg(theme::bg_selected()))
-        .hover(|s| s.bg(theme::bg_hover()))
+    let long = row.title.chars().count() > fits;
+    let tooltip = long.then(|| row.title.clone());
+    ui::list_row_detail(SharedString::from(format!("intent-{id}")), Lead::Dot(row.tone), row.title, row.note, on)
+        .when_some(tooltip, |d, t| d.tooltip(ui::tooltip(t)))
         .on_click(cx.listener(move |this, _, w, cx| this.select_intent(id, w, cx)))
-        .child(div().pt(u(5.)).child(ui::dot(row.tone, true)))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(u(12.5))
-                        .text_color(if on { theme::text_primary() } else { theme::text_secondary() })
-                        .child(row.title),
-                )
-                .child(div().truncate().text_size(u(11.)).text_color(theme::text_tertiary()).child(row.note)),
-        )
-        .when(row.waiting > 0, |d| d.child(div().pt(u(2.)).child(ui::badge(row.waiting as u32))))
+        .when(row.waiting > 0, |d| d.child(ui::badge(row.waiting as u32)))
+}
+
+/// « Voir les N autres » sous les intentions terminées, ou « Réduire ».
+fn more_row(open: bool, hidden: usize, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+    let label = if open { "Réduire".to_owned() } else if hidden == 1 { "Voir l’autre".to_owned() } else { format!("Voir les {hidden} autres") };
+    ui::list_row("done-more", Lead::Icon(if open { IconName::ChevronDown } else { IconName::ChevronRight }), label, false)
+        .h(u(size::ROW_COMPACT))
+        .text_size(u(text::SM))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.show_all_done = !this.show_all_done;
+            cx.notify();
+        }))
 }
 
 /// « Maintenant », en tête : combien d'agents travaillent, et ce qui t'attend hors des intentions.
 fn now_row(on: bool, busy: usize, waiting: u32, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
     let dest = Destination::Atelier;
-    div()
-        .id("now")
-        .flex()
-        .items_center()
-        .gap(u(10.))
-        .px(u(8.))
-        .h(u(32.))
-        .rounded(u(6.))
-        .cursor_pointer()
-        .when(on, |d| d.bg(theme::bg_selected()))
-        .hover(|s| s.bg(theme::bg_hover()))
+    let lead = if busy > 0 { Lead::Running } else { Lead::Icon(dest.icon()) };
+    ui::list_row("now", lead, dest.label(), on)
+        .tooltip(ui::tooltip_keys(dest.title(), dest.keys()))
         .on_click(cx.listener(move |this, _, w, cx| this.run(Action::Navigate(dest), w, cx)))
-        .child(ui::dot(if busy > 0 { Some(Tone::Running) } else { None }, true))
-        .child(div().flex_1().text_size(u(12.5)).child(dest.label()))
         .when(busy > 0, |d| {
-            d.child(div().text_size(u(11.)).text_color(Tone::Running.text()).child(format!("{busy} agent{}", if busy > 1 { "s" } else { "" })))
+            d.child(
+                div()
+                    .flex_none()
+                    .text_size(u(text::XS))
+                    .font_features(theme::tabular())
+                    .text_color(Tone::Running.text())
+                    .child(ui::plural(busy, "agent")),
+            )
         })
         .when(waiting > 0, |d| d.child(ui::badge(waiting)))
 }
 
-fn nav_row(dest: Destination, on: bool, badge: u32, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
-    div()
-        .id(dest.slug())
-        .flex()
-        .items_center()
-        .gap(u(10.))
-        .px(u(8.))
-        .h(u(30.))
-        .rounded(u(6.))
-        .cursor_pointer()
-        .group(ui::HOVER)
-        .when(on, |d| d.bg(theme::bg_selected()))
-        .hover(|s| s.bg(theme::bg_hover()))
+fn nav_row(dest: Destination, on: bool, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+    ui::list_row(dest.slug(), Lead::Icon(dest.icon()), dest.label(), on)
+        .tooltip(ui::tooltip_keys(dest.title(), dest.keys()))
         .on_click(cx.listener(move |this, _, w, cx| this.run(Action::Navigate(dest), w, cx)))
-        .child(ui::icon_hover(dest.icon(), 16., if on { theme::text_primary() } else { theme::text_tertiary() }, theme::text_primary()))
-        .child(div().flex_1().text_size(u(12.5)).text_color(if on { theme::text_primary() } else { theme::text_secondary() }).child(dest.label()))
-        .when(badge > 0, |d| d.child(ui::badge(badge)))
 }

@@ -1,26 +1,67 @@
-//! ZPalette : Ctrl K. Recherche sans accents, flèches, Entrée, Échap.
+//! ZPalette : Ctrl K. Les intentions du projet et les commandes, recherche
+//! sans accents, flèches, Entrée, Échap.
 
 use gpui_kit::base::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, Context, EventEmitter, FontWeight, ScrollHandle, Subscription, Window, div,
-    relative,
-};
-use zyvro_core::command::{self, Command};
+use gpui_kit::{AnyElement, Context, EventEmitter, ScrollHandle, SharedString, Subscription, Window, div};
+use zyvro_core::command::{self, Command, Group};
+use zyvro_core::ids::IntentId;
+use zyvro_core::text::fold;
 use zyvro_core::{Action, IconName};
 
 use crate::actions as act;
-use crate::theme::{self, u};
-use crate::ui;
+use crate::theme::{self, Tone, size, sp, text, u};
+use crate::ui::{self, Lead};
+
+/// Hauteur maximale de la liste ; au-delà, elle défile.
+const LIST_MAX_H: f32 = 360.0;
+/// Intentions montrées sans recherche (les plus pressantes), puis en cherchant.
+const INTENTS_IDLE: usize = 5;
+const INTENTS_FOUND: usize = 8;
 
 pub enum PaletteEvent {
     Run(Action),
+    OpenIntent(IntentId),
     Close,
+}
+
+/// Une intention que la palette sait ouvrir.
+pub struct PaletteIntent {
+    pub id: IntentId,
+    pub title: String,
+    pub note: String,
+    pub tone: Option<Tone>,
+}
+
+/// Les groupes de la palette, dans l'ordre d'affichage.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Intents,
+    GoTo,
+    Actions,
+}
+
+impl Section {
+    fn label(self) -> &'static str {
+        match self {
+            Section::Intents => "Intentions",
+            Section::GoTo => "Aller à",
+            Section::Actions => "Actions",
+        }
+    }
+}
+
+/// Une ligne : une intention ou une commande (index dans leur liste).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Entry {
+    Intent(usize),
+    Command(usize),
 }
 
 pub struct Palette {
     input: gpui_kit::Entity<InputState>,
     commands: Vec<Command>,
+    intents: Vec<PaletteIntent>,
     query: String,
     selected: usize,
     scroll: ScrollHandle,
@@ -30,228 +71,261 @@ pub struct Palette {
 impl EventEmitter<PaletteEvent> for Palette {}
 
 impl Palette {
-    pub fn new(commands: Vec<Command>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Rechercher, commander, rejoindre un agent")
-        });
+    pub fn new(commands: Vec<Command>, intents: Vec<PaletteIntent>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher une intention, une commande…"));
         let subscription = cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
                 this.query = input.read(cx).value().to_string();
                 this.selected = 0;
+                this.scroll.scroll_to_item(0);
                 cx.notify();
             }
         });
-        Self {
-            input,
-            commands,
-            query: String::new(),
-            selected: 0,
-            scroll: ScrollHandle::new(),
-            _subscription: subscription,
-        }
+        Self { input, commands, intents, query: String::new(), selected: 0, scroll: ScrollHandle::new(), _subscription: subscription }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    fn shown(&self) -> Vec<&Command> {
-        command::search(&self.commands, &self.query)
+    /// Ce qui répond à la recherche, groupe par groupe.
+    fn shown(&self) -> Vec<(Section, Entry)> {
+        let words: Vec<String> = fold(&self.query).split_whitespace().map(str::to_owned).collect();
+        let limit = if words.is_empty() { INTENTS_IDLE } else { INTENTS_FOUND };
+        let mut out: Vec<(Section, Entry)> = self
+            .intents
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| {
+                let title = fold(&i.title);
+                words.iter().all(|w| title.contains(w.as_str()))
+            })
+            .take(limit)
+            .map(|(i, _)| (Section::Intents, Entry::Intent(i)))
+            .collect();
+        let found = command::search(&self.commands, &self.query);
+        let matched = |c: &Command| found.iter().any(|f| std::ptr::eq(*f, c));
+        for section in [Section::GoTo, Section::Actions] {
+            out.extend(
+                self.commands
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| (c.group == Group::Navigation) == (section == Section::GoTo) && matched(c))
+                    .map(|(i, _)| (section, Entry::Command(i))),
+            );
+        }
+        out
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let count = self.shown().len();
-        if count == 0 {
+        let shown = self.shown();
+        if shown.is_empty() {
             return;
         }
-        self.selected = (self.selected as isize + delta).rem_euclid(count as isize) as usize;
-        // Index de la ligne dans la liste, en-têtes de groupe compris.
-        let row = self.row_index(self.selected);
-        self.scroll.scroll_to_item(row);
+        self.selected = (self.selected as isize + delta).rem_euclid(shown.len() as isize) as usize;
+        self.scroll.scroll_to_item(row_index(&shown, self.selected));
         cx.notify();
     }
 
-    fn row_index(&self, item: usize) -> usize {
-        let shown = self.shown();
-        let mut row = 0;
-        for (i, cmd) in shown.iter().enumerate() {
-            if i == 0 || shown[i - 1].group != cmd.group {
-                row += 1;
-            }
-            if i == item {
-                return row;
-            }
-            row += 1;
+    fn confirm(&mut self, cx: &mut Context<Self>) {
+        match self.shown().get(self.selected).map(|(_, e)| *e) {
+            Some(Entry::Intent(i)) => cx.emit(PaletteEvent::OpenIntent(self.intents[i].id)),
+            Some(Entry::Command(i)) => cx.emit(PaletteEvent::Run(self.commands[i].action)),
+            None => {}
         }
-        row
     }
 
-    fn confirm(&mut self, cx: &mut Context<Self>) {
-        let action = self.shown().get(self.selected).map(|c| c.action);
-        if let Some(action) = action {
-            cx.emit(PaletteEvent::Run(action));
+    fn row(&self, idx: usize, entry: Entry, on: bool, cx: &mut Context<Self>) -> AnyElement {
+        let id = ("palette-item", idx);
+        let hover = cx.listener(move |this: &mut Self, _: &gpui_kit::MouseMoveEvent, _, cx| {
+            if this.selected != idx {
+                this.selected = idx;
+                cx.notify();
+            }
+        });
+        match entry {
+            Entry::Intent(i) => {
+                let intent = &self.intents[i];
+                let target = intent.id;
+                ui::list_row(id, Lead::Dot(intent.tone), intent.title.clone(), on)
+                    .on_mouse_move(hover)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(PaletteEvent::OpenIntent(target))))
+                    .child(secondary(intent.note.clone()))
+                    .into_any_element()
+            }
+            Entry::Command(i) => {
+                let cmd = &self.commands[i];
+                let action = cmd.action;
+                ui::list_row(id, Lead::Icon(cmd.icon), cmd.title.clone(), on)
+                    .on_mouse_move(hover)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(PaletteEvent::Run(action))))
+                    .child(secondary(ui::capitalize(&cmd.hint)))
+                    .when(!cmd.keys.is_empty(), |d| d.child(ui::kbd_group(&cmd.keys)))
+                    .into_any_element()
+            }
         }
     }
+}
+
+/// Index de la ligne dans la liste, en-têtes de groupe compris.
+fn row_index(shown: &[(Section, Entry)], item: usize) -> usize {
+    let mut row = 0;
+    for (i, (section, _)) in shown.iter().enumerate() {
+        if i == 0 || shown[i - 1].0 != *section {
+            row += 1;
+        }
+        if i == item {
+            return row;
+        }
+        row += 1;
+    }
+    row
+}
+
+/// Le détail d'une ligne, à droite du titre, discret.
+fn secondary(t: impl Into<SharedString>) -> impl IntoElement {
+    div().flex_shrink(1.).min_w_0().max_w(u(220.)).truncate().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(t.into())
 }
 
 impl Render for Palette {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown: Vec<Command> = self.shown().into_iter().cloned().collect();
+        let shown = self.shown();
         let count = shown.len();
         let active = self.selected.min(count.saturating_sub(1));
-        let tool = shown.get(active).map(|c| c.id.clone());
 
-        let mut rows: Vec<AnyElement> = Vec::with_capacity(count + 4);
-        for (idx, cmd) in shown.iter().enumerate() {
-            if idx == 0 || shown[idx - 1].group != cmd.group {
+        let mut rows: Vec<AnyElement> = Vec::with_capacity(count + 3);
+        let mut height = 2. * sp::S3;
+        for (idx, (section, entry)) in shown.iter().enumerate() {
+            if idx == 0 || shown[idx - 1].0 != *section {
                 rows.push(
                     div()
-                        .px(u(8.))
-                        .pt(u(10.))
-                        .pb(u(4.))
-                        .child(ui::label(cmd.group.label()))
+                        .flex()
+                        .flex_none()
+                        .items_end()
+                        .h(u(size::ROW_COMPACT))
+                        .px(u(sp::S4))
+                        .pb(u(sp::S2))
+                        .child(ui::label(section.label()))
                         .into_any_element(),
                 );
+                height += size::ROW_COMPACT;
             }
-            let on = idx == active;
-            let action = cmd.action;
-            rows.push(
-                div()
-                    .id(("palette-item", idx))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(u(8.))
-                    .h(u(34.))
-                    .px(u(8.))
-                    .rounded(u(5.))
-                    .cursor_pointer()
-                    .map(|d| if on { d.bg(theme::bg_selected()) } else { d.hover(|s| s.bg(theme::bg_hover())) })
-                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                        if this.selected != idx {
-                            this.selected = idx;
-                            cx.notify();
-                        }
-                    }))
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(PaletteEvent::Run(action))))
-                    .child(div().flex().text_color(theme::text_secondary()).child(ui::icon(cmd.icon, 16., theme::text_secondary())))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_baseline()
-                            .gap(u(8.))
-                            .child(div().flex_none().max_w(relative(0.7)).truncate().child(cmd.title.clone()))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(u(11.))
-                                    .text_color(theme::text_tertiary())
-                                    .child(cmd.hint.clone()),
-                            ),
-                    )
-                    .when(!cmd.keys.is_empty(), |d| d.child(ui::kbd_group(&cmd.keys)))
-                    .into_any_element(),
-            );
+            rows.push(self.row(idx, *entry, idx == active, cx));
+            height += size::ROW;
         }
+        let list_h = if count == 0 { size::ROW_TALL * 2. } else { height.min(LIST_MAX_H) };
 
-        div()
-            .id("palette")
-            .key_context("Palette")
-            .occlude()
-            .on_action(cx.listener(|this, _: &act::SelectPrev, _, cx| this.step(-1, cx)))
-            .on_action(cx.listener(|this, _: &act::SelectNext, _, cx| this.step(1, cx)))
-            .on_action(cx.listener(|this, _: &act::Confirm, _, cx| this.confirm(cx)))
-            .on_action(cx.listener(|_, _: &act::Close, _, cx| cx.emit(PaletteEvent::Close)))
-            // Un clic dans la palette ne doit pas atteindre le voile, qui la fermerait.
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .w(u(600.))
-            .max_w_full()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .rounded(u(12.))
-            .bg(theme::bg_raised())
-            .border_1()
-            .border_color(theme::border_default())
-            .shadow_2xl()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(u(10.))
-                    .h(u(48.))
-                    .pl(u(14.))
-                    .pr(u(12.))
-                    .border_b_1()
-                    .border_color(theme::border_subtle())
-                    .child(div().flex().text_color(theme::text_tertiary()).child(ui::icon(IconName::Search, 16., theme::text_tertiary())))
-                    .child(div().flex_1().min_w_0().text_size(u(15.)).child(Input::new(&self.input)))
-                    .child(ui::kbd("Échap")),
-            )
-            .child(
-                div()
-                    .id("palette-list")
-                    .track_scroll(&self.scroll)
-                    .overflow_y_scroll()
-                    .max_h(u(360.))
-                    .flex()
-                    .flex_col()
-                    .gap(u(1.))
-                    .p(u(6.))
-                    .children(rows)
-                    .when(count == 0, |d| {
-                        d.child(
-                            div()
-                                .py(u(16.))
-                                .px(u(8.))
-                                .text_center()
-                                .text_size(u(12.))
-                                .text_color(theme::text_tertiary())
-                                .child(format!("Aucune commande ne correspond à « {} ».", self.query)),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(u(16.))
-                    .h(u(34.))
-                    .px(u(14.))
-                    .border_t_1()
-                    .border_color(theme::border_subtle())
-                    .bg(theme::bg_panel())
-                    .text_size(u(11.))
-                    .text_color(theme::text_tertiary())
-                    .child(hint(&["↑", "↓"], "parcourir"))
-                    .child(hint(&["⏎"], "exécuter"))
-                    .child(hint(&["Échap"], "fermer"))
-                    .when_some(tool, |d, tool| {
-                        d.child(
-                            div()
-                                .ml_auto()
-                                .flex()
-                                .items_center()
-                                .gap(u(4.))
-                                .min_w_0()
-                                .child("outil")
-                                .child(
+        // Le pied dit ce que fait Entrée, et le raccourci direct de la commande choisie.
+        let (verb, keys): (&str, Vec<&'static str>) = match shown.get(active).map(|(_, e)| *e) {
+            Some(Entry::Intent(_)) => ("ouvrir le fil", Vec::new()),
+            Some(Entry::Command(i)) => ("exécuter", self.commands[i].keys.clone()),
+            None => ("exécuter", Vec::new()),
+        };
+
+        ui::fade_in(
+            "palette-fade",
+            ui::floating(3)
+                .id("palette")
+                .key_context("Palette")
+                .occlude()
+                .on_action(cx.listener(|this, _: &act::SelectPrev, _, cx| this.step(-1, cx)))
+                .on_action(cx.listener(|this, _: &act::SelectNext, _, cx| this.step(1, cx)))
+                .on_action(cx.listener(|this, _: &act::Confirm, _, cx| this.confirm(cx)))
+                .on_action(cx.listener(|_, _: &act::Close, _, cx| cx.emit(PaletteEvent::Close)))
+                // Un clic dans la palette ne doit pas atteindre le voile, qui la fermerait.
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .w(u(600.))
+                .max_w_full()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(sp::S5))
+                        .h(u(48.))
+                        .pl(u(sp::S7))
+                        .pr(u(sp::S6))
+                        .border_b_1()
+                        .border_color(theme::border_subtle())
+                        .child(ui::icon(IconName::Search, 16., theme::text_tertiary()))
+                        .child(div().flex_1().min_w_0().text_size(u(text::MD)).child(Input::new(&self.input)))
+                        .child(ui::kbd("Échap")),
+                )
+                .child(
+                    div().flex().flex_col().h(u(list_h)).child(ui::scroll_y(
+                        "palette-scrollbar",
+                        &self.scroll,
+                        div()
+                            .id("palette-list")
+                            .flex()
+                            .flex_col()
+                            .p(u(sp::S3))
+                            .children(rows)
+                            .when(count == 0, |d| {
+                                d.child(
                                     div()
-                                        .font_family(theme::font_mono())
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme::text_secondary())
-                                        .truncate()
-                                        .child(tool),
-                                ),
-                        )
-                    }),
-            )
+                                        .flex()
+                                        .flex_1()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap(u(sp::S4))
+                                        .text_size(u(text::SM))
+                                        .text_color(theme::text_tertiary())
+                                        .child(ui::icon(IconName::Search, 14., theme::text_disabled()))
+                                        .child(format!("Rien ne correspond à « {} ».", self.query.trim())),
+                                )
+                            }),
+                    )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(sp::S7))
+                        .h(u(size::CONTROL_LG))
+                        .px(u(sp::S7))
+                        .border_t_1()
+                        .border_color(theme::border_subtle())
+                        .bg(theme::bg_panel())
+                        .child(ui::key_hint(&["↑", "↓"], "parcourir"))
+                        .child(ui::key_hint(&["⏎"], verb))
+                        .child(ui::key_hint(&["Échap"], "fermer"))
+                        .when(!keys.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .ml_auto()
+                                    .flex()
+                                    .items_center()
+                                    .gap(u(sp::S3))
+                                    .text_size(u(text::XS))
+                                    .text_color(theme::text_tertiary())
+                                    .child("Raccourci")
+                                    .child(ui::kbd_group(&keys)),
+                            )
+                        }),
+                ),
+        )
     }
 }
 
-fn hint(keys: &[&str], text: &'static str) -> impl IntoElement {
-    div().flex().items_center().gap(u(3.)).child(ui::kbd_group(keys)).child(div().ml(u(3.)).child(text))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn les_en_tetes_de_groupe_comptent_dans_le_defilement() {
+        let shown = [
+            (Section::Intents, Entry::Intent(0)),
+            (Section::Intents, Entry::Intent(1)),
+            (Section::GoTo, Entry::Command(0)),
+            (Section::Actions, Entry::Command(1)),
+        ];
+        // En-tête, intention, intention, en-tête, commande, en-tête, commande.
+        assert_eq!(row_index(&shown, 0), 1);
+        assert_eq!(row_index(&shown, 1), 2);
+        assert_eq!(row_index(&shown, 2), 4);
+        assert_eq!(row_index(&shown, 3), 6);
+    }
 }

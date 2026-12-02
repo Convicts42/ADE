@@ -126,7 +126,8 @@ fn main() {
             let workspace = cx.new(|cx| {
                 let mut ws = Workspace::new(slots, active, cx);
                 if !refused.is_empty() {
-                    ws.notify("Un projet est resté fermé", &refused.join(" ; "), cx);
+                    let title = if refused.len() > 1 { "Des projets sont restés fermés" } else { "Un projet est resté fermé" };
+                    ws.notify_error(title, &refused.join(" ; "), cx);
                 }
                 ws
             });

@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, FocusHandle, KeyDownEvent, ModifiersChangedEvent, ScrollHandle, Subscription, Window, div,
-    px, relative,
+    Context, DragMoveEvent, Entity, FocusHandle, KeyDownEvent, ModifiersChangedEvent, ScrollHandle, Subscription, Window, div,
+    point, px, relative,
 };
 use serde_json::json;
 use zyvro_core::command::{self, Command};
@@ -19,20 +19,100 @@ use zyvro_core::decision::DecisionKind;
 use zyvro_core::ids::{DecisionId, IntentId};
 use zyvro_core::model::{Activity, Human, Project, Usage};
 use zyvro_core::tools;
-use zyvro_core::{Action, Actor, Destination, ShellSnapshot, Zoom};
+use zyvro_core::{Action, Actor, Destination, IconName, ShellSnapshot, Zoom};
 use zyvro_engine::{Engine, McpServer, Orchestrator, git_branch};
 
 use crate::actions::{self as act, go};
-use crate::palette::{Palette, PaletteEvent};
+use crate::palette::{Palette, PaletteEvent, PaletteIntent};
 use crate::review::Review;
 use crate::thread::Composer;
-use crate::theme::{self, FONT_SANS, REM_PX, u};
+use crate::theme::{self, FONT_SANS, REM_PX, Tone, leading, text, u};
+use crate::ui;
 
 /// Message éphémère en bas à droite.
 pub struct Toast {
     pub id: u64,
+    pub tone: ToastTone,
     pub title: String,
     pub text: String,
+}
+
+/// Toasts visibles en même temps, au plus : le plus ancien laisse sa place.
+const TOASTS_MAX: usize = 3;
+
+/// Le ton d'un toast : une teinte, une icône.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ToastTone {
+    Info,
+    Success,
+    Error,
+}
+
+impl ToastTone {
+    pub(crate) fn tone(self) -> Tone {
+        match self {
+            ToastTone::Info => Tone::Accent,
+            ToastTone::Success => Tone::Success,
+            ToastTone::Error => Tone::Danger,
+        }
+    }
+
+    pub(crate) fn icon(self) -> IconName {
+        match self {
+            ToastTone::Info => IconName::Info,
+            ToastTone::Success => IconName::Check,
+            ToastTone::Error => IconName::Alert,
+        }
+    }
+
+    /// Le ton d'un message dont l'écran n'a pas dit le ton : un refus, un
+    /// échec se lisent dans le titre.
+    fn guess(title: &str) -> Self {
+        let t = zyvro_core::text::fold(title);
+        let error = ["refus", "illisible", "impossible", "echec", "ne s'ouvre pas", "trop de", "reste ferme"];
+        if error.iter().any(|w| t.contains(w)) { ToastTone::Error } else { ToastTone::Info }
+    }
+
+    /// Combien de temps il reste : une erreur se lit plus longtemps.
+    fn lifetime(self) -> Duration {
+        match self {
+            ToastTone::Error => Duration::from_secs(10),
+            _ => Duration::from_secs(6),
+        }
+    }
+}
+
+/// Les bords qu'on peut tirer pour changer la largeur d'un panneau.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Edge {
+    Sidebar,
+    Progress,
+    Review,
+}
+
+/// Ce qu'on tire pendant un redimensionnement.
+pub(crate) struct PanelDrag(pub(crate) Edge);
+
+/// Rien ne suit le pointeur pendant un redimensionnement.
+pub(crate) struct DragGhost;
+
+impl Render for DragGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// Largeurs des panneaux (px à 100 %) : par défaut et bornes.
+pub(crate) mod widths {
+    pub const SIDEBAR: f32 = 264.0;
+    pub const SIDEBAR_MIN: f32 = 220.0;
+    pub const SIDEBAR_MAX: f32 = 380.0;
+    pub const PROGRESS: f32 = 440.0;
+    pub const PROGRESS_MIN: f32 = 320.0;
+    pub const PROGRESS_MAX: f32 = 640.0;
+    pub const REVIEW_MIN: f32 = 420.0;
+    /// Ce qui reste au moins au fil à côté d'un panneau.
+    pub const THREAD_MIN: f32 = 420.0;
 }
 
 /// Ce qui a déjà été signalé à l'humain.
@@ -50,7 +130,7 @@ enum Signal {
 }
 
 /// Ce que montre la zone principale : le fil d'une intention, une nouvelle
-/// intention à écrire, ou un espace (Atelier, Projet, Coûts, Réglages).
+/// intention à écrire, ou un espace (Maintenant, Mémoire, Coûts, Réglages).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum View {
     Intent(IntentId),
@@ -69,12 +149,29 @@ pub struct Workspace {
     pub(crate) dnd: bool,
     pub(crate) zoom: Zoom,
     pub(crate) menu_open: bool,
-    pub(crate) toast: Option<Toast>,
+    /// Les messages éphémères, du plus ancien au plus récent.
+    pub(crate) toasts: Vec<Toast>,
     pub(crate) commands: Vec<Command>,
     palette: Option<(Entity<Palette>, Subscription)>,
     /// Le champ pour écrire au manager, dans le fil ou pour une nouvelle intention.
     pub(crate) composer: Option<Composer>,
     pub(crate) thread_scroll: ScrollHandle,
+    /// Les barres de défilement de la coque : barre latérale, zone principale, revue.
+    pub(crate) sidebar_scroll: ScrollHandle,
+    pub(crate) main_scroll: ScrollHandle,
+    pub(crate) review_scroll: ScrollHandle,
+    /// Largeurs tirées à la main (px à 100 %) ; la revue suit la fenêtre tant qu'on n'y touche pas.
+    pub(crate) sidebar_w: f32,
+    pub(crate) progress_w: f32,
+    pub(crate) review_w: Option<f32>,
+    /// Le bord qu'on tire en ce moment.
+    pub(crate) resizing: Option<Edge>,
+    /// Les intentions terminées sont toutes dépliées dans la barre latérale.
+    pub(crate) show_all_done: bool,
+    /// La fermeture de ce projet (son dossier) attend ta confirmation : des agents y travaillent.
+    pub(crate) confirm_close: Option<PathBuf>,
+    /// Un projet en cours d'ouverture, hors du thread de l'interface : son dossier et son nom.
+    pub(crate) opening: Option<(PathBuf, String)>,
     /// Le fil affiché et son nombre d'éléments : un de plus, on descend le voir.
     pub(crate) thread_seen: Option<(View, usize)>,
     /// Les demandes de permission traitées sont dépliées dans le fil.
@@ -122,6 +219,7 @@ impl Workspace {
         let crate::projects::Opened { engine, mcp, agents, .. } = slots[active].held.take().expect("le projet montré est ouvert");
 
         let me = Human::from_env();
+        let saved = crate::projects::remembered().widths;
         let mut ws = Self {
             focus: cx.focus_handle(),
             view: View::NewIntent,
@@ -144,11 +242,21 @@ impl Workspace {
             dnd: false,
             zoom: Zoom::default(),
             menu_open: false,
-            toast: None,
+            toasts: Vec::new(),
             commands: command::registry(),
             palette: None,
             composer: None,
             thread_scroll: ScrollHandle::new(),
+            sidebar_scroll: ScrollHandle::new(),
+            main_scroll: ScrollHandle::new(),
+            review_scroll: ScrollHandle::new(),
+            sidebar_w: saved.sidebar.unwrap_or(widths::SIDEBAR).clamp(widths::SIDEBAR_MIN, widths::SIDEBAR_MAX),
+            progress_w: saved.progress.unwrap_or(widths::PROGRESS).clamp(widths::PROGRESS_MIN, widths::PROGRESS_MAX),
+            review_w: saved.review.map(|w| w.max(widths::REVIEW_MIN)),
+            resizing: None,
+            show_all_done: false,
+            confirm_close: None,
+            opening: None,
             thread_seen: None,
             show_noise: false,
             review: None,
@@ -216,6 +324,10 @@ impl Workspace {
     /// Change ce que montre la zone principale.
     pub(crate) fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
         self.review = None;
+        if view != self.view {
+            // Un autre écran s'ouvre en haut, pas là où le précédent était descendu.
+            self.main_scroll.set_offset(point(px(0.), px(0.)));
+        }
         self.view = view;
         match view {
             View::Intent(id) => self.load_archived(id, cx),
@@ -241,7 +353,7 @@ impl Workspace {
         self.set_view(View::Intent(id), window, cx);
     }
 
-    /// Va à ce qui t'attend : le premier fil qui a une décision ouverte, sinon l'Atelier.
+    /// Va à ce qui t'attend : le premier fil qui a une décision ouverte, sinon « Maintenant ».
     pub(crate) fn open_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let first = self.engine.read(|s| crate::sidebar::sidebar_rows(s, None, None).0.first().map(|r| r.id));
         match first {
@@ -488,6 +600,7 @@ impl Workspace {
         self.composer = None;
         self.knowledge_view = None;
         self.checks_form = None;
+        self.show_all_done = false;
         let view = view.unwrap_or_else(|| self.default_view());
         self.set_view(view, window, cx);
         crate::projects::remember(&self.slots, self.active_project);
@@ -515,26 +628,104 @@ impl Workspace {
         .detach();
     }
 
-    /// Ouvre un projet de plus (ou montre celui qui l'est déjà).
+    /// Ouvre un projet de plus (ou montre celui qui l'est déjà). Le journal se
+    /// relit hors du thread de l'interface : un onglet « Ouverture… » en tient la place.
     pub(crate) fn add_project(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(i) = self.slots.iter().position(|s| crate::projects::same(&s.root, &root)) {
             self.switch_project(i, window, cx);
             return;
         }
-        if self.slots.len() >= crate::projects::MAX_OPEN {
-            self.notify("Trop de projets ouverts", &format!("Au plus {} : ferme un onglet d’abord (chacun garde son serveur et ses agents).", crate::projects::MAX_OPEN), cx);
+        if self.opening.is_some() {
+            self.notify("Un projet s’ouvre déjà", "Attends qu’il soit prêt pour en ouvrir un autre.", cx);
             return;
         }
-        match crate::projects::open(&root) {
+        if self.slots.len() >= crate::projects::MAX_OPEN {
+            self.notify_error("Trop de projets ouverts", &format!("Ferme un onglet d’abord : {} projets au plus.", crate::projects::MAX_OPEN), cx);
+            return;
+        }
+        let name = root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
+        self.opening = Some((root.clone(), name));
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let opened = cx.background_executor().spawn(async move { crate::projects::open(&root) }).await;
+            this.update_in(cx, |ws, window, cx| ws.opened(opened, window, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Le projet demandé est ouvert (ou refusé) : il prend son onglet et passe à l'écran.
+    fn opened(&mut self, opened: Result<crate::projects::Opened, String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.opening = None;
+        match opened {
             Ok(opened) => {
+                let root = opened.engine.root().to_path_buf();
+                // Ouvert entre-temps par un autre chemin : on garde le premier.
+                if let Some(i) = self.slots.iter().position(|s| crate::projects::same(&s.root, &root)) {
+                    opened.agents.stop_all();
+                    self.switch_project(i, window, cx);
+                    return;
+                }
                 Self::listen(&opened.engine, cx);
                 let name = opened.engine.name();
-                let root = opened.engine.root().to_path_buf();
                 self.slots.push(crate::projects::Slot { root, name: name.clone(), held: Some(opened) });
                 self.switch_project(self.slots.len() - 1, window, cx);
-                self.notify(&format!("{name} ouvert"), "Ses agents travaillent aussi quand un autre projet est à l’écran.", cx);
+                self.notify_success(&format!("{name} ouvert"), "Ses agents continuent même quand un autre projet est à l’écran.", cx);
             }
-            Err(e) => self.notify("Ce dossier ne s’ouvre pas comme projet", &e, cx),
+            Err(e) => self.notify_error("Ce dossier ne s’ouvre pas comme projet", &e, cx),
+        }
+        cx.notify();
+    }
+
+    /// Combien d'agents travaillent dans ce projet ouvert.
+    pub(crate) fn agents_in(&self, index: usize) -> usize {
+        if index == self.active_project {
+            return self.agents.agents().len();
+        }
+        self.slots.get(index).and_then(|s| s.held.as_ref()).map_or(0, |o| o.agents.agents().len())
+    }
+
+    /// Demande à fermer l'onglet d'un projet : si des agents y travaillent, il
+    /// faut le confirmer.
+    pub(crate) fn request_close_project(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.slots.len() < 2 || index >= self.slots.len() {
+            return;
+        }
+        if self.agents_in(index) > 0 {
+            self.close_overlays(window, cx);
+            self.confirm_close = Some(self.slots[index].root.clone());
+            // Le clavier revient à la fenêtre : Échap et Entrée vont au dialogue, pas à un champ.
+            window.focus(&self.focus, cx);
+            cx.notify();
+        } else {
+            self.close_project(index, window, cx);
+        }
+    }
+
+    /// La fermeture confirmée : le projet retenu, s'il est toujours ouvert.
+    pub(crate) fn confirm_close_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.confirm_close.take() else { return };
+        if let Some(i) = self.slots.iter().position(|s| s.root == root) {
+            self.close_project(i, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Montre l'onglet suivant (`delta` = 1) ou précédent (-1), en boucle.
+    fn cycle_project(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.slots.len();
+        if n < 2 {
+            return;
+        }
+        let next = (self.active_project as isize + delta).rem_euclid(n as isize) as usize;
+        self.close_overlays(window, cx);
+        self.switch_project(next, window, cx);
+    }
+
+    /// Ctrl 1 … 8 : le n-ième onglet (compté à partir de 0 ici).
+    fn show_project(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index < self.slots.len() {
+            self.close_overlays(window, cx);
+            self.switch_project(index, window, cx);
         }
     }
 
@@ -558,7 +749,7 @@ impl Workspace {
             drop(opened);
         }
         crate::projects::remember(&self.slots, self.active_project);
-        self.notify(&format!("{} fermé", slot.name), "Ses agents sont arrêtés ; son journal garde tout. « + » le rouvre.", cx);
+        self.notify(&format!("{} fermé", slot.name), "Son journal garde tout : « + » le rouvre.", cx);
         self.refresh(cx);
     }
 
@@ -572,13 +763,14 @@ impl Workspace {
         match result {
             Ok(out) => {
                 let label = out["label"].as_str().unwrap_or(answer).to_owned();
-                let text = match out["knowledge"].as_str() {
-                    Some(k) => format!("« {label} ». Ajoutée au savoir du projet ({k})."),
-                    None => format!("« {label} »."),
+                let text = if out["knowledge"].is_string() {
+                    format!("« {label} », ajoutée au savoir du projet.")
+                } else {
+                    format!("« {label} ».")
                 };
-                self.notify(&format!("Réponse enregistrée pour {decision}"), &text, cx);
+                self.notify_success("Réponse enregistrée", &text, cx);
             }
-            Err(e) => self.notify("Réponse refusée", &e.to_string(), cx),
+            Err(e) => self.notify_error("Réponse refusée", &e.to_string(), cx),
         }
     }
 
@@ -602,7 +794,9 @@ impl Workspace {
                 self.menu_open = !self.menu_open;
             }
             Action::Dismiss => {
-                if self.menu_open {
+                if self.confirm_close.is_some() {
+                    self.confirm_close = None;
+                } else if self.menu_open {
                     self.menu_open = false;
                 } else if self.palette.is_some() {
                     self.close_palette(window, cx);
@@ -618,9 +812,9 @@ impl Workspace {
                 let paused = !self.agents.paused();
                 self.agents.set_paused(paused);
                 if paused {
-                    self.notify("Agents suspendus", "Plus aucun lancement. Ceux qui travaillent finissent leur tâche.", cx);
+                    self.notify("Agents suspendus", "Plus aucun lancement ; ceux qui travaillent finissent leur tâche.", cx);
                 } else {
-                    self.notify("Agents repris", "Le manager et les sessions repartent sur le travail en attente.", cx);
+                    self.notify("Agents repris", "Le manager et les sessions reprennent le travail en attente.", cx);
                 }
             }
             Action::OpenProject => self.choose_project(cx),
@@ -650,9 +844,15 @@ impl Workspace {
 
     fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let commands = self.commands.clone();
-        let palette = cx.new(|cx| Palette::new(commands, window, cx));
+        // Les intentions du projet, dans l'ordre de la barre latérale.
+        let intents: Vec<PaletteIntent> = self.engine.read(|s| {
+            let (w, a, d) = crate::sidebar::sidebar_rows(s, None, None);
+            w.into_iter().chain(a).chain(d).map(|r| PaletteIntent { id: r.id, title: r.title, note: r.note, tone: r.tone }).collect()
+        });
+        let palette = cx.new(|cx| Palette::new(commands, intents, window, cx));
         let subscription = cx.subscribe_in(&palette, window, |this, _, event, window, cx| match event {
             PaletteEvent::Run(action) => this.run(*action, window, cx),
+            PaletteEvent::OpenIntent(id) => this.select_intent(*id, window, cx),
             PaletteEvent::Close => {
                 this.close_palette(window, cx);
                 cx.notify();
@@ -673,27 +873,105 @@ impl Workspace {
         window.set_rem_size(px(REM_PX * zoom.factor() as f32));
     }
 
+    /// Un message éphémère ; son ton se lit dans le titre (un refus est une erreur).
     pub fn notify(&mut self, title: &str, text: &str, cx: &mut Context<Self>) {
+        self.push_toast(ToastTone::guess(title), title, text, cx);
+    }
+
+    /// Un message éphémère qui dit que c'est fait.
+    pub(crate) fn notify_success(&mut self, title: &str, text: &str, cx: &mut Context<Self>) {
+        self.push_toast(ToastTone::Success, title, text, cx);
+    }
+
+    /// Un message éphémère qui dit ce qui a échoué ; il reste plus longtemps.
+    pub(crate) fn notify_error(&mut self, title: &str, text: &str, cx: &mut Context<Self>) {
+        self.push_toast(ToastTone::Error, title, text, cx);
+    }
+
+    fn push_toast(&mut self, tone: ToastTone, title: &str, text: &str, cx: &mut Context<Self>) {
         self.toast_seq += 1;
         let id = self.toast_seq;
-        self.toast = Some(Toast { id, title: title.into(), text: text.into() });
+        self.toasts.push(Toast { id, tone, title: title.into(), text: text.into() });
+        if self.toasts.len() > TOASTS_MAX {
+            self.toasts.remove(0);
+        }
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(6)).await;
-            this.update(cx, |this, cx| {
-                if this.toast.as_ref().is_some_and(|t| t.id == id) {
-                    this.toast = None;
-                    cx.notify();
-                }
-            })
-            .ok();
+            cx.background_executor().timer(tone.lifetime()).await;
+            this.update(cx, |this, cx| this.close_toast(id, cx)).ok();
         })
         .detach();
         cx.notify();
     }
 
-    pub(crate) fn close_toast(&mut self, cx: &mut Context<Self>) {
-        self.toast = None;
+    pub(crate) fn close_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        let before = self.toasts.len();
+        self.toasts.retain(|t| t.id != id);
+        if self.toasts.len() != before {
+            cx.notify();
+        }
+    }
+
+    /// Le bord tiré suit le pointeur, dans ses bornes.
+    fn drag_edge(&mut self, event: &DragMoveEvent<PanelDrag>, window: &mut Window, cx: &mut Context<Self>) {
+        let edge = event.drag(cx).0;
+        let rem = window.rem_size();
+        let x = event.event.position.x / rem * REM_PX;
+        let total = window.viewport_size().width / rem * REM_PX;
+        // Ce qu'il reste à droite de la barre latérale, une fois le fil servi.
+        let room = total - self.sidebar_w - widths::THREAD_MIN;
+        match edge {
+            Edge::Sidebar => self.sidebar_w = x.clamp(widths::SIDEBAR_MIN, widths::SIDEBAR_MAX),
+            Edge::Progress => {
+                self.progress_w = (total - x).clamp(widths::PROGRESS_MIN, widths::PROGRESS_MAX.min(room).max(widths::PROGRESS_MIN));
+            }
+            Edge::Review => self.review_w = Some((total - x).clamp(widths::REVIEW_MIN, room.max(widths::REVIEW_MIN))),
+        }
+        self.resizing = Some(edge);
         cx.notify();
+    }
+
+    /// Le glisser est fini : les largeurs sont retenues pour la prochaine fois.
+    fn end_resize(&mut self) {
+        if self.resizing.take().is_some() {
+            crate::projects::remember_widths(crate::projects::Widths {
+                sidebar: Some(self.sidebar_w),
+                progress: Some(self.progress_w),
+                review: self.review_w,
+            });
+        }
+    }
+
+    /// Une saisie a le clavier : les lettres et les flèches lui reviennent.
+    fn typing(&self) -> bool {
+        self.review.as_ref().is_some_and(|r| r.writing())
+            || self.composer.as_ref().is_some_and(|c| c.focused)
+            || self.checks_form.as_ref().is_some_and(|f| f.typing())
+            || self.knowledge_view.as_ref().is_some_and(|v| v.typing())
+    }
+
+    /// Flèches haut et bas : l'intention précédente ou suivante de la barre latérale.
+    fn step_intent(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let show_all = self.show_all_done;
+        let order: Vec<IntentId> = self.engine.read(|s| {
+            let (w, a, d) = crate::sidebar::sidebar_rows(s, None, None);
+            let done = if show_all { d.len() } else { d.len().min(crate::sidebar::DONE_SHOWN) };
+            w.into_iter().chain(a).chain(d.into_iter().take(done)).map(|r| r.id).collect()
+        });
+        if order.is_empty() {
+            return;
+        }
+        let at = match self.view {
+            View::Intent(id) => order.iter().position(|i| *i == id),
+            _ => None,
+        };
+        let next = match at {
+            Some(i) => (i as isize + delta).clamp(0, order.len() as isize - 1) as usize,
+            None if delta > 0 => 0,
+            None => order.len() - 1,
+        };
+        if at != Some(next) {
+            self.select_intent(order[next], window, cx);
+        }
     }
 
     fn on_modifiers(&mut self, event: &ModifiersChangedEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -713,12 +991,19 @@ impl Workspace {
         }
     }
 
-    /// Dans un fil (et dans l'Atelier), les touches affichées répondent à sa
-    /// première décision ouverte ; pas pendant qu'on écrit.
+    /// Dans un fil (et dans « Maintenant »), les touches affichées répondent à
+    /// sa première décision ouverte ; pas pendant qu'on écrit. Les flèches
+    /// passent d'une intention à l'autre.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.alt_armed = false;
         let m = event.keystroke.modifiers;
-        if self.has_overlay() || m.control || m.alt || m.platform || self.composer.as_ref().is_some_and(|c| c.focused) {
+        // Entrée confirme la fermeture demandée (Échap l'annule, par `Dismiss`).
+        if self.confirm_close.is_some() && event.keystroke.key == "enter" {
+            cx.stop_propagation();
+            self.confirm_close_project(window, cx);
+            return;
+        }
+        if self.has_overlay() || m.control || m.alt || m.platform || self.typing() {
             return;
         }
         let key = event.keystroke.key.to_lowercase();
@@ -726,6 +1011,11 @@ impl Workspace {
             if self.review_key(&key, window, cx) {
                 cx.stop_propagation();
             }
+            return;
+        }
+        if !m.shift && (key == "up" || key == "down") {
+            cx.stop_propagation();
+            self.step_intent(if key == "up" { -1 } else { 1 }, window, cx);
             return;
         }
         let scope = match self.view {
@@ -757,21 +1047,23 @@ impl Workspace {
     }
 
     fn has_overlay(&self) -> bool {
-        self.palette.is_some() || self.menu_open
+        self.palette.is_some() || self.menu_open || self.confirm_close.is_some()
     }
 }
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window_active = window.is_window_active();
+        // Le glisser d'un bord s'est fini (bouton relâché, où que ce soit).
+        if self.resizing.is_some() && !cx.has_active_drag() {
+            self.end_resize();
+        }
         // Pendant qu'on écrit un retour, « g » puis « n » sont des lettres, pas
-        // un raccourci : « page » ne doit pas ouvrir le Projet.
+        // un raccourci : « page » ne doit pas ouvrir « Maintenant ».
         self.ensure_composer(window, cx);
-        let typing = self.review.as_ref().is_some_and(|r| r.writing())
-            || self.composer.as_ref().is_some_and(|c| c.focused)
-            || self.checks_form.as_ref().is_some_and(|f| f.typing())
-            || self.knowledge_view.as_ref().is_some_and(|v| v.typing());
+        let typing = self.typing();
         let key_context = if self.has_overlay() || typing { "Workspace overlay" } else { act::WORKSPACE };
+        let resizing = self.resizing;
 
         div()
             .id("workspace")
@@ -790,8 +1082,25 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &act::GoCosts, w, cx| this.run(go(Destination::Costs), w, cx)))
             .on_action(cx.listener(|this, _: &act::GoKnowledge, w, cx| this.run(go(Destination::Knowledge), w, cx)))
             .on_action(cx.listener(|this, _: &act::GoSettings, w, cx| this.run(go(Destination::Settings), w, cx)))
+            .on_action(cx.listener(|this, _: &act::NextProject, w, cx| this.cycle_project(1, w, cx)))
+            .on_action(cx.listener(|this, _: &act::PrevProject, w, cx| this.cycle_project(-1, w, cx)))
+            .on_action(cx.listener(|this, _: &act::Project1, w, cx| this.show_project(0, w, cx)))
+            .on_action(cx.listener(|this, _: &act::Project2, w, cx| this.show_project(1, w, cx)))
+            .on_action(cx.listener(|this, _: &act::Project3, w, cx| this.show_project(2, w, cx)))
+            .on_action(cx.listener(|this, _: &act::Project4, w, cx| this.show_project(3, w, cx)))
+            .on_action(cx.listener(|this, _: &act::Project5, w, cx| this.show_project(4, w, cx)))
+            .on_action(cx.listener(|this, _: &act::Project6, w, cx| this.show_project(5, w, cx)))
+            .on_action(cx.listener(|this, _: &act::Project7, w, cx| this.show_project(6, w, cx)))
+            .on_action(cx.listener(|this, _: &act::Project8, w, cx| this.show_project(7, w, cx)))
             .on_modifiers_changed(cx.listener(Self::on_modifiers))
             .on_key_down(cx.listener(Self::on_key_down))
+            // Les bords des panneaux suivent le pointeur tant qu'on les tire.
+            .on_drag_move(cx.listener(Self::drag_edge))
+            .on_drop(cx.listener(|this, _: &PanelDrag, _, cx| {
+                this.end_resize();
+                cx.notify();
+            }))
+            .when(resizing.is_some(), |d| d.cursor_col_resize())
             .relative()
             .size_full()
             .flex()
@@ -799,8 +1108,8 @@ impl Render for Workspace {
             .bg(theme::bg_app())
             .text_color(theme::text_primary())
             .font_family(FONT_SANS)
-            .text_size(u(13.))
-            .line_height(relative(1.45))
+            .text_size(u(text::BASE))
+            .line_height(relative(leading::NORMAL))
             .child(self.render_title_bar(window, cx))
             .child(
                 div()
@@ -814,68 +1123,105 @@ impl Render for Workspace {
                             .flex_1()
                             .min_w_0()
                             .flex()
-                            .child(match (self.review.is_some(), self.view) {
-                                // La revue à côté du fil, quand la fenêtre est assez large.
-                                (true, View::Intent(id)) if side_by_side(window) => div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .min_h_0()
-                                    .flex()
-                                    .child(div().flex_1().min_w(u(420.)).min_h_0().child(self.render_thread(id, true, cx)))
-                                    .child(
-                                        div()
-                                            .id("review-panel")
-                                            .w(relative(0.52))
-                                            .min_w(u(480.))
-                                            .flex_none()
-                                            .h_full()
-                                            .overflow_y_scroll()
-                                            .border_l_1()
-                                            .border_color(theme::border_subtle())
-                                            .bg(theme::bg_panel())
-                                            .child(self.render_review(true, window, cx)),
-                                    ),
-                                // L'avancement à côté du fil, toujours visible quand il y a des tâches.
-                                (false, View::Intent(id)) if side_by_side(window) && self.read(|s| s.intents.get(&id).is_some_and(|i| !i.tasks.is_empty())) => div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .min_h_0()
-                                    .flex()
-                                    .child(div().flex_1().min_w(u(420.)).min_h_0().child(self.render_thread(id, true, cx)))
-                                    .child(
-                                        div()
-                                            .w(u(440.))
-                                            .flex_none()
-                                            .h_full()
-                                            .border_l_1()
-                                            .border_color(theme::border_subtle())
-                                            .bg(theme::bg_panel())
-                                            .child(self.render_progress(id, cx)),
-                                    ),
-                                (false, View::Intent(id)) => div().flex_1().min_w_0().min_h_0().child(self.render_thread(id, false, cx)),
-                                (false, View::NewIntent) => div().flex_1().min_w_0().min_h_0().child(self.render_new_intent(cx)),
-                                (true, _) => div().flex_1().min_w_0().child(
-                                    div().id("main").size_full().overflow_y_scroll().child(self.render_review(false, window, cx)),
-                                ),
-                                (false, View::Screen(_)) => div().flex_1().min_w_0().child(
-                                    div().id("main").size_full().overflow_y_scroll().child(self.render_screen(cx)),
-                                ),
-                            })
+                            .child(self.render_main(window, cx))
                             .when_some(self.palette.as_ref(), |stage, (palette, _)| {
                                 stage.child(scrim("palette-scrim", cx).child(palette.clone()))
                             })
-                            .children(self.render_toast(cx)),
+                            .child(self.render_toasts(cx)),
                     ),
             )
             .child(self.render_status_bar(cx))
             .when(self.menu_open, |root| root.child(self.render_app_menu(cx)))
+            .when(self.confirm_close.is_some(), |root| root.child(self.render_confirm_close(cx)))
+    }
+}
+
+impl Workspace {
+    /// La zone principale : le fil (avec la revue ou l'avancement à côté,
+    /// quand la place le permet), une nouvelle intention, ou un écran.
+    fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let resizing = self.resizing;
+        let review_w = self.review_w;
+        let (main_scroll, review_scroll) = (self.main_scroll.clone(), self.review_scroll.clone());
+        match (self.review.is_some(), self.view) {
+            // La revue à côté du fil, quand la fenêtre est assez large.
+            (true, View::Intent(id)) if side_by_side(window) => div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .child(div().flex_1().min_w(u(widths::THREAD_MIN)).min_h_0().child(self.render_thread(id, true, cx)))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .h_full()
+                        .map(|d| match review_w {
+                            Some(w) => d.w(u(w)),
+                            None => d.w(relative(0.52)).min_w(u(480.)),
+                        })
+                        .border_l_1()
+                        .border_color(theme::border_subtle())
+                        .bg(theme::bg_panel())
+                        .child(ui::scroll_y(
+                            "review-scrollbar",
+                            &review_scroll,
+                            div().id("review-panel").child(self.render_review(true, window, cx)),
+                        ))
+                        .child(edge_handle("review-resize", Edge::Review, resizing).left_0()),
+                )
+                .into_any_element(),
+            // L'avancement à côté du fil, toujours visible quand il y a des tâches.
+            (false, View::Intent(id)) if side_by_side(window) && self.read(|s| s.intents.get(&id).is_some_and(|i| !i.tasks.is_empty())) => div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .child(div().flex_1().min_w(u(widths::THREAD_MIN)).min_h_0().child(self.render_thread(id, true, cx)))
+                .child(
+                    div()
+                        .relative()
+                        .w(u(self.progress_w))
+                        .flex_none()
+                        .h_full()
+                        .border_l_1()
+                        .border_color(theme::border_subtle())
+                        .bg(theme::bg_panel())
+                        .child(self.render_progress(id, cx))
+                        .child(edge_handle("progress-resize", Edge::Progress, resizing).left_0()),
+                )
+                .into_any_element(),
+            (false, View::Intent(id)) => div().flex_1().min_w_0().min_h_0().child(self.render_thread(id, false, cx)).into_any_element(),
+            (false, View::NewIntent) => div().flex_1().min_w_0().min_h_0().child(self.render_new_intent(cx)).into_any_element(),
+            (true, _) => div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(ui::scroll_y("main-scrollbar", &main_scroll, div().id("main").child(self.render_review(false, window, cx))))
+                .into_any_element(),
+            (false, View::Screen(_)) => div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(ui::scroll_y("main-scrollbar", &main_scroll, div().id("main").child(self.render_screen(cx))))
+                .into_any_element(),
+        }
     }
 }
 
 /// Assez de place pour le fil et la revue côte à côte (barre latérale, fil
 /// de 420 px, revue de 480 px au moins, au zoom courant).
 fn side_by_side(window: &Window) -> bool {
-    window.viewport_size().width / window.rem_size() >= 1180. / REM_PX
+    window.viewport_size().width / window.rem_size() >= theme::size::SCREEN / REM_PX
+}
+
+/// La poignée d'un bord de panneau : la tirer change sa largeur.
+pub(crate) fn edge_handle(id: &'static str, edge: Edge, resizing: Option<Edge>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    ui::resize_handle(id, resizing == Some(edge)).on_drag(PanelDrag(edge), |_, _, _, cx| cx.new(|_| DragGhost))
 }
 
 /// Le voile sous un calque : un clic dessus le ferme.
@@ -889,22 +1235,21 @@ fn scrim(id: &'static str, cx: &mut Context<Workspace>) -> gpui_kit::Stateful<gp
         .flex()
         .justify_center()
         .items_start()
-        .pt(u(40.))
-        .px(u(16.))
+        .pt(u(theme::sp::S11))
+        .px(u(theme::sp::S7))
         .on_click(cx.listener(|this, _, w, cx| this.run(Action::Dismiss, w, cx)))
 }
 
-/// Un bouton fantôme carré, avec icône seule (24 px).
-pub fn icon_button(id: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(u(24.))
-        .rounded(u(5.))
-        .cursor_pointer()
-        .group(crate::ui::HOVER)
-        .hover(|s| s.bg(theme::bg_hover()))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn un_refus_se_lit_comme_une_erreur() {
+        assert_eq!(ToastTone::guess("Réponse refusée"), ToastTone::Error);
+        assert_eq!(ToastTone::guess("Journal illisible"), ToastTone::Error);
+        assert_eq!(ToastTone::guess("Ce dossier ne s’ouvre pas comme projet"), ToastTone::Error);
+        assert_eq!(ToastTone::guess("Agents suspendus"), ToastTone::Info);
+        assert_eq!(ToastTone::guess("Réglages enregistrés"), ToastTone::Info);
+    }
 }

@@ -1095,6 +1095,115 @@ pub fn hsla(c: Rgba) -> Hsla {
     Hsla::from(c)
 }
 
+// ---------------------------------------------------------------------------
+// Coque : lignes à deux niveaux, poignées, calques (chantier A)
+// ---------------------------------------------------------------------------
+
+/// Le repère d'une ligne : même rendu que dans [`list_row`].
+fn lead_element(id: &ElementId, lead: Lead, selected: bool) -> Option<gpui_kit::AnyElement> {
+    match lead {
+        Lead::None => None,
+        Lead::Icon(name) => Some(icon_hover(name, 16., if selected { theme::text_primary() } else { theme::text_tertiary() }, theme::text_primary()).into_any_element()),
+        Lead::Dot(tone) => Some(div().flex().items_center().justify_center().size(u(16.)).child(dot(tone, true)).into_any_element()),
+        Lead::Running => Some(div().flex().items_center().justify_center().size(u(16.)).child(running_dot(id.clone(), true)).into_any_element()),
+    }
+}
+
+/// Ligne de liste à deux niveaux (titre, puis une ligne de détail) : même
+/// gabarit et mêmes états que [`list_row`], sur 40 px. Le clic est à attacher.
+pub fn list_row_detail(id: impl Into<ElementId>, lead: Lead, label: impl Into<SharedString>, detail: impl Into<SharedString>, selected: bool) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let fg = if selected { theme::text_primary() } else { theme::text_secondary() };
+    let lead_el = lead_element(&id, lead, selected);
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(u(sp::S5))
+        .h(u(size::ROW_TALL))
+        .px(u(sp::S4))
+        .rounded(u(radius::MD))
+        .cursor_pointer()
+        .group(HOVER)
+        .text_color(fg)
+        .when(selected, |d| d.bg(theme::bg_selected()).hover(|s| s.bg(theme::bg_selected())))
+        .when(!selected, |d| d.hover(|s| s.bg(theme::bg_hover()).text_color(theme::text_primary())))
+        .active(|s| s.bg(theme::bg_active()))
+        .children(lead_el)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().text_size(u(text::CONTROL)).line_height(relative(leading::TIGHT)).child(label.into()))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(u(text::XS))
+                        .line_height(relative(leading::TIGHT))
+                        .text_color(theme::text_tertiary())
+                        .font_features(theme::tabular())
+                        .child(detail.into()),
+                ),
+        )
+}
+
+/// Poignée de redimensionnement verticale (4 px), à placer en `absolute`
+/// sur le bord d'un panneau ; le glisser est à attacher par l'appelant.
+/// `active` : on est en train de la tirer.
+pub fn resize_handle(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(u(sp::S2))
+        .cursor_col_resize()
+        .when(active, |d| d.bg(theme::focus_ring()))
+        .when(!active, |d| d.hover(|s| s.bg(theme::border_strong())))
+}
+
+/// Bouton icône (24 px) dont l'infobulle montre aussi le raccourci.
+pub fn icon_button_keys(id: impl Into<ElementId>, name: IconName, hint: impl Into<SharedString>, keys: &[&str]) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(u(size::CONTROL_SM))
+        .rounded(u(radius::SM))
+        .cursor_pointer()
+        .group(HOVER)
+        .hover(|s| s.bg(theme::bg_hover()))
+        .active(|s| s.bg(theme::bg_active()))
+        .tooltip(tooltip_keys(hint, keys))
+        .child(icon_hover(name, 14., theme::text_tertiary(), theme::text_primary()))
+}
+
+/// Surface d'un calque flottant (menu, palette, dialogue) : élevée, bordée, ombrée.
+pub fn floating(level: u8) -> Div {
+    div()
+        .bg(theme::bg_raised())
+        .border_1()
+        .border_color(theme::border_default())
+        .rounded(u(if level >= 3 { radius::XL } else { radius::LG }))
+        .shadow(theme::shadow(level))
+}
+
+/// Une touche de raccourci et son effet, pour un pied de calque (« ↑↓ parcourir »).
+pub fn key_hint(keys: &[&str], t: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(u(sp::S3))
+        .child(kbd_group(keys))
+        .child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(t.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
