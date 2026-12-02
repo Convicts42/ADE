@@ -23,6 +23,7 @@ actions!(
         GoCosts,
         GoKnowledge,
         GoSettings,
+        FocusSearch,
         NextProject,
         PrevProject,
         Project1,
@@ -54,6 +55,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-+", ZoomIn, None),
         KeyBinding::new("ctrl--", ZoomOut, None),
         KeyBinding::new("ctrl-0", ZoomReset, None),
+        // La recherche de l'écran ouvert (la Mémoire).
+        KeyBinding::new("ctrl-f", FocusSearch, None),
         // Les onglets de projet : suivant, précédent, ou le n-ième.
         KeyBinding::new("ctrl-tab", NextProject, None),
         KeyBinding::new("ctrl-shift-tab", PrevProject, None),

@@ -1,51 +1,102 @@
 //! Réglages : ce que Zyvro fait seul, les vérifications du projet,
-//! l'apparence, où vit le projet et comment les agents sont lancés.
+//! l'apparence, les raccourcis, où vit le projet et comment les agents sont lancés.
 
 use std::path::MAIN_SEPARATOR as SEP;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, FontWeight, SharedString, div};
+use gpui_kit::{AnyElement, Context, Div, FontWeight, SharedString, div, relative};
 use serde_json::{Value, json};
 use zyvro_core::policy::Policy;
 use zyvro_core::{Action, Actor, IconName, tools};
 
-use super::section_title;
-use crate::theme::{self, Tone, sp, text, u};
+use super::{Page, info, rows_card, section, setting};
+use crate::theme::{self, Tone, leading, radius, sp, text, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
 
 /// Les seuils de pause proposés.
 const PAUSES: [u8; 4] = [80, 90, 95, 100];
 /// La valeur du zoom (« 125 % ») ne fait pas bouger les boutons voisins.
-const ZOOM_VALUE_W: f32 = 48.;
+const ZOOM_VALUE_W: f32 = 52.;
+/// Une colonne de raccourcis ne se serre pas sous cette largeur : deux colonnes à 100 %.
+const SHORTCUT_COL_MIN_W: f32 = 360.;
 
-/// Une section de réglages : son titre, puis ses lignes dans une carte.
-fn block(title: &str, rows: impl IntoIterator<Item = Div>) -> Div {
-    let mut rows: Vec<Div> = rows.into_iter().collect();
-    // La carte porte déjà une bordure : la dernière ligne n'en ajoute pas.
-    if let Some(last) = rows.pop() {
-        rows.push(last.border_color(theme::transparent()));
-    }
-    div().flex().flex_col().gap(u(sp::S5)).child(section_title(title, None)).child(ui::card().overflow_hidden().children(rows))
-}
+/// Les commandes autorisées passent à la ligne au-delà.
+const CHIPS_MAX_W: f32 = 560.;
+
+/// « puis » entre deux touches : un accord à deux temps (« G puis M »).
+const THEN: &str = "puis";
+
+/// Tous les raccourcis de l'app, par famille : ce qu'ils font, puis leurs touches.
+/// Un raccourci : ce qu'il fait, puis ses touches.
+type Shortcut = (&'static str, &'static [&'static str]);
+
+const SHORTCUTS: [(&str, &[Shortcut]); 4] = [
+    (
+        "Aller",
+        &[
+            ("Palette de commandes", &["Ctrl", "K"]),
+            ("Nouvelle intention", &["Ctrl", "N"]),
+            ("Maintenant", &["G", THEN, "N"]),
+            ("Mémoire", &["G", THEN, "M"]),
+            ("Coûts", &["G", THEN, "C"]),
+            ("Réglages", &["Ctrl", ","]),
+            ("Intention précédente, suivante", &["↑", "↓"]),
+            ("Menu de l’application", &["Alt"]),
+        ],
+    ),
+    (
+        "Décider et écrire",
+        &[
+            ("Répondre à la décision ouverte", &["A", "R", "1", "2"]),
+            ("Voir le diff d’une revue", &["O"]),
+            ("Envoyer au manager", &["Entrée"]),
+            ("Aller à la ligne", &["Maj", "Entrée"]),
+            ("Chercher dans la Mémoire", &["Ctrl", "F"]),
+            ("Fermer, quitter un champ", &["Échap"]),
+        ],
+    ),
+    (
+        "Projets",
+        &[
+            ("Ouvrir un projet", &["Ctrl", "O"]),
+            ("Projet suivant", &["Ctrl", "Tab"]),
+            ("Projet précédent", &["Ctrl", "Maj", "Tab"]),
+            ("Aller au projet n", &["Ctrl", "1…8"]),
+        ],
+    ),
+    ("Apparence", &[("Agrandir", &["Ctrl", "+"]), ("Réduire", &["Ctrl", "−"]), ("Taille normale", &["Ctrl", "0"])]),
+];
 
 /// Une valeur d'information : texte courant, qui passe à la ligne.
-fn info(t: impl Into<SharedString>) -> Div {
+fn plain(t: impl Into<SharedString>) -> Div {
     div().child(t.into())
 }
 
+/// Les touches d'un raccourci : « Ctrl K », « G puis M ».
+fn keys(keys: &'static [&'static str]) -> Div {
+    div().flex().flex_none().items_center().gap(u(sp::S2)).children(keys.iter().map(|k| {
+        if *k == THEN {
+            div().px(u(sp::S1)).text_size(u(text::XS)).text_color(theme::text_disabled()).child(*k).into_any_element()
+        } else {
+            ui::kbd(k.to_string()).into_any_element()
+        }
+    }))
+}
+
 impl Workspace {
-    pub(crate) fn render_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        div()
+    pub(crate) fn render_settings(&mut self, cx: &mut Context<Self>) -> Page {
+        let body = div()
             .flex()
             .flex_col()
-            .gap(u(sp::S10))
+            .gap(u(sp::S11))
             .child(self.render_policy(cx))
             .child(self.render_checks_form(cx))
             .child(self.render_appearance(cx))
+            .child(shortcuts())
             .child(self.render_project_info())
-            .child(self.render_agents_info(cx))
-            .into_any_element()
+            .child(self.render_agents_info(cx));
+        Page::new(body).summary("Ce que Zyvro fait seul, les vérifications du projet, l’apparence et les raccourcis.")
     }
 
     fn set_policy(&mut self, input: Value, cx: &mut Context<Self>) {
@@ -77,10 +128,7 @@ impl Workspace {
         }));
         let sessions_hint = match imposed {
             Some(n) => format!("Imposé à {n} par la variable ZYVRO_MAX_SESSIONS."),
-            None => format!(
-                "Au plus ; moins si la mémoire libre manque (environ {} par session).",
-                zyvro_engine::memory::format_mb(zyvro_engine::memory::SESSION_NEEDS_MB)
-            ),
+            None => format!("Au plus ; moins si la mémoire libre manque (environ {} par session).", zyvro_engine::memory::format_mb(zyvro_engine::memory::SESSION_NEEDS_MB)),
         };
 
         let commands = policy.allowed_commands.clone();
@@ -90,10 +138,12 @@ impl Workspace {
             let chips = div().flex().flex_wrap().justify_end().gap(u(sp::S3)).children(commands.iter().enumerate().map(|(i, c)| {
                 let armed = removing.as_deref() == Some(c.as_str());
                 let command = c.clone();
-                ui::chip(armed).child(c.clone()).child(
-                    ui::chip_remove(SharedString::from(format!("policy-cmd-{i}")), "Retirer cette commande")
-                        .on_click(cx.listener(move |this, _, _, cx| this.arm_command_removal(Some(command.clone()), cx))),
-                )
+                ui::chip(armed)
+                    .child(ui::copyable(SharedString::from(format!("policy-cmd-copy-{i}")), c.clone(), c.clone()))
+                    .child(
+                        ui::chip_remove(SharedString::from(format!("policy-cmd-{i}")), "Retirer cette commande")
+                            .on_click(cx.listener(move |this, _, _, cx| this.arm_command_removal(Some(command.clone()), cx))),
+                    )
             }));
             let confirm = removing.filter(|r| commands.contains(r)).map(|r| {
                 let rest: Vec<String> = commands.iter().filter(|x| **x != r).cloned().collect();
@@ -105,48 +155,34 @@ impl Workspace {
                     .gap(u(sp::S4))
                     .px(u(sp::S5))
                     .py(u(sp::S3))
-                    .rounded(u(theme::radius::MD))
-                    .border_1()
-                    .border_color(Tone::Danger.border())
+                    .rounded(u(radius::MD))
                     .bg(Tone::Danger.subtle())
                     .child(div().text_size(u(text::SM)).child(format!("Les sessions devront demander avant « {r} ».")))
-                    .child(
-                        ui::button("policy-cmd-cancel", "Garder", ButtonKind::Ghost, None, true)
-                            .on_click(cx.listener(|this, _, _, cx| this.arm_command_removal(None, cx))),
-                    )
+                    .child(ui::button("policy-cmd-cancel", "Garder", ButtonKind::Ghost, None, true).on_click(cx.listener(|this, _, _, cx| this.arm_command_removal(None, cx))))
                     .child(ui::button("policy-cmd-remove", "Retirer", ButtonKind::Danger, None, true).on_click(cx.listener(move |this, _, _, cx| {
                         this.arm_command_removal(None, cx);
                         this.set_policy(json!({ "allowed_commands": rest }), cx);
                     })))
             });
-            div().flex().flex_col().items_end().gap(u(sp::S4)).child(chips).children(confirm).into_any_element()
+            div().flex().flex_col().items_end().gap(u(sp::S4)).max_w(u(CHIPS_MAX_W)).child(chips).children(confirm).into_any_element()
         };
 
-        block(
+        section(
             "Ce que Zyvro fait seul",
-            [
-                ui::setting_row(
-                    "Sessions autonomes",
-                    Some("Seules les actions à risque te reviennent : publier, installer, sortir de leur dossier.".into()),
-                    free,
-                ),
-                ui::setting_row(
-                    "Fusionner les tâches vertes",
-                    Some("Vérifications passées et relecture de Codex approuvée ; sinon tu relis chaque tâche.".into()),
-                    merge,
-                ),
-                ui::setting_row("Sessions en même temps", Some(sessions_hint.into()), sessions),
-                ui::setting_row("Mettre les agents en pause", Some("Quand un abonnement atteint ce seuil, jusqu’à sa réinitialisation.".into()), pause),
-                ui::setting_row(
-                    "Commandes autorisées",
-                    Some("Lancées sans te demander ; « Toujours dans ce projet » en ajoute une.".into()),
-                    allowed,
-                ),
-            ],
+            None,
+            None,
+            rows_card([
+                setting("Sessions autonomes", Some("Seules les actions à risque te reviennent : publier, installer, sortir de leur dossier.".into()), free),
+                setting("Fusionner les tâches vertes", Some("Vérifications passées et relecture de Codex approuvée ; sinon tu relis chaque tâche.".into()), merge),
+                setting("Sessions en même temps", Some(sessions_hint.into()), sessions),
+                setting("Mettre les agents en pause", Some("Quand un abonnement atteint ce seuil, jusqu’à sa réinitialisation.".into()), pause),
+                setting("Commandes autorisées", Some("Lancées sans te demander ; « Toujours dans ce projet » en ajoute une.".into()), allowed),
+            ]),
         )
     }
 
-    /// Le zoom de l'interface : les mêmes actions que Ctrl +, Ctrl − et Ctrl 0.
+    /// Le zoom de l'interface (les mêmes actions que Ctrl +, Ctrl − et Ctrl 0)
+    /// et les animations.
     fn render_appearance(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let percent = self.zoom.percent();
         let reset = if percent == 100 {
@@ -158,21 +194,45 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(u(sp::S2))
-            .child(ui::icon_button("zoom-out", IconName::Minus, "Réduire (Ctrl −)").on_click(cx.listener(|this, _, w, cx| this.run(Action::ZoomOut, w, cx))))
             .child(
                 div()
-                    .min_w(u(ZOOM_VALUE_W))
                     .flex()
-                    .justify_center()
-                    .text_size(u(text::BASE))
-                    .font_weight(FontWeight::MEDIUM)
-                    .font_features(theme::tabular())
-                    .child(format!("{percent} %")),
+                    .items_center()
+                    .p(u(sp::S1))
+                    .rounded(u(radius::MD))
+                    .bg(theme::bg_inset())
+                    .child(ui::icon_button("zoom-out", IconName::Minus, "Réduire (Ctrl −)").on_click(cx.listener(|this, _, w, cx| this.run(Action::ZoomOut, w, cx))))
+                    .child(
+                        div()
+                            .min_w(u(ZOOM_VALUE_W))
+                            .flex()
+                            .justify_center()
+                            .font_family(theme::font_mono())
+                            .text_size(u(text::SM))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(format!("{percent} %")),
+                    )
+                    .child(ui::icon_button("zoom-in", IconName::Plus, "Agrandir (Ctrl +)").on_click(cx.listener(|this, _, w, cx| this.run(Action::ZoomIn, w, cx)))),
             )
-            .child(ui::icon_button("zoom-in", IconName::Plus, "Agrandir (Ctrl +)").on_click(cx.listener(|this, _, w, cx| this.run(Action::ZoomIn, w, cx))))
-            .child(div().w(u(sp::S2)))
             .child(reset);
-        block("Apparence", [ui::setting_row("Zoom de l’interface", Some("Ctrl + et Ctrl − ; Ctrl 0 revient à 100 %.".into()), controls)])
+        let reduced = ui::reduce_motion();
+        let motion = ui::switch("reduce-motion", reduced).tooltip(ui::tooltip(if reduced { "Activé" } else { "Désactivé" })).on_click(cx.listener(move |_, _, _, cx| {
+            ui::set_reduce_motion(!reduced);
+            cx.refresh_windows();
+        }));
+        section(
+            "Apparence",
+            None,
+            None,
+            rows_card([
+                setting("Zoom de l’interface", Some("Ctrl + et Ctrl − ; Ctrl 0 revient à 100 %.".into()), controls),
+                setting(
+                    "Réduire les animations",
+                    Some("Les points « en cours » et les agents en direct cessent de pulser ; l’état reste lisible à sa forme et à sa couleur.".into()),
+                    motion,
+                ),
+            ]),
+        )
     }
 
     /// Où vit le projet.
@@ -190,29 +250,28 @@ impl Workspace {
                 ui::plural(archived.intents as usize, "intention")
             )
         };
-        block(
+        let url = self.mcp.url();
+        section(
             "Projet",
-            [
-                ui::info_row("Dossier", ui::path_text(root.clone())),
-                ui::info_row(
+            None,
+            Some("Clique un chemin pour le copier".into()),
+            rows_card([
+                info("Dossier", ui::copy_path("copy-root", root.clone())),
+                info(
                     "Journal",
                     div()
                         .flex()
                         .flex_col()
-                        .gap(u(sp::S1))
-                        .child(ui::path_text(format!("{root}{SEP}.zyvro{SEP}events.jsonl")))
-                        .child(info(format!(
-                            "{} {} au démarrage.",
-                            ui::plural(replay.events as usize, "événement"),
-                            ui::plural_word(replay.events as usize, "rejoué")
-                        ))),
+                        .gap(u(sp::S2))
+                        .child(ui::copy_path("copy-journal", format!("{root}{SEP}.zyvro{SEP}events.jsonl")))
+                        .child(plain(format!("{} {} au démarrage.", ui::plural(replay.events as usize, "événement"), ui::plural_word(replay.events as usize, "rejoué")))),
                 ),
-                ui::info_row("Archives", info(archived_text)),
-                ui::info_row(
+                info("Archives", plain(archived_text)),
+                info(
                     "Serveur MCP",
-                    div().flex().flex_col().gap(u(sp::S1)).child(ui::path_text(self.mcp.url())).child(info("Un agent extérieur s’y branche pour travailler avec Zyvro.")),
+                    div().flex().flex_col().gap(u(sp::S2)).child(ui::copy_path("copy-mcp", url)).child(plain("Un agent extérieur s’y branche pour travailler avec Zyvro.")),
                 ),
-            ],
+            ]),
         )
     }
 
@@ -226,9 +285,9 @@ impl Workspace {
         let sessions = if self.agents.sessions_possible() {
             let imposed = if config.max_sessions.is_some() { " (imposé par ZYVRO_MAX_SESSIONS)" } else { "" };
             let free = zyvro_engine::memory::available_mb().map_or_else(String::new, |mb| format!(" ; {} de mémoire libre", zyvro_engine::memory::format_mb(mb)));
-            info(format!("{} au plus en même temps{imposed}{free}, modèle {}.", self.agents.max_sessions(), config.session_model))
+            plain(format!("{} au plus en même temps{imposed}{free}, modèle {}.", self.agents.max_sessions(), config.session_model))
         } else {
-            info("Désactivées : ce dossier n’est pas un dépôt Git, et chaque session travaille dans son propre dossier de travail.")
+            plain("Désactivées : ce dossier n’est pas un dépôt Git, et chaque session travaille dans son propre dossier de travail.")
         };
         let review = if config.cross_review {
             "Codex relit chaque tâche avant sa fusion, en lecture seule ; ses remarques repartent à la session (2 tours au plus), puis tu tranches."
@@ -241,67 +300,97 @@ impl Workspace {
             "Modifications de fichiers et commits acceptés dans le dossier de travail, plus les commandes autorisées ; le reste te revient dans le fil de l’intention."
         };
         let after_merge = self.engine.read(|s| match &s.main_check {
-            None => info("Pas encore lancée.").into_any_element(),
+            None => plain("Pas encore lancée.").into_any_element(),
             Some(m) => {
                 let r = &m.run.results[0];
                 let verdict = if m.reverted_by.is_some() { format!("{}, fusion annulée", r.status.label()) } else { r.status.label().to_owned() };
                 div()
                     .flex()
                     .flex_col()
-                    .gap(u(sp::S1))
-                    .child(info(format!(
+                    .gap(u(sp::S2))
+                    .child(plain(format!(
                         "{} après la fusion de {} dans {}, en {}.",
                         ui::capitalize(&verdict),
                         m.task,
                         m.into,
                         zyvro_core::text::format_duration(r.duration_ms)
                     )))
-                    .child(ui::path_text(r.command.clone()))
+                    .child(ui::copy_path("copy-after-merge", r.command.clone()))
                     .into_any_element()
             }
         });
-        block(
-            "Agents",
-            [
-                ui::setting_row("Lancements", Some("Suspendus : ceux qui travaillent finissent, aucun autre ne part.".into()), launches),
-                ui::info_row(
-                    "Manager",
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(u(sp::S1))
-                        .child(info("Codex, en lecture seule ; ses outils Zyvro sont approuvés d’avance."))
-                        .child(ui::path_text(format!("{} exec", config.codex))),
-                ),
-                ui::info_row("Sessions", sessions),
-                ui::info_row(
-                    "Emplacements",
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(u(sp::S1))
-                        .child(info(format!(
-                            "{} de travail gardés d’une tâche à l’autre avec leurs builds : seul ce qui change est recompilé (ZYVRO_SLOTS).",
-                            ui::plural(self.agents.slots(), "dossier")
-                        )))
-                        .child(ui::path_text(format!(".zyvro{SEP}worktrees{SEP}slot-1…"))),
-                ),
-                ui::info_row("Relecture", info(review)),
-                ui::info_row("Permissions", info(permissions)),
-                ui::info_row("Vérifications", info(format!("{} au plus par commande, une tâche à la fois.", ui::plural((config.check_timeout.as_secs() / 60) as usize, "minute")))),
-                ui::info_row("Après fusion", after_merge),
-                ui::info_row(
-                    "Variables d’environnement",
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(u(sp::S1))
-                        .child(ui::path_text(
-                            "ZYVRO_MAX_SESSIONS, ZYVRO_SLOTS, ZYVRO_SESSION_MODEL, ZYVRO_AGENTS=off, ZYVRO_REVIEW=off, ZYVRO_CHECK_TIMEOUT, ZYVRO_CODEX, ZYVRO_CLAUDE",
-                        ))
-                        .child(info("Lues au démarrage ; ZYVRO_CHECK_TIMEOUT est en minutes.")),
-                ),
-            ],
-        )
+        let env = "ZYVRO_MAX_SESSIONS, ZYVRO_SLOTS, ZYVRO_SESSION_MODEL, ZYVRO_AGENTS=off, ZYVRO_REVIEW=off, ZYVRO_CHECK_TIMEOUT, ZYVRO_CODEX, ZYVRO_CLAUDE";
+        let rows: Vec<AnyElement> = vec![
+            setting("Lancements", Some("Suspendus : ceux qui travaillent finissent, aucun autre ne part.".into()), launches),
+            info(
+                "Manager",
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(u(sp::S2))
+                    .child(plain("Codex, en lecture seule ; ses outils Zyvro sont approuvés d’avance."))
+                    .child(ui::copy_path("copy-codex", format!("{} exec", config.codex))),
+            ),
+            info("Sessions", sessions),
+            info(
+                "Emplacements",
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(u(sp::S2))
+                    .child(plain(format!(
+                        "{} de travail gardés d’une tâche à l’autre avec leurs builds : seul ce qui change est recompilé (ZYVRO_SLOTS).",
+                        ui::plural(self.agents.slots(), "dossier")
+                    )))
+                    .child(ui::path_text(format!(".zyvro{SEP}worktrees{SEP}slot-1…"))),
+            ),
+            info("Relecture", plain(review)),
+            info("Permissions", plain(permissions)),
+            info("Vérifications", plain(format!("{} au plus par commande, une tâche à la fois.", ui::plural((config.check_timeout.as_secs() / 60) as usize, "minute")))),
+            info("Après fusion", after_merge),
+            info(
+                "Variables d’environnement",
+                div().flex().flex_col().gap(u(sp::S2)).child(ui::copy_path("copy-env", env)).child(plain("Lues au démarrage ; ZYVRO_CHECK_TIMEOUT est en minutes.")),
+            ),
+        ];
+        section("Agents", None, None, rows_card(rows))
     }
+}
+
+/// « Raccourcis clavier » : tous les raccourcis de l'app, en deux colonnes.
+fn shortcuts() -> Div {
+    let group = |title: &'static str, items: &'static [Shortcut]| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(u(sp::S2))
+            .flex_1()
+            .min_w(u(SHORTCUT_COL_MIN_W))
+            .child(div().pb(u(sp::S3)).child(ui::label(title)))
+            .children(items.iter().map(|(what, k)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(u(sp::S6))
+                    .min_h(u(theme::size::CONTROL_SM + sp::S2))
+                    .child(div().min_w_0().text_size(u(text::SM)).line_height(relative(leading::NORMAL)).text_color(theme::text_secondary()).child(*what))
+                    .child(keys(k))
+            }))
+    };
+    let [a, b, c, d] = SHORTCUTS;
+    section(
+        "Raccourcis clavier",
+        None,
+        Some("Les lettres d’une décision ne répondent que hors d’un champ de saisie".into()),
+        ui::card()
+            .flex()
+            .flex_wrap()
+            .gap_x(u(sp::S12))
+            .gap_y(u(sp::S9))
+            .px(u(sp::S9))
+            .py(u(sp::S8))
+            .child(div().flex().flex_col().gap(u(sp::S9)).flex_1().min_w(u(SHORTCUT_COL_MIN_W)).child(group(a.0, a.1)).child(group(c.0, c.1)))
+            .child(div().flex().flex_col().gap(u(sp::S9)).flex_1().min_w(u(SHORTCUT_COL_MIN_W)).child(group(b.0, b.1)).child(group(d.0, d.1))),
+    )
 }

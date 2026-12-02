@@ -161,6 +161,18 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Ctrl F : le clavier va à la recherche de la Mémoire (celle de l'histoire
+    /// ou du savoir ; depuis la carte, celle du savoir). Ailleurs, rien.
+    pub(crate) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.knowledge_view.as_mut() else { return };
+        if view.tab == ProjectTab::Map {
+            view.tab = ProjectTab::Knowledge;
+        }
+        let input = if view.tab == ProjectTab::History { view.history_query.clone() } else { view.query.clone() };
+        input.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
     pub(crate) fn show_more_history(&mut self, cx: &mut Context<Self>) {
         if let Some(view) = self.knowledge_view.as_mut() {
             view.history_shown += HISTORY_PAGE;

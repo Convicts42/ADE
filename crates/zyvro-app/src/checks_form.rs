@@ -13,7 +13,6 @@ use zyvro_core::work::GateKind;
 use zyvro_engine::checks::detect_in;
 
 use crate::actions as act;
-use crate::screens::section_title;
 use crate::theme::{self, Tone, leading, sp, text, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
@@ -36,7 +35,7 @@ impl ChecksForm {
 }
 
 /// Largeur sous laquelle un champ passe à la ligne : deux par ligne d'ordinaire.
-const FIELD_MIN_W: f32 = 260.;
+const FIELD_MIN_W: f32 = 360.;
 
 fn field_label(gate: GateKind) -> &'static str {
     match gate {
@@ -167,7 +166,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(u(sp::S5))
-            .child(div().flex().items_center().gap(u(sp::S5)).child(section_title("Vérifications du projet", None)).child(ui::pill(status.0, status.1, true)))
+            .child(div().flex().items_center().justify_between().gap(u(sp::S5)).child(ui::label("Vérifications du projet")).child(ui::pill(status.0, status.1, true)))
             .child(
                 ui::card()
                     .id("checks-form")
@@ -178,16 +177,14 @@ impl Workspace {
                     }))
                     .flex()
                     .flex_col()
+                    .px(u(sp::S8))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(u(sp::S2))
-                            .px(u(sp::S7))
-                            .py(u(sp::S6))
-                            .border_b_1()
-                            .border_color(theme::border_subtle())
-                            .text_size(u(text::SM))
+                            .pt(u(sp::S7))
+                            .text_size(u(text::BASE))
                             .line_height(relative(leading::NORMAL))
                             .text_color(theme::text_secondary())
                             .child("Zyvro les lance sur la branche de chaque tâche, avant toute relecture ; elles exécutent le code écrit par les sessions.")
@@ -195,13 +192,15 @@ impl Workspace {
                                 "Dans une commande Rust, {packages} devient les crates que la tâche touche (-p a -p b), ou --workspace si la configuration change.",
                             )),
                     )
-                    .child(div().flex().flex_wrap().gap(u(sp::S7)).px(u(sp::S7)).py(u(sp::S6)).children(form.fields.iter().map(|(gate, input)| {
+                    .child(div().flex().flex_wrap().gap_x(u(sp::S8)).gap_y(u(sp::S7)).py(u(sp::S8)).children(form.fields.iter().map(|(gate, input)| {
                         let focused = form.focused == Some(*gate);
                         div().flex_1().min_w(u(FIELD_MIN_W)).child(ui::field(
                             field_label(*gate),
                             ui::input_frame(focused, false)
+                                .bg(theme::bg_inset())
+                                .shadow(Vec::new())
                                 .px(u(sp::S5))
-                                .py(u(sp::S3))
+                                .py(u(sp::S4))
                                 .font_family(theme::font_mono())
                                 .text_size(u(text::SM))
                                 .child(Input::new(input)),
@@ -215,10 +214,9 @@ impl Workspace {
                             .flex_wrap()
                             .items_center()
                             .gap(u(sp::S4))
-                            .px(u(sp::S7))
                             .py(u(sp::S6))
                             .border_t_1()
-                            .border_color(theme::border_subtle())
+                            .border_color(theme::edge_light())
                             .child(div().flex_1().min_w(u(FIELD_MIN_W)).child(ui::meta("Entrée enregistre ; Échap quitte le champ.")))
                             .child(
                                 ui::button("checks-detect", "Proposer d’après le dépôt", ButtonKind::Ghost, None, false)

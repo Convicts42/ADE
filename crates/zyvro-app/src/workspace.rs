@@ -1081,6 +1081,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &act::GoCosts, w, cx| this.run(go(Destination::Costs), w, cx)))
             .on_action(cx.listener(|this, _: &act::GoKnowledge, w, cx| this.run(go(Destination::Knowledge), w, cx)))
             .on_action(cx.listener(|this, _: &act::GoSettings, w, cx| this.run(go(Destination::Settings), w, cx)))
+            .on_action(cx.listener(|this, _: &act::FocusSearch, w, cx| this.focus_search(w, cx)))
             .on_action(cx.listener(|this, _: &act::NextProject, w, cx| this.cycle_project(1, w, cx)))
             .on_action(cx.listener(|this, _: &act::PrevProject, w, cx| this.cycle_project(-1, w, cx)))
             .on_action(cx.listener(|this, _: &act::Project1, w, cx| this.show_project(0, w, cx)))

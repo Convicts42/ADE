@@ -2,7 +2,6 @@
 //! plus ancien. Pour qui revient après des semaines : quoi, quand, par quelles
 //! tâches, pour combien ; et le fil de chaque intention tant qu'il est là.
 
-use gpui_kit::base::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, ElementId, FontWeight, div, relative};
 use zyvro_core::IconName;
@@ -12,16 +11,19 @@ use zyvro_core::text::{day_heading, format_day, format_duration, local_day};
 use zyvro_core::work::IntentStatus;
 use zyvro_engine::engine::{local_offset_minutes, now_ms};
 
-use super::{empty_state, mono};
+use super::knowledge::search_field;
+use super::{big_figure, empty_page, figures, quiet};
 use crate::knowledge_view::Field;
-use crate::theme::{self, Tone, leading, sp, text, u};
+use crate::theme::{self, Tone, leading, size, sp, text, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
 
 /// Tâches montrées par intention ; le reste se résume en une ligne.
 const TASKS_SHOWN: usize = 4;
 /// Colonne des identifiants de tâche (« T-123 »), pour aligner les titres.
-const ID_W: f32 = 48.;
+const ID_W: f32 = 56.;
+/// La colonne de l'heure, à gauche d'une carte.
+const TIME_W: f32 = 64.;
 
 /// Ce qu'elle est devenue, en un mot.
 fn status_pill(e: &Entry) -> Div {
@@ -45,22 +47,22 @@ fn first_sentence(text: &str) -> String {
     if line.chars().count() > SUMMARY_SHOWN { line.chars().take(SUMMARY_SHOWN - 1).collect::<String>() + "…" } else { line.to_owned() }
 }
 
-/// Quatre chiffres pour tout le projet.
+/// « 14 h 05 » en heure locale.
+fn time_of_day(ms: u64, offset: i32) -> String {
+    let local = ms as i64 + i64::from(offset) * 60_000;
+    let minutes = local.rem_euclid(86_400_000) / 60_000;
+    format!("{} h {:02}", minutes / 60, minutes % 60)
+}
+
+/// Quatre grands chiffres pour tout le projet.
 fn overview_strip(o: &Overview, offset: i32) -> Div {
     let since = o.since.map_or_else(|| "—".to_owned(), |at| format_day(local_day(at, offset)));
-    div()
-        .flex()
-        .flex_wrap()
-        .gap(u(sp::S6))
-        .child(ui::stat_tile(if o.delivered > 1 { "Intentions livrées" } else { "Intention livrée" }, o.delivered.to_string(), None, None))
-        .child(ui::stat_tile(if o.merged_tasks > 1 { "Tâches fusionnées" } else { "Tâche fusionnée" }, o.merged_tasks.to_string(), None, None))
-        .child(ui::stat_tile(
-            "Jetons hors cache",
-            format_tokens(o.totals.tokens.billable()),
-            Some(format!("{} éq. API", format_cents(o.totals.cost_cents)).into()),
-            None,
-        ))
-        .child(ui::stat_tile("Début de l’histoire", since, None, None))
+    figures([
+        big_figure(o.delivered.to_string(), if o.delivered > 1 { "intentions livrées" } else { "intention livrée" }, None),
+        big_figure(o.merged_tasks.to_string(), if o.merged_tasks > 1 { "tâches fusionnées" } else { "tâche fusionnée" }, None),
+        big_figure(format_tokens(o.totals.tokens.billable()), "jetons hors cache", Some(format!("{} éq. API", format_cents(o.totals.cost_cents)).into())),
+        big_figure(since, "début de l’histoire", None),
+    ])
 }
 
 impl Workspace {
@@ -79,9 +81,8 @@ impl Workspace {
         let searching = !query.trim().is_empty();
 
         if total == 0 {
-            return empty_state(
+            return empty_page(
                 IconName::Clock,
-                None,
                 "Rien de livré pour l’instant",
                 "Chaque intention livrée prendra place ici, avec ses tâches, ce qu’elles ont fait et ce qu’elles ont coûté. Tu y retrouveras le fil du projet, même dans des mois.",
             )
@@ -103,44 +104,32 @@ impl Workspace {
         div()
             .flex()
             .flex_col()
-            .gap(u(sp::S7))
+            .gap(u(sp::S8))
             .child(overview_strip(&overview, offset))
-            .child(
-                ui::input_frame(focused, false)
-                    .flex()
-                    .items_center()
-                    .gap(u(sp::S4))
-                    .px(u(sp::S5))
-                    .py(u(sp::S3))
-                    .child(ui::icon(IconName::Search, 14., theme::text_tertiary()))
-                    .child(div().flex_1().min_w_0().child(Input::new(&input))),
-            )
+            .child(search_field(&input, focused))
             .when(empty, |d| {
-                d.child(ui::empty_inline(
-                    IconName::Search,
-                    format!("Rien ne correspond à « {} » parmi les {total} intentions de l’histoire.", query.trim()),
-                ))
+                d.child(quiet(IconName::Search, format!("Rien ne correspond à « {} » parmi les {total} intentions de l’histoire.", query.trim())))
             })
             .children(days.into_iter().map(|(day, list)| {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(u(sp::S4))
+                    .gap(u(sp::S5))
                     .child(
                         div()
                             .flex()
                             .items_baseline()
-                            .gap(u(sp::S4))
-                            .pt(u(sp::S3))
-                            .child(div().text_size(u(text::BASE)).font_weight(FontWeight::SEMIBOLD).child(day_heading(day, today)))
+                            .gap(u(sp::S5))
+                            .pt(u(sp::S4))
+                            .child(ui::serif(day_heading(day, today), text::LG))
                             .child(ui::meta(ui::plural(list.len(), "intention"))),
                     )
-                    .children(list.iter().map(|e| self.history_card(e, now, cx).into_any_element()))
+                    .children(list.iter().map(|e| self.history_card(e, now, offset, cx).into_any_element()))
             }))
             .when(more > 0, |d| {
                 d.child(
                     div().flex().items_center().gap(u(sp::S5)).pt(u(sp::S2)).child(ui::meta(format!("{more} de plus, plus anciennes"))).child(
-                        ui::button("history-more", "Montrer plus", ButtonKind::Ghost, None, true)
+                        ui::button("history-more", "Montrer plus", ButtonKind::Secondary, None, true)
                             .on_click(cx.listener(|this, _, _, cx| this.show_more_history(cx))),
                     ),
                 )
@@ -157,11 +146,12 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Une intention de l'histoire, cliquable en entière : ce qu'elle voulait,
-    /// ce que ses tâches ont fait. Archivée, son fil se relit depuis le journal.
-    fn history_card(&self, e: &Entry, now: u64, cx: &Context<Self>) -> impl IntoElement {
+    /// Une intention de l'histoire, cliquable en entière : l'heure en serif à
+    /// gauche, ce qu'elle voulait, ce que ses tâches ont fait. Archivée, son
+    /// fil se relit depuis le journal.
+    fn history_card(&self, e: &Entry, now: u64, offset: i32, cx: &Context<Self>) -> impl IntoElement {
         let id = e.intent;
-        let mut meta = vec![e.intent.to_string()];
+        let mut meta = Vec::new();
         let merged = e.merged();
         meta.push(match (merged, e.tasks.len()) {
             (0, 0) => "aucune tâche".to_owned(),
@@ -180,56 +170,86 @@ impl Workspace {
         let hidden = e.tasks.len().saturating_sub(TASKS_SHOWN);
         ui::card_interactive(ElementId::Name(format!("history-{id}").into()), false)
             .flex()
-            .flex_col()
-            .gap(u(sp::S4))
-            .px(u(sp::S7))
-            .py(u(sp::S6))
+            .gap(u(sp::S7))
+            .px(u(sp::S8))
+            .py(u(sp::S7))
             .on_click(cx.listener(move |this, _, w, cx| this.select_intent(id, w, cx)))
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap(u(sp::S5))
-                    .child(status_pill(e))
-                    .child(div().flex_1().min_w_0().truncate().text_size(u(text::BASE)).font_weight(FontWeight::SEMIBOLD).child(e.title.clone()))
-                    .child(ui::meta(ui::ago(e.finished_at, now)).flex_none()),
+                    .flex_col()
+                    .flex_none()
+                    .w(u(TIME_W))
+                    .gap(u(sp::S2))
+                    .child(ui::serif(time_of_day(e.finished_at, offset), text::LG).whitespace_nowrap())
+                    .child(ui::meta(ui::ago(e.finished_at, now)).whitespace_nowrap()),
             )
-            .child(ui::meta(meta.join(" · ")).font_features(theme::tabular()))
-            .when(!e.tasks.is_empty(), |c| {
-                c.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(u(sp::S3))
-                        .children(e.tasks.iter().take(TASKS_SHOWN).map(|t| {
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(u(sp::S4))
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(u(sp::S5))
+                            .child(div().flex_1().min_w_0().truncate().text_size(u(text::MD)).font_weight(FontWeight::SEMIBOLD).child(e.title.clone()))
+                            .child(status_pill(e)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x(u(sp::S3))
+                            .text_size(u(text::XS))
+                            .text_color(theme::text_tertiary())
+                            .font_features(theme::tabular())
+                            .child(ui::copy_id("history-id", e.intent.to_string()))
+                            .child(div().text_color(theme::text_disabled()).child("·"))
+                            .child(meta.join(" · ")),
+                    )
+                    .when(!e.tasks.is_empty(), |c| {
+                        c.child(
                             div()
                                 .flex()
-                                .items_start()
+                                .flex_col()
                                 .gap(u(sp::S4))
-                                .child(div().pt(u(sp::S2)).child(ui::dot(Some(if t.merged { Tone::Success } else { Tone::Neutral }), true)))
-                                .child(div().flex_none().min_w(u(ID_W)).child(mono(t.id.to_string())))
-                                .child(
+                                .pt(u(sp::S2))
+                                .children(e.tasks.iter().take(TASKS_SHOWN).map(|t| {
                                     div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_size(u(text::SM))
-                                        .line_height(relative(leading::NORMAL))
-                                        .child(div().text_color(theme::text_primary()).child(t.title.clone()))
-                                        .when_some(t.summary.as_deref().map(first_sentence).filter(|s| !s.is_empty()), |d, s| {
-                                            d.child(div().text_color(theme::text_secondary()).child(s))
-                                        }),
-                                )
-                        }))
-                        .when(hidden > 0, |d| d.child(ui::meta(format!("et {} {}", hidden, ui::plural_word(hidden, "autre"))))),
-                )
-            })
-            .when(!e.in_memory, |c| c.child(ui::meta("Archivée : son fil se relit depuis le journal du projet, en lecture seule.")))
+                                        .flex()
+                                        .items_start()
+                                        .gap(u(sp::S4))
+                                        .child(div().pt(u(5.)).child(ui::dot(Some(if t.merged { Tone::Success } else { Tone::Neutral }), true)))
+                                        .child(div().flex_none().min_w(u(ID_W)).pt(u(1.)).child(ui::copy_id("history-task", t.id.to_string())))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .max_w(u(size::READING))
+                                                .text_size(u(text::SM))
+                                                .line_height(relative(leading::NORMAL))
+                                                .child(div().text_color(theme::text_primary()).child(t.title.clone()))
+                                                .when_some(t.summary.as_deref().map(first_sentence).filter(|s| !s.is_empty()), |d, s| {
+                                                    d.child(div().text_color(theme::text_tertiary()).child(s))
+                                                }),
+                                        )
+                                }))
+                                .when(hidden > 0, |d| d.child(ui::meta(format!("et {} {}", hidden, ui::plural_word(hidden, "autre"))))),
+                        )
+                    })
+                    .when(!e.in_memory, |c| c.child(ui::meta("Archivée : son fil se relit depuis le journal du projet, en lecture seule."))),
+            )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::first_sentence;
+    use super::{first_sentence, time_of_day};
 
     #[test]
     fn a_summary_shows_its_first_sentence() {
@@ -237,5 +257,10 @@ mod tests {
         assert_eq!(first_sentence("9 tests ; bug corrigé : Image. Ensuite"), "9 tests ; bug corrigé : Image", "le « ; » annonce souvent l’essentiel");
         assert_eq!(first_sentence("v1.2 publiée"), "v1.2 publiée", "un point dans un mot ne coupe pas");
         assert_eq!(first_sentence("Une seule phrase"), "Une seule phrase");
+    }
+
+    #[test]
+    fn heures_locales() {
+        assert_eq!(time_of_day(9 * 3_600_000 + 5 * 60_000, 60), "10 h 05");
     }
 }
