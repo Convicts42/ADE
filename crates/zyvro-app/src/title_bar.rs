@@ -129,7 +129,7 @@ impl Workspace {
             .gap(u(sp::S7))
             .h(u(TITLE_BAR_H))
             .pl(u(sp::S4))
-            .bg(theme::bg_app())
+            .bg(theme::bg_chrome())
             .border_b_1()
             .border_color(theme::border_subtle())
             // Début : menu de l'app, piste des projets, ouvrir un projet.

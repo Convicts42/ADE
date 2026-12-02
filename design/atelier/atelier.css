@@ -1,0 +1,75 @@
+@font-face { font-family: "Inter"; src: url("../../crates/zyvro-app/assets/fonts/InterVariable.ttf"); font-weight: 100 900; }
+@font-face { font-family: "Instrument Serif"; src: url("../../crates/zyvro-app/assets/fonts/InstrumentSerif-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "JetBrains Mono"; src: url("../../crates/zyvro-app/assets/fonts/JetBrainsMono%5Bwght%5D.ttf"); font-weight: 100 800; }
+
+:root {
+  /* Surfaces : graphite chaud, du plus profond au plus haut */
+  --s0: #110F0D;   /* chrome : barre de titre, barre d'état */
+  --s1: #171512;   /* barre latérale, panneau */
+  --s2: #1D1A17;   /* fond du fil */
+  --s3: #25211D;   /* cartes */
+  --s4: #2E2924;   /* survol, champs */
+  --s5: #3A342D;   /* traits rares, rails */
+  --well: #141210; /* puits : code, commande */
+
+  --t1: #F2EBDF;   /* ivoire */
+  --t2: #C4B9A8;   /* lin */
+  --t3: #93887A;   /* taupe */
+  --t4: #675E53;   /* cendre */
+
+  --cu: #DA7F4A;   /* cuivre */
+  --cu-hi: #E8955F;
+  --cu-lo: #B8642F;
+  --cu-ink: #1C120B;
+  --cu-wash: rgba(218,127,74,.14);
+
+  --att: #E9BC5B;  /* attention : safran */
+  --run: #84AAD6;  /* en cours : ardoise bleue */
+  --ok:  #93BF7F;  /* réussi : sauge */
+  --err: #E3675A;  /* échec : brique */
+  --rev: #B79AE0;  /* relecture : bruyère */
+
+  --sh-1: 0 1px 0 rgba(255,240,220,.03) inset, 0 1px 2px rgba(0,0,0,.35);
+  --sh-2: 0 1px 0 rgba(255,240,220,.04) inset, 0 8px 24px -8px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.3);
+  --sh-3: 0 1px 0 rgba(255,240,220,.05) inset, 0 20px 48px -12px rgba(0,0,0,.7), 0 4px 10px rgba(0,0,0,.35);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1440px; height: 900px; overflow: hidden; background: var(--s0); }
+body {
+  font-family: "Inter"; font-size: 14px; line-height: 1.5; color: var(--t1);
+  font-feature-settings: "cv11", "ss03", "calt"; -webkit-font-smoothing: antialiased;
+}
+.serif { font-family: "Instrument Serif"; font-weight: 400; letter-spacing: -0.01em; }
+.mono { font-family: "JetBrains Mono"; font-feature-settings: "calt" 0; }
+.tnum { font-variant-numeric: tabular-nums; }
+svg { display: block; flex: none; }
+
+.kbd {
+  display: inline-flex; align-items: center; justify-content: center; height: 20px; min-width: 20px; padding: 0 6px;
+  font: 500 12px/1 "Inter"; color: var(--t2); background: var(--s4); border-radius: 5px;
+  box-shadow: 0 1px 0 rgba(0,0,0,.45), inset 0 1px 0 rgba(255,240,220,.06);
+}
+.kbd.on-cu { background: rgba(28,18,11,.18); color: var(--cu-ink); box-shadow: inset 0 -1px 0 rgba(28,18,11,.25); }
+
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px 0 8px; border-radius: 11px; font: 500 12px/1 "Inter"; white-space: nowrap; }
+.pill .d { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pill.att { color: var(--att); background: rgba(233,188,91,.13); }
+.pill.run { color: var(--run); background: rgba(132,170,214,.13); }
+.pill.ok  { color: var(--ok);  background: rgba(147,191,127,.12); }
+.pill.err { color: var(--err); background: rgba(227,103,90,.13); }
+.pill.rev { color: var(--rev); background: rgba(183,154,224,.13); }
+.pill.run .d { box-shadow: 0 0 0 3px rgba(132,170,214,.22); }
+
+.btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 9px; font: 550 14px/1 "Inter"; white-space: nowrap; }
+.btn.primary { color: var(--cu-ink); background: linear-gradient(180deg, var(--cu-hi), var(--cu)); box-shadow: inset 0 1px 0 rgba(255,225,200,.35), 0 1px 2px rgba(0,0,0,.4), 0 4px 14px -4px rgba(218,127,74,.45); }
+.btn.secondary { color: var(--t1); background: var(--s4); box-shadow: inset 0 1px 0 rgba(255,240,220,.05), 0 1px 2px rgba(0,0,0,.3); }
+.btn.ghost { color: var(--t2); background: transparent; }
+.btn.danger { color: var(--err); background: rgba(227,103,90,.12); }
+
+.mark { display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; flex: none; }
+.mark.claude { background: #3A2A22; color: #EDA77F; }
+.mark.codex  { background: #2C2B29; color: #E4DDD1; }
+.mark.zyvro  { background: linear-gradient(160deg, #EDA06A, #C0652F); color: var(--cu-ink); }
+
+.eyebrow { font: 600 12px/1 "Inter"; letter-spacing: .08em; text-transform: uppercase; color: var(--t3); }

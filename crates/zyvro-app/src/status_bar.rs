@@ -66,7 +66,7 @@ impl Workspace {
             .h(u(size::CONTROL_SM))
             .px(u(sp::S2))
             .overflow_hidden()
-            .bg(theme::bg_panel())
+            .bg(theme::bg_chrome())
             .border_t_1()
             .border_color(theme::border_subtle())
             .font_features(theme::tabular())

@@ -46,49 +46,42 @@ impl From<Variant> for ButtonKind {
     }
 }
 
-struct ButtonColors {
-    bg: Rgba,
-    fg: Rgba,
-    border: Option<Rgba>,
-    hover_bg: Rgba,
-    hover_border: Option<Rgba>,
-    active_bg: Rgba,
+/// Habille un cadre de bouton selon son genre : cuivre en dégradé avec son
+/// ombre chaude, secondaire en relief discret, fantôme, danger en lavis brique.
+fn paint(frame: Stateful<Div>, kind: ButtonKind, interactive: bool) -> Stateful<Div> {
+    match kind {
+        ButtonKind::Primary => frame
+            .bg(theme::copper_gradient())
+            .text_color(theme::text_on_solid())
+            .font_weight(FontWeight::SEMIBOLD)
+            .shadow(theme::copper_glow())
+            .when(interactive, |d| {
+                d.hover(|s| s.bg(theme::copper_gradient_hover())).active(|s| s.bg(theme::action_primary_active()))
+            }),
+        ButtonKind::Secondary => frame
+            .bg(theme::bg_hover())
+            .text_color(theme::text_primary())
+            .shadow(theme::shadow(1))
+            .when(interactive, |d| d.hover(|s| s.bg(theme::bg_active())).active(|s| s.bg(theme::bg_selected()))),
+        ButtonKind::Ghost => frame
+            .text_color(theme::text_secondary())
+            .when(interactive, |d| {
+                d.hover(|s| s.bg(theme::bg_hover()).text_color(theme::text_primary())).active(|s| s.bg(theme::bg_active()))
+            }),
+        ButtonKind::Danger => frame
+            .bg(Tone::Danger.subtle())
+            .text_color(Tone::Danger.text())
+            .when(interactive, |d| d.hover(|s| s.bg(Tone::Danger.border())).active(|s| s.bg(Tone::Danger.border()))),
+    }
 }
 
-fn button_colors(kind: ButtonKind) -> ButtonColors {
+/// La couleur du texte d'un bouton (pour une icône posée dedans).
+fn button_fg(kind: ButtonKind) -> Rgba {
     match kind {
-        ButtonKind::Primary => ButtonColors {
-            bg: theme::action_primary(),
-            fg: theme::text_on_solid(),
-            border: None,
-            hover_bg: theme::action_primary_hover(),
-            hover_border: None,
-            active_bg: theme::action_primary_active(),
-        },
-        ButtonKind::Secondary => ButtonColors {
-            bg: theme::bg_hover(),
-            fg: theme::text_primary(),
-            border: Some(theme::border_default()),
-            hover_bg: theme::bg_active(),
-            hover_border: Some(theme::border_strong()),
-            active_bg: theme::bg_active(),
-        },
-        ButtonKind::Ghost => ButtonColors {
-            bg: theme::transparent(),
-            fg: theme::text_secondary(),
-            border: None,
-            hover_bg: theme::bg_hover(),
-            hover_border: None,
-            active_bg: theme::bg_active(),
-        },
-        ButtonKind::Danger => ButtonColors {
-            bg: theme::transparent(),
-            fg: Tone::Danger.text(),
-            border: Some(theme::border_default()),
-            hover_bg: Tone::Danger.subtle(),
-            hover_border: Some(Tone::Danger.border()),
-            active_bg: Tone::Danger.subtle(),
-        },
+        ButtonKind::Primary => theme::text_on_solid(),
+        ButtonKind::Secondary => theme::text_primary(),
+        ButtonKind::Ghost => theme::text_secondary(),
+        ButtonKind::Danger => Tone::Danger.text(),
     }
 }
 
@@ -99,84 +92,47 @@ fn button_frame(id: impl Into<ElementId>, small: bool) -> Stateful<Div> {
         .flex_none()
         .items_center()
         .justify_center()
-        .gap(u(if small { sp::S2 + 1. } else { sp::S3 }))
+        .gap(u(if small { sp::S3 } else { sp::S4 }))
         .h(u(if small { size::CONTROL_SM } else { size::CONTROL }))
-        .px(u(if small { sp::S4 } else { sp::S6 }))
-        .rounded(u(if small { radius::SM } else { radius::MD }))
+        .px(u(if small { sp::S5 } else { sp::S7 - 2. }))
+        .rounded(u(if small { radius::MD - 1. } else { radius::LG - 1. }))
         .text_size(u(if small { text::SM } else { text::CONTROL }))
         .font_weight(FontWeight::MEDIUM)
         .line_height(relative(1.))
         .whitespace_nowrap()
-        .border_1()
+        .focus_visible(|s| s.border_1().border_color(theme::focus_ring()))
 }
 
-/// Un bouton avec son raccourci affiché. `small` : 24 px au lieu de 28.
+/// Un bouton, avec son raccourci affiché dans une touche. `small` : 28 px au lieu de 36.
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: ButtonKind, key: Option<&str>, small: bool) -> Stateful<Div> {
-    let c = button_colors(kind);
     let on_solid = matches!(kind, ButtonKind::Primary);
-    let (hover_bg, hover_border, active_bg) = (c.hover_bg, c.hover_border, c.active_bg);
-    button_frame(id, small)
-        .bg(c.bg)
-        .text_color(c.fg)
-        .border_color(c.border.unwrap_or(theme::transparent()))
+    paint(button_frame(id, small), kind, true)
         .cursor_pointer()
-        .hover(move |s| {
-            let s = s.bg(hover_bg);
-            match hover_border {
-                Some(b) => s.border_color(b),
-                None => s,
-            }
-        })
-        .active(move |s| s.bg(active_bg))
-        .focus_visible(|s| s.border_color(theme::focus_ring()))
         .child(label.into())
         .when_some(key, |d, k| d.child(kbd_in_button(k, on_solid)))
 }
 
 /// Bouton avec icône devant le libellé.
 pub fn button_icon(id: impl Into<ElementId>, icon_name: IconName, label: impl Into<SharedString>, kind: ButtonKind, small: bool) -> Stateful<Div> {
-    let c = button_colors(kind);
-    let (hover_bg, hover_border, active_bg) = (c.hover_bg, c.hover_border, c.active_bg);
-    button_frame(id, small)
-        .bg(c.bg)
-        .text_color(c.fg)
-        .border_color(c.border.unwrap_or(theme::transparent()))
+    paint(button_frame(id, small), kind, true)
         .cursor_pointer()
-        .hover(move |s| {
-            let s = s.bg(hover_bg);
-            match hover_border {
-                Some(b) => s.border_color(b),
-                None => s,
-            }
-        })
-        .active(move |s| s.bg(active_bg))
-        .child(icon(icon_name, if small { 12. } else { 14. }, c.fg))
+        .child(icon(icon_name, if small { 13. } else { 15. }, button_fg(kind)))
         .child(label.into())
 }
 
 /// Bouton inactif : même gabarit, pas de survol, pas de clic (ne pas lui
-/// attacher de `on_click`). `busy` remplace le libellé par un état « en cours ».
+/// attacher de `on_click`).
 pub fn button_disabled(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: ButtonKind, small: bool) -> Stateful<Div> {
-    let c = button_colors(kind);
-    button_frame(id, small)
-        .bg(c.bg)
-        .text_color(c.fg)
-        .border_color(c.border.unwrap_or(theme::transparent()))
-        .opacity(0.45)
-        .cursor_not_allowed()
-        .child(label.into())
+    paint(button_frame(id, small), kind, false).opacity(0.4).cursor_not_allowed().child(label.into())
 }
 
 /// Bouton occupé (une lecture, un envoi) : libellé et point qui pulse, sans clic.
 pub fn button_busy(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: ButtonKind, small: bool) -> Stateful<Div> {
-    let c = button_colors(kind);
     let id: ElementId = id.into();
-    button_frame(id.clone(), small)
-        .bg(c.bg)
-        .text_color(c.fg)
-        .border_color(c.border.unwrap_or(theme::transparent()))
+    let fg = button_fg(kind);
+    paint(button_frame(id.clone(), small), kind, false)
         .cursor_default()
-        .child(pulse(id, div().size(u(6.)).rounded_full().bg(c.fg)))
+        .child(pulse(id, div().size(u(6.)).rounded_full().bg(fg)))
         .child(label.into())
 }
 
@@ -316,11 +272,17 @@ pub fn list_row(id: impl Into<ElementId>, lead: Lead, label: impl Into<SharedStr
         .group(HOVER)
         .text_size(u(text::CONTROL))
         .text_color(fg)
-        .when(selected, |d| d.bg(theme::bg_selected()).hover(|s| s.bg(theme::bg_selected())))
+        .relative()
+        .when(selected, |d| d.bg(theme::bg_selected()).font_weight(FontWeight::MEDIUM).hover(|s| s.bg(theme::bg_selected())).child(notch()))
         .when(!selected, |d| d.hover(|s| s.bg(theme::bg_hover()).text_color(theme::text_primary())))
         .active(|s| s.bg(theme::bg_active()))
         .children(lead_el)
         .child(div().flex_1().min_w_0().truncate().child(label.into()))
+}
+
+/// Le liseré cuivre au bord gauche d'une ligne sélectionnée.
+pub fn notch() -> Div {
+    div().absolute().left(u(-sp::S4 + 1.)).top(u(sp::S5)).bottom(u(sp::S5)).w(u(3.)).rounded_full().bg(theme::action_primary())
 }
 
 /// Onglets soulignés (34 px, graisse medium : la largeur ne bouge pas à la sélection).
@@ -375,7 +337,7 @@ pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: boo
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .cursor_pointer()
-        .when(on, |d| d.bg(theme::bg_hover()).text_color(theme::text_primary()).border_1().border_color(theme::border_default()))
+        .when(on, |d| d.bg(theme::bg_hover()).text_color(theme::text_primary()).shadow(theme::shadow(1)))
         .when(!on, |d| d.text_color(theme::text_secondary()).hover(|s| s.text_color(theme::text_primary())))
         .child(label.into())
 }
@@ -409,12 +371,12 @@ pub fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
 
 /// Une carte (surface surélevée).
 pub fn card() -> Div {
-    div().bg(theme::bg_raised()).border_1().border_color(theme::border_subtle()).rounded(u(radius::LG))
+    div().bg(theme::bg_raised()).rounded(u(radius::LG)).shadow(theme::shadow(1))
 }
 
 /// Carte bordée d'une teinte d'état (agent en cours, échec, attente).
 pub fn card_tone(tone: Tone) -> Div {
-    div().bg(theme::bg_raised()).border_1().border_color(tone.border()).rounded(u(radius::LG))
+    div().bg(theme::bg_raised()).border_1().border_color(tone.border()).rounded(u(radius::LG)).shadow(theme::shadow(1))
 }
 
 /// Carte cliquable en entier : survol, pressé, sélection.
@@ -423,17 +385,18 @@ pub fn card_interactive(id: impl Into<ElementId>, selected: bool) -> Stateful<Di
         .id(id)
         .bg(theme::bg_raised())
         .border_1()
-        .border_color(if selected { theme::focus_ring() } else { theme::border_subtle() })
+        .border_color(if selected { Tone::Accent.border() } else { theme::transparent() })
         .rounded(u(radius::LG))
+        .shadow(theme::shadow(1))
         .cursor_pointer()
         .when(selected, |d| d.bg(theme::bg_selected()))
-        .when(!selected, |d| d.hover(|s| s.bg(theme::bg_hover()).border_color(theme::border_default())))
+        .when(!selected, |d| d.hover(|s| s.bg(theme::bg_hover())))
         .active(|s| s.bg(theme::bg_active()))
 }
 
 /// Surface en creux : code, pistes, cadres de saisie.
 pub fn inset() -> Div {
-    div().bg(theme::bg_inset()).border_1().border_color(theme::border_subtle()).rounded(u(radius::MD))
+    div().bg(theme::bg_inset()).rounded(u(radius::MD))
 }
 
 /// Un bandeau : icône teintée, titre, texte, actions à droite.
@@ -476,14 +439,15 @@ pub fn input_frame(focused: bool, invalid: bool) -> Div {
     } else if focused {
         theme::focus_ring()
     } else {
-        theme::border_default()
+        theme::border_subtle()
     };
     div()
-        .bg(theme::bg_inset())
+        .bg(theme::bg_raised())
         .border_1()
         .border_color(border)
-        .rounded(u(radius::MD))
+        .rounded(u(radius::LG))
         .text_size(u(text::BASE))
+        .shadow(theme::shadow(1))
         .when(!focused && !invalid, |d| d.hover(|s| s.border_color(theme::border_strong())))
 }
 
@@ -859,17 +823,15 @@ pub fn kbd(label_text: impl Into<SharedString>) -> Div {
         .flex_none()
         .items_center()
         .justify_center()
-        .h(u(18.))
-        .min_w(u(18.))
-        .px(u(sp::S2))
-        .rounded(u(4.))
-        .border_1()
-        .border_b_2()
-        .border_color(theme::border_default())
-        .bg(theme::bg_raised())
+        .h(u(20.))
+        .min_w(u(20.))
+        .px(u(sp::S3))
+        .rounded(u(5.))
+        .bg(theme::bg_hover())
+        .shadow(theme::shadow(1))
         .text_color(theme::text_secondary())
-        .font_family(theme::font_mono())
-        .text_size(u(text::XXS))
+        .text_size(u(text::XS))
+        .font_weight(FontWeight::MEDIUM)
         .line_height(relative(1.))
         .child(label_text.into())
 }
@@ -886,22 +848,20 @@ pub fn kbd_group(keys: &[&str]) -> Div {
 
 /// Touche discrète, à l'intérieur d'un bouton.
 pub fn kbd_in_button(label_text: &str, on_solid: bool) -> Div {
-    let color = if on_solid { theme::text_on_solid() } else { theme::text_tertiary() };
-    let border = if on_solid { theme::border_on_solid() } else { theme::border_default() };
+    let (bg, color) = if on_solid { (theme::border_on_solid(), theme::text_on_solid()) } else { (theme::bg_active(), theme::text_secondary()) };
     div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .h(u(16.))
-        .min_w(u(16.))
-        .px(u(3.))
+        .h(u(18.))
+        .min_w(u(18.))
+        .px(u(5.))
         .rounded(u(radius::XS))
-        .border_1()
-        .border_color(border)
+        .bg(bg)
         .text_color(color)
-        .font_family(theme::font_mono())
-        .text_size(u(10.))
+        .text_size(u(text::XS))
+        .font_weight(FontWeight::MEDIUM)
         .line_height(relative(1.))
         .child(label_text.to_string())
 }
@@ -1037,8 +997,19 @@ pub fn avatar(initials: &str, s: f32) -> Div {
 
 /// Libellé de section : petites capitales grises, légèrement espacées.
 pub fn label(t: &str) -> Div {
-    // GPUI n'a pas d'espacement de lettres : on le simule par la graisse et la taille.
+    // GPUI n'a pas d'espacement de lettres : la graisse et les capitales portent le libellé.
     div().text_size(u(text::XS)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text_tertiary()).child(t.to_uppercase())
+}
+
+/// Un titre éditorial en Instrument Serif (titre du fil, d'un écran, d'un panneau, grand chiffre).
+pub fn serif(t: impl Into<SharedString>, size_px: f32) -> Div {
+    div()
+        .font_family(theme::FONT_SERIF)
+        .font_weight(FontWeight::NORMAL)
+        .text_size(u(size_px))
+        .line_height(relative(1.05))
+        .text_color(theme::text_primary())
+        .child(t.into())
 }
 
 // ---------------------------------------------------------------------------
@@ -1175,7 +1146,8 @@ pub fn list_row_detail(id: impl Into<ElementId>, lead: Lead, label: impl Into<Sh
         .cursor_pointer()
         .group(HOVER)
         .text_color(fg)
-        .when(selected, |d| d.bg(theme::bg_selected()).hover(|s| s.bg(theme::bg_selected())))
+        .relative()
+        .when(selected, |d| d.bg(theme::bg_selected()).hover(|s| s.bg(theme::bg_selected())).child(notch()))
         .when(!selected, |d| d.hover(|s| s.bg(theme::bg_hover()).text_color(theme::text_primary())))
         .active(|s| s.bg(theme::bg_active()))
         .children(lead_el)
@@ -1183,6 +1155,7 @@ pub fn list_row_detail(id: impl Into<ElementId>, lead: Lead, label: impl Into<Sh
             div()
                 .flex()
                 .flex_col()
+                .gap(u(sp::S1))
                 .flex_1()
                 .min_w_0()
                 .child(div().truncate().text_size(u(text::CONTROL)).line_height(relative(leading::TIGHT)).child(label.into()))

@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Zyvro — Atelier</title>
+<link rel="stylesheet" href="atelier.css">
+<style>
+.app { display: grid; grid-template-rows: 44px 1fr 30px; width: 1440px; height: 900px; }
+
+/* ── Barre de titre ── */
+.titlebar { display: flex; align-items: center; background: var(--s0); padding-left: 12px; }
+.logo { width: 28px; height: 28px; border-radius: 8px; }
+.ptabs { display: flex; align-items: center; gap: 2px; margin-left: 14px; }
+.ptab { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 8px; font: 500 13px/1 "Inter"; color: var(--t3); }
+.ptab.on { background: var(--s2); color: var(--t1); box-shadow: var(--sh-1); }
+.ptab .n { display: inline-flex; align-items: center; justify-content: center; height: 18px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--att); color: #1E1608; font: 650 12px/1 "Inter"; }
+.ptab.add { width: 30px; padding: 0; justify-content: center; }
+.search { position: absolute; left: 50%; transform: translateX(-50%); top: 7px; width: 420px; height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 12px; border-radius: 8px; background: var(--s2); color: var(--t3); font-size: 13px; }
+.search .ph { flex: 1; }
+.tb-right { margin-left: auto; display: flex; align-items: center; height: 100%; }
+.iconbtn { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 8px; color: var(--t2); position: relative; }
+.avatar { width: 28px; height: 28px; border-radius: 50%; background: #3B2E25; color: #F0C9A8; font: 600 12px/28px "Inter"; text-align: center; margin: 0 10px 0 6px; letter-spacing: .02em; }
+.winbtn { width: 46px; height: 44px; display: flex; align-items: center; justify-content: center; color: var(--t3); }
+
+/* ── Corps ── */
+.body { display: grid; grid-template-columns: 264px minmax(0,1fr) 400px; min-height: 0; }
+
+/* Barre latérale */
+.side { background: var(--s1); display: flex; flex-direction: column; padding: 22px 14px 14px; min-height: 0; }
+.proj { padding: 0 8px; }
+.proj h2 { font-size: 30px; line-height: 1; color: var(--t1); }
+.branch { display: flex; align-items: center; gap: 6px; margin-top: 8px; font: 500 12px/1 "JetBrains Mono"; color: var(--t3); }
+.newbtn { margin: 20px 0 6px; width: 100%; justify-content: space-between; height: 38px; }
+.newbtn span.l { display: flex; align-items: center; gap: 8px; }
+.row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; color: var(--t2); position: relative; }
+.row .ic { width: 18px; color: var(--t3); }
+.row .tt { font: 500 14px/1.3 "Inter"; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .st { font: 400 12px/1.3 "Inter"; color: var(--t3); margin-top: 3px; display: flex; align-items: center; gap: 6px; }
+.row .grow { flex: 1; min-width: 0; }
+.row.now { margin-top: 4px; }
+.row.sel { background: var(--s3); box-shadow: var(--sh-1); }
+.row.sel::before { content: ""; position: absolute; left: -14px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--cu); }
+.grp { display: flex; align-items: center; justify-content: space-between; padding: 0 10px; margin: 22px 0 6px; }
+.grp .c { font: 500 12px/1 "Inter"; color: var(--t4); }
+.sdot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.row.done .tt { color: var(--t2); }
+.side-foot { margin-top: auto; padding-top: 10px; display: flex; flex-direction: column; gap: 1px; }
+.side-foot .row { padding: 7px 10px; }
+.side-foot .row .tt { color: var(--t2); font-weight: 450; }
+
+/* Fil */
+.thread { background: var(--s2); display: flex; flex-direction: column; min-height: 0; position: relative; }
+.th-head { padding: 26px 48px 14px; display: flex; align-items: flex-start; gap: 16px; }
+.th-head .crumb { font: 500 12px/1 "Inter"; color: var(--t3); letter-spacing: .02em; display: flex; gap: 8px; align-items: center; }
+.th-head h1 { font-size: 40px; line-height: 1.05; margin-top: 8px; color: var(--t1); }
+.th-meta { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: 13px; color: var(--t3); }
+.th-meta .sep { width: 3px; height: 3px; border-radius: 50%; background: var(--t4); }
+.scroll { flex: 1; min-height: 0; overflow: hidden; padding: 4px 48px 0; position: relative; }
+.scroll::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 28px; background: linear-gradient(180deg, rgba(29,26,23,0), var(--s2)); }
+
+.msg { display: grid; grid-template-columns: 32px 1fr; column-gap: 14px; }
+.msg + .msg { margin-top: 22px; }
+.who { display: flex; align-items: baseline; gap: 10px; font: 600 13px/1 "Inter"; color: var(--t1); height: 20px; align-items: center; }
+.who time { font: 400 12px/1 "Inter"; color: var(--t4); }
+.who .role { font-weight: 400; color: var(--t3); }
+.av { width: 32px; height: 32px; border-radius: 50%; }
+.human .bubble { margin-top: 0; background: var(--s3); border-radius: 4px 14px 14px 14px; padding: 12px 16px; font-size: 15px; line-height: 1.55; color: var(--t1); box-shadow: var(--sh-1); display: inline-block; max-width: 560px; }
+.prose { margin-top: 4px; font-size: 14px; line-height: 1.6; color: var(--t2); }
+.prose b { color: var(--t1); font-weight: 600; }
+.prose ul { list-style: none; margin-top: 0; }
+.prose li { position: relative; padding-left: 18px; margin-top: 3px; }
+.prose li::before { content: ""; position: absolute; left: 3px; top: 10px; width: 5px; height: 5px; border-radius: 2px; background: var(--cu); transform: rotate(45deg); }
+.ic-code { font: 400 12.5px/1 "JetBrains Mono"; color: #EDB892; background: rgba(218,127,74,.10); padding: 2px 6px; border-radius: 5px; }
+.codeblock { margin-top: 10px; background: var(--well); border-radius: 10px; padding: 8px 14px; font: 400 13px/1.6 "JetBrains Mono"; color: var(--t2); display: flex; align-items: center; justify-content: space-between; }
+.codeblock .lang { font: 500 12px/1 "Inter"; color: var(--t4); }
+.k { color: #E39A6B; } .ty { color: #D8C38E; } .f { color: var(--t1); } .p { color: var(--t3); }
+
+/* Carte de plan */
+.plan { margin-top: 14px; background: var(--s3); border-radius: 12px; box-shadow: var(--sh-2); overflow: hidden; }
+.plan-h { display: flex; align-items: center; gap: 10px; padding: 11px 16px 7px; }
+.plan-h .ttl { font: 600 13px/1 "Inter"; color: var(--t1); }
+.plan-h .sub { font-size: 12px; color: var(--t3); }
+.segs { display: flex; gap: 3px; margin-left: auto; }
+.segs i { width: 22px; height: 4px; border-radius: 2px; background: var(--s5); }
+.task { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; column-gap: 8px; padding: 8px 16px; }
+.task + .task { box-shadow: inset 0 1px 0 rgba(255,240,220,.045); }
+.task .id { font: 500 12px/1 "JetBrains Mono"; color: var(--t3); }
+.task .nm { font: 500 14px/1.3 "Inter"; color: var(--t1); }
+.task.merged .nm { color: var(--t2); }
+.task .live { grid-column: 2 / 4; display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--t3); }
+.task .live .path { font: 400 12px/1 "JetBrains Mono"; color: var(--run); }
+.pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--run); box-shadow: 0 0 0 3px rgba(132,170,214,.2), 0 0 0 7px rgba(132,170,214,.07); flex: none; }
+
+/* Dock de décision + champ */
+.dock { padding: 8px 48px 16px; position: relative; }
+.decision { background: var(--s3); border-radius: 12px; box-shadow: var(--sh-3), inset 0 0 0 1px rgba(233,188,91,.22); position: relative; overflow: hidden; }
+.decision::before { content: ""; position: absolute; left: 0; top: 0; right: 0; height: 2px; background: linear-gradient(90deg, var(--att), rgba(233,188,91,0) 70%); }
+.dec-in { display: grid; grid-template-columns: 1fr auto; column-gap: 24px; padding: 14px 16px 16px 18px; align-items: start; }
+.dec-top { display: flex; align-items: center; gap: 10px; }
+.dec-top .kind { font: 600 12px/1 "Inter"; letter-spacing: .08em; text-transform: uppercase; color: var(--att); display: flex; align-items: center; gap: 6px; }
+.dec-top .when { font-size: 12px; color: var(--t4); }
+.dec h3 { font: 600 16px/1.3 "Inter"; margin-top: 10px; color: var(--t1); }
+.cmd { margin-top: 12px; display: flex; align-items: center; gap: 10px; background: var(--well); border-radius: 8px; padding: 8px 12px; font: 400 13px/1.3 "JetBrains Mono"; color: var(--t1); }
+.cmd .dollar { color: var(--cu); }
+.why { display: flex; gap: 18px; margin-top: 4px; font-size: 13px; white-space: nowrap; color: var(--t2); line-height: 1.45; }
+.why b { font-weight: 500; color: var(--t4); font-size: 12px; margin-right: 6px; }
+.dec-act { display: flex; flex-direction: column; gap: 8px; width: 176px; }
+.dec-act .btn { justify-content: space-between; width: 100%; }
+.reco { font: 500 12px/1 "Inter"; color: var(--cu); height: 14px; display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+
+.composer { margin-top: 10px; background: var(--s3); border-radius: 12px; box-shadow: var(--sh-2); display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 16px; }
+.composer .ph { flex: 1; font-size: 15px; color: var(--t3); }
+.composer .caret { display: inline-block; width: 2px; height: 18px; background: var(--cu); vertical-align: -3px; margin-right: 1px; border-radius: 1px; }
+
+/* Panneau Avancement */
+.panel { background: var(--s1); display: flex; flex-direction: column; padding: 24px 22px 16px; min-height: 0; gap: 0; }
+.pn-h { display: flex; align-items: baseline; justify-content: space-between; }
+.pn-h h2 { font-size: 28px; line-height: 1; }
+.pn-h .live-tag { font: 500 12px/1 "Inter"; color: var(--run); display: flex; align-items: center; gap: 7px; }
+.prog { display: flex; align-items: flex-end; gap: 14px; margin-top: 18px; }
+.prog .big { font-size: 44px; line-height: .9; color: var(--t1); }
+.prog .big span { color: var(--t4); }
+.prog .lbl { font-size: 13px; color: var(--t3); padding-bottom: 4px; line-height: 1.35; }
+.chain { margin-top: 16px; display: grid; grid-template-columns: 40px repeat(4, 1fr); row-gap: 9px; align-items: center; }
+.chain .hd { font: 500 12px/1 "Inter"; color: var(--t4); text-align: center; }
+.chain .tid { font: 500 12px/1 "JetBrains Mono"; color: var(--t3); }
+.chain .cell { display: flex; align-items: center; justify-content: center; position: relative; height: 14px; }
+.chain .cell::before { content: ""; position: absolute; left: -50%; right: 50%; top: 6px; height: 2px; background: var(--s5); }
+.chain .cell.first::before { display: none; }
+.chain .cell.lit::before { background: var(--c); opacity: .55; }
+.chain .cell i { width: 12px; height: 12px; border-radius: 50%; position: relative; z-index: 1; background: var(--s1); box-shadow: inset 0 0 0 2px var(--s5); }
+.chain .cell i.done { background: var(--c); box-shadow: none; }
+.chain .cell i.now { background: var(--s1); box-shadow: inset 0 0 0 2px var(--c), 0 0 0 4px color-mix(in srgb, var(--c) 18%, transparent); }
+.chain .cell i.now::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--c); }
+
+.pn-sec { margin-top: 22px; display: flex; align-items: center; justify-content: space-between; }
+.agent { margin-top: 10px; background: var(--s3); border-radius: 12px; box-shadow: var(--sh-2); padding: 14px 16px; }
+.ag-h { display: flex; align-items: center; gap: 10px; }
+.ag-h .nm { font: 600 14px/1.2 "Inter"; color: var(--t1); }
+.ag-h .sb { font: 400 12px/1.2 "Inter"; color: var(--t3); margin-top: 3px; }
+.ag-h .dur { margin-left: auto; text-align: right; font: 500 14px/1 "JetBrains Mono"; color: var(--t1); }
+.ag-h .dur small { display: block; font: 400 12px/1 "Inter"; color: var(--t4); margin-top: 5px; }
+.beat { display: flex; align-items: flex-end; gap: 2px; height: 22px; margin-top: 14px; }
+.beat i { flex: 1; border-radius: 1.5px; background: var(--run); opacity: .3; }
+.beat i.h { opacity: .9; }
+.beatlbl { display: flex; justify-content: space-between; font: 400 12px/1 "Inter"; color: var(--t4); margin-top: 6px; }
+.ruler { margin-top: 14px; }
+.ruler .top { display: flex; justify-content: space-between; font-size: 12px; color: var(--t3); }
+.ruler .top b { font: 500 12px/1 "JetBrains Mono"; color: var(--t1); }
+.ruler .bar { position: relative; height: 8px; margin-top: 7px; border-radius: 4px; background: var(--s5); overflow: hidden; }
+.ruler .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: linear-gradient(90deg, #9C7259, #E3A07A); }
+.ruler .ticks { display: flex; justify-content: space-between; height: 5px; margin-top: 3px; padding: 0 0; }
+.ruler .ticks i { width: 1px; height: 3px; background: var(--t4); }
+.ruler .ticks i:nth-child(5n+1) { height: 5px; }
+.steps { margin-top: 14px; position: relative; }
+.step { display: grid; grid-template-columns: 16px 1fr auto; column-gap: 10px; align-items: center; height: 28px; position: relative; }
+.step .n { width: 8px; height: 8px; border-radius: 50%; background: var(--t4); margin-left: 4px; position: relative; z-index: 1; }
+.step .tx { font-size: 13px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.step .tx code { font: 400 12px/1 "JetBrains Mono"; color: var(--t1); }
+.step time { font: 400 12px/1 "JetBrains Mono"; color: var(--t4); }
+.step.cur .tx { color: var(--t1); }
+.step.cur .tx code { color: var(--run); }
+.step.cur .n { background: var(--run); box-shadow: 0 0 0 3px rgba(132,170,214,.22); }
+.steps::before { content: ""; position: absolute; left: 7px; top: 14px; bottom: 14px; border-left: 2px dotted var(--s5); }
+
+.agent.slim { padding: 12px 16px; }
+.agent .rv { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--t2); }
+.merged-row { margin-top: 10px; display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-radius: 12px; background: rgba(147,191,127,.06); }
+.merged-row .tx { font-size: 13px; color: var(--t2); }
+.merged-row .tx b { font-weight: 500; color: var(--t1); }
+.merged-row .tx span { color: var(--t3); }
+
+.next { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+.nx { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--t3); }
+.nx b { font-weight: 500; color: var(--t2); }
+.nb { width: 20px; height: 20px; border-radius: 6px; background: var(--s3); color: var(--t3); font: 500 12px/20px "Inter"; text-align: center; flex: none; }
+/* Barre d'état */
+.statusbar { background: var(--s0); display: flex; align-items: center; gap: 20px; padding: 0 16px; font-size: 12px; color: var(--t3); }
+.statusbar .it { display: flex; align-items: center; gap: 7px; }
+.statusbar .right { margin-left: auto; display: flex; gap: 22px; align-items: center; }
+.gauge { display: flex; align-items: center; gap: 8px; }
+.gauge .g { width: 64px; height: 4px; border-radius: 2px; background: var(--s5); overflow: hidden; }
+.gauge .g i { display: block; height: 100%; border-radius: 2px; }
+.gauge .v { font: 500 12px/1 "JetBrains Mono"; color: var(--t2); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="z" viewBox="0 0 28 28"><path d="M8.5 8.5h11l-11 11h11" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="19.5" cy="8.5" r="0.01" stroke="currentColor"/></symbol>
+    <symbol id="claude" viewBox="0 0 16 16"><g stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 2.2v3.3M8 10.5v3.3M2.2 8h3.3M10.5 8h3.3M3.9 3.9l2.3 2.3M9.8 9.8l2.3 2.3M12.1 3.9 9.8 6.2M6.2 9.8l-2.3 2.3"/></g></symbol>
+    <symbol id="codex" viewBox="0 0 16 16"><path d="M8 1.8 13.4 4.9v6.2L8 14.2 2.6 11.1V4.9Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="m6 6.4 2 1.6-2 1.6M8.8 10h1.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m10.6 10.6 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 16 16"><path d="M4 11.5V7.2a4 4 0 0 1 8 0v4.3l1 1H3Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M6.6 14h2.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="4.5" cy="12.2" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="11.5" cy="5.5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.5 5.4v5.2M11.5 7.1c0 2.4-3 2.2-6.4 3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-now" viewBox="0 0 16 16"><path d="M1.8 8h2.6l1.8-4.2 3.2 8.4 1.8-4.2h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-book" viewBox="0 0 16 16"><path d="M3 3.2c1.8-.6 3.6-.4 5 .8 1.4-1.2 3.2-1.4 5-.8v9.4c-1.8-.6-3.6-.4-5 .8-1.4-1.2-3.2-1.4-5-.8Z M8 4v9.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+    <symbol id="i-coins" viewBox="0 0 16 16"><ellipse cx="6.5" cy="5" rx="4" ry="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 5v3c0 1.1 1.8 2 4 2s4-.9 4-2V5M5.5 11.6c.3 1 1.9 1.6 3.8 1.6 2.2 0 4-.9 4-2V8.4c0-.9-1.2-1.6-2.8-1.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 16 16"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="10" cy="4.5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="6" cy="11.5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+    <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor"/></symbol>
+    <symbol id="i-send" viewBox="0 0 16 16"><path d="M8 13V3.5M4 7.2 8 3.2l4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 16 16"><path d="m13 7.6-5.1 5.1a3 3 0 0 1-4.3-4.3l5.4-5.4a2 2 0 0 1 2.9 2.9L6.6 11.2a1 1 0 0 1-1.4-1.4l4.6-4.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-at" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.6 8v1.1a1.9 1.9 0 0 0 3.8 0V8A6.4 6.4 0 1 0 11 13.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="m3.5 8.4 3 3 6-6.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.8 13 3.7v4c0 3.1-2.1 5.4-5 6.5-2.9-1.1-5-3.4-5-6.5v-4Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 5.5v3.2M8 10.8v.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-q" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6.3 6.4a1.8 1.8 0 1 1 2.4 1.7c-.5.2-.7.6-.7 1v.3M8 11.3v.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-list" viewBox="0 0 16 16"><path d="M6 4h7.5M6 8h7.5M6 12h7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="3" cy="4" r="1" fill="currentColor"/><circle cx="3" cy="8" r="1" fill="currentColor"/><circle cx="3" cy="12" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.9" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+    <symbol id="i-merge" viewBox="0 0 16 16"><circle cx="4.5" cy="3.6" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="4.5" cy="12.4" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="11.5" cy="9" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.5 5.2v5.6M4.5 5.6c0 2.6 2.4 3.4 5.4 3.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <!-- Barre de titre -->
+  <header class="titlebar" style="position:relative">
+    <div class="mark zyvro logo"><svg width="28" height="28"><use href="#z"/></svg></div>
+    <nav class="ptabs">
+      <div class="ptab on">kage <span class="n">1</span></div>
+      <div class="ptab">bot-bcso</div>
+      <div class="ptab add"><svg width="16" height="16"><use href="#i-plus"/></svg></div>
+    </nav>
+    <div class="search">
+      <svg width="16" height="16"><use href="#i-search"/></svg>
+      <span class="ph">Rechercher une intention, une commande…</span>
+      <span class="kbd">Ctrl K</span>
+    </div>
+    <div class="tb-right">
+      <div class="iconbtn"><svg width="18" height="18"><use href="#i-bell"/></svg><span style="position:absolute;top:7px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--att);box-shadow:0 0 0 2px var(--s0)"></span></div>
+      <div class="avatar">CO</div>
+      <div class="winbtn"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5.5h10" stroke="currentColor"/></svg></div>
+      <div class="winbtn"><svg width="10" height="10" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor"/></svg></div>
+      <div class="winbtn"><svg width="10" height="10" viewBox="0 0 10 10"><path d="m.5.5 9 9M9.5.5l-9 9" stroke="currentColor"/></svg></div>
+    </div>
+  </header>
+
+  <div class="body">
+    <!-- Barre latérale -->
+    <aside class="side">
+      <div class="proj">
+        <h2 class="serif">kage</h2>
+        <div class="branch"><svg width="14" height="14"><use href="#i-branch"/></svg>main</div>
+      </div>
+      <div class="btn primary newbtn"><span class="l"><svg width="16" height="16"><use href="#i-plus"/></svg>Nouvelle intention</span><span class="kbd on-cu">Ctrl N</span></div>
+
+      <div class="row now">
+        <span class="ic"><svg width="18" height="18" style="color:var(--run)"><use href="#i-now"/></svg></span>
+        <div class="grow"><div class="tt">Maintenant</div></div>
+        <span style="font:500 12px/1 Inter;color:var(--run)">2 au travail</span>
+      </div>
+
+      <div class="grp"><span class="eyebrow" style="color:var(--att)">T'attend</span><span class="c">2</span></div>
+      <div class="row">
+        <span class="sdot" style="background:var(--att)"></span>
+        <div class="grow"><div class="tt">Crash sans dossier assets</div><div class="st"><svg width="13" height="13" style="color:var(--att)"><use href="#i-q"/></svg>Question</div></div>
+      </div>
+      <div class="row">
+        <span class="sdot" style="background:var(--att)"></span>
+        <div class="grow"><div class="tt">Mode sombre du visualiseur</div><div class="st"><svg width="13" height="13" style="color:var(--att)"><use href="#i-list"/></svg>Plan à lancer</div></div>
+      </div>
+
+      <div class="grp"><span class="eyebrow">En cours</span><span class="c">1</span></div>
+      <div class="row sel">
+        <span class="sdot" style="background:var(--run);box-shadow:0 0 0 3px rgba(132,170,214,.2)"></span>
+        <div class="grow"><div class="tt">Cache LRU des textures</div><div class="st">1/3 fusionnée · 2 agents</div></div>
+      </div>
+
+      <div class="grp"><span class="eyebrow">Terminées</span><span class="c">2</span></div>
+      <div class="row done">
+        <svg width="14" height="14" style="color:var(--ok);margin:0 -3px"><use href="#i-check"/></svg>
+        <div class="grow"><div class="tt">Tests des règles de pluriel</div></div>
+      </div>
+      <div class="row done">
+        <svg width="14" height="14" style="color:var(--ok);margin:0 -3px"><use href="#i-check"/></svg>
+        <div class="grow"><div class="tt">Système de fichiers virtuel</div></div>
+      </div>
+
+      <div class="side-foot">
+        <div class="row"><span class="ic"><svg width="16" height="16"><use href="#i-book"/></svg></span><div class="grow"><div class="tt">Mémoire</div></div></div>
+        <div class="row"><span class="ic"><svg width="16" height="16"><use href="#i-coins"/></svg></span><div class="grow"><div class="tt">Coûts</div></div></div>
+        <div class="row"><span class="ic"><svg width="16" height="16"><use href="#i-sliders"/></svg></span><div class="grow"><div class="tt">Réglages</div></div></div>
+      </div>
+    </aside>
+
+    <!-- Fil -->
+    <main class="thread">
+      <div class="th-head">
+        <div style="flex:1">
+          <div class="crumb">Intention n° 14 <span style="color:var(--t4)">·</span> ouverte à 14 h 02</div>
+          <h1 class="serif">Cache LRU des textures</h1>
+          <div class="th-meta">
+            <span class="pill run"><span class="d"></span>En cours</span>
+            <span class="tnum">1/3 fusionnée</span><span class="sep"></span>
+            <span class="tnum">142 k jetons</span><span class="sep"></span>
+            <span>depuis 14 min</span>
+          </div>
+        </div>
+        <div class="iconbtn" style="margin-top:2px;background:var(--s3)"><svg width="16" height="16"><use href="#i-more"/></svg></div>
+      </div>
+
+      <div class="scroll">
+        <div class="msg human">
+          <div class="avatar av" style="margin:0;width:32px;height:32px;line-height:32px">CO</div>
+          <div style="display:flex;align-items:flex-end;gap:12px">
+            <div class="bubble">j'aimerais un cache LRU pour le chargeur de textures, on relit les mêmes fichiers à chaque frame</div>
+            <time style="font-size:12px;color:var(--t4);padding-bottom:4px">14:02</time>
+          </div>
+        </div>
+
+        <div class="msg">
+          <div class="mark codex av" style="border-radius:50%"><svg width="18" height="18"><use href="#codex"/></svg></div>
+          <div>
+            <div class="who">Manager <span class="role">· Codex</span> <time>14:03</time></div>
+            <div class="prose">
+              <ul>
+                <li><b>Un cache borné en mémoire</b>, éviction LRU au-delà d'un budget en octets.</li>
+                <li><b>Un branchement transparent</b> dans le chargeur, sans toucher aux appelants.</li>
+                <li><b>Des compteurs</b> <span class="ic-code">hits</span> et <span class="ic-code">misses</span> visibles dans le profiler.</li>
+              </ul>
+              <div class="codeblock"><span><span class="k">pub struct</span> <span class="ty">TextureCache</span> <span class="p">{</span> <span class="f">budget</span><span class="p">:</span> <span class="ty">usize</span><span class="p">,</span> <span class="f">used</span><span class="p">:</span> <span class="ty">usize</span> <span class="p">}</span></span><span class="lang">rust</span></div>
+            </div>
+
+            <div class="plan">
+              <div class="plan-h">
+                <svg width="16" height="16" style="color:var(--cu)"><use href="#i-list"/></svg>
+                <span class="ttl">Plan · 3 tâches</span><span class="sub">lancé à 14 h 04</span>
+                <div class="segs"><i style="background:var(--ok)"></i><i style="background:var(--run)"></i><i style="background:var(--rev)"></i></div>
+              </div>
+              <div class="task merged">
+                <span class="id">T-3</span><span class="nm">Cache LRU borné en mémoire</span>
+                <span class="pill ok"><svg width="12" height="12"><use href="#i-merge"/></svg>Fusionnée</span>
+              </div>
+              <div class="task">
+                <span class="id">T-4</span><span class="nm">Brancher le cache dans le chargeur</span>
+                <span class="pill run"><span class="d"></span>En cours</span>
+                <div class="live">
+                  <span class="mark claude" style="width:20px;height:20px;border-radius:5px"><svg width="13" height="13"><use href="#claude"/></svg></span>
+                  <span>Session Claude</span><span style="color:var(--t4)">—</span>
+                  <span class="pulse" style="width:6px;height:6px;box-shadow:0 0 0 3px rgba(132,170,214,.2)"></span>
+                  <span>Édite <span class="path">src/textures/mod.rs</span></span>
+                </div>
+              </div>
+              <div class="task">
+                <span class="id">T-5</span><span class="nm">Métriques du cache dans le profiler</span>
+                <span class="pill rev"><svg width="12" height="12"><use href="#i-eye"/></svg>Relecture · Codex</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="dock">
+        <div class="decision dec">
+          <div class="dec-in">
+            <div>
+              <div class="dec-top">
+                <span class="kind"><svg width="14" height="14"><use href="#i-shield"/></svg>Ton tour · Permission</span>
+                <span class="when">demandée par T-4 · il y a 40 s</span>
+              </div>
+              <h3>Lancer les benchmarks du chargeur <span class="pill ok" style="height:20px;font-size:12px;vertical-align:2px;margin-left:6px">Risque faible</span></h3>
+              <div class="why">
+                <div><b>Pourquoi</b>mesurer le gain du cache avant de fusionner T-4</div>
+              </div>
+              <div class="cmd"><span class="dollar">$</span>cargo bench -p kage --bench textures</div>
+            </div>
+            <div class="dec-act">
+              <div class="reco"><span style="width:6px;height:6px;border-radius:50%;background:var(--cu)"></span>Recommandé</div>
+              <div class="btn primary"><span style="display:flex;align-items:center;gap:8px"><svg width="15" height="15"><use href="#i-check"/></svg>Autoriser</span><span class="kbd on-cu">A</span></div>
+              <div class="btn secondary"><span>Refuser</span><span class="kbd">R</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="composer">
+          <span class="ph"><span class="caret"></span>Écris au manager…</span>
+          <div class="iconbtn" style="color:var(--t3)"><svg width="17" height="17"><use href="#i-at"/></svg></div>
+          <div class="iconbtn" style="color:var(--t3)"><svg width="17" height="17"><use href="#i-clip"/></svg></div>
+          <div class="btn secondary" style="height:34px;padding:0 8px 0 12px;margin-left:4px"><svg width="15" height="15" style="color:var(--cu)"><use href="#i-send"/></svg>Envoyer<span class="kbd">Entrée</span></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Panneau Avancement -->
+    <section class="panel">
+      <div class="pn-h">
+        <h2 class="serif">Avancement</h2>
+        <span class="live-tag"><span class="pulse" style="width:7px;height:7px"></span>En direct</span>
+      </div>
+
+      <div class="prog">
+        <div class="big serif tnum">1<span>/3</span></div>
+        <div class="lbl">tâche fusionnée<br><span style="color:var(--t4)">2 agents au travail</span></div>
+      </div>
+
+      <div class="chain">
+        <span></span><span class="hd">Code</span><span class="hd">Vérifs</span><span class="hd">Relecture</span><span class="hd">Fusion</span>
+        <span class="tid">T-3</span>
+        <span class="cell first" style="--c:var(--ok)"><i class="done"></i></span>
+        <span class="cell lit" style="--c:var(--ok)"><i class="done"></i></span>
+        <span class="cell lit" style="--c:var(--ok)"><i class="done"></i></span>
+        <span class="cell lit" style="--c:var(--ok)"><i class="done"></i></span>
+        <span class="tid">T-4</span>
+        <span class="cell first" style="--c:var(--run)"><i class="now"></i></span>
+        <span class="cell"><i></i></span>
+        <span class="cell"><i></i></span>
+        <span class="cell"><i></i></span>
+        <span class="tid">T-5</span>
+        <span class="cell first" style="--c:var(--ok)"><i class="done"></i></span>
+        <span class="cell lit" style="--c:var(--ok)"><i class="done"></i></span>
+        <span class="cell lit" style="--c:var(--rev)"><i class="now"></i></span>
+        <span class="cell"><i></i></span>
+      </div>
+
+      <div class="pn-sec"><span class="eyebrow">À l'établi</span><span style="font-size:12px;color:var(--t4)">2 sessions</span></div>
+
+      <div class="agent">
+        <div class="ag-h">
+          <span class="mark claude" style="width:32px;height:32px;border-radius:9px"><svg width="18" height="18"><use href="#claude"/></svg></span>
+          <div><div class="nm">Session Claude</div><div class="sb">T-4 · Brancher le cache</div></div>
+          <div class="dur tnum">3:12<small>durée</small></div>
+        </div>
+        <div class="beat">
+          <i style="height:30%"></i><i style="height:45%"></i><i style="height:20%"></i><i style="height:60%"></i><i style="height:35%"></i><i style="height:15%"></i><i style="height:25%"></i><i style="height:70%"></i><i style="height:90%"></i><i style="height:50%"></i><i style="height:30%"></i><i style="height:20%"></i><i style="height:40%"></i><i style="height:55%"></i><i style="height:35%"></i><i style="height:15%"></i><i style="height:10%"></i><i style="height:30%"></i><i style="height:65%"></i><i style="height:80%"></i><i style="height:45%"></i><i style="height:25%"></i><i style="height:40%"></i><i style="height:60%"></i><i style="height:30%"></i><i style="height:50%"></i><i style="height:75%"></i><i class="h" style="height:55%"></i><i class="h" style="height:85%"></i><i class="h" style="height:100%"></i>
+        </div>
+        <div class="beatlbl"><span>activité · 3 min</span><span style="color:var(--run)">maintenant</span></div>
+        <div class="ruler">
+          <div class="top"><span>Contexte</span><span><b>61 k</b> <span style="color:var(--t4)">/ 200 k jetons</span></span></div>
+          <div class="bar"><div class="fill" style="width:30.5%"></div></div>
+          <div class="ticks"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="steps">
+          <div class="step"><span class="n"></span><span class="tx">Lit <code>src/textures/cache.rs</code></span><time>14:13</time></div>
+          <div class="step"><span class="n"></span><span class="tx">Lance <code>cargo test -p kage_textures</code></span><time>14:14</time></div>
+          <div class="step cur"><span class="n"></span><span class="tx">Édite <code>src/textures/mod.rs</code></span><time>14:16</time></div>
+        </div>
+      </div>
+
+      <div class="agent slim">
+        <div class="ag-h">
+          <span class="mark codex" style="width:32px;height:32px;border-radius:9px"><svg width="18" height="18"><use href="#codex"/></svg></span>
+          <div><div class="nm">Relecture Codex</div><div class="sb">T-5 · Métriques du cache</div></div>
+          <div class="dur tnum">1:04<small>durée</small></div>
+        </div>
+        <div class="rv"><span class="pulse" style="background:var(--rev);width:7px;height:7px;box-shadow:0 0 0 3px rgba(183,154,224,.2)"></span>Relit le diff · 4 fichiers, +86 −12</div>
+      </div>
+
+      <div class="merged-row">
+        <svg width="16" height="16" style="color:var(--ok)"><use href="#i-merge"/></svg>
+        <div class="tx"><b>T-3</b> fusionnée <span>il y a 6 min</span></div>
+        <span style="margin-left:auto;font:400 12px/1 'JetBrains Mono';color:var(--t4)">a41c2e9</span>
+      </div>
+
+      <div class="pn-sec" style="margin-top:24px"><span class="eyebrow">Ensuite</span></div>
+      <div class="next">
+        <div class="nx"><span class="nb">1</span><span>Fusion de <b>T-5</b> si la relecture passe</span></div>
+        <div class="nx"><span class="nb">2</span><span>Vérifs de <b>T-4</b> : build et tests, par Zyvro</span></div>
+        <div class="nx"><span class="nb">3</span><span>Relecture croisée de <b>T-4</b> par Codex</span></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Barre d'état -->
+  <footer class="statusbar">
+    <span class="it mono" style="font-size:12px"><svg width="13" height="13"><use href="#i-branch"/></svg>main</span>
+    <span class="it"><span class="sdot" style="width:7px;height:7px;background:var(--run)"></span>2 agents au travail</span>
+    <span class="it" style="color:var(--att)"><span class="sdot" style="width:7px;height:7px;background:var(--att)"></span>1 attend ta décision</span>
+    <div class="right">
+      <div class="gauge"><span>Claude · semaine</span><span class="g"><i style="width:34%;background:#E3A07A"></i></span><span class="v">34 %</span></div>
+      <div class="gauge"><span>Codex · 30 jours</span><span class="g"><i style="width:18%;background:#D8D0C3"></i></span><span class="v">18 %</span></div>
+    </div>
+  </footer>
+</div>
+</body>
+</html>

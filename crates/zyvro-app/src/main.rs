@@ -82,7 +82,14 @@ fn main() {
 
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
-        theme::pick_fonts(&cx.text_system().all_font_names());
+        if let Err(e) = cx.text_system().add_fonts(theme::embedded_fonts()) {
+            eprintln!("polices embarquées refusées : {e}");
+        }
+        let installed = cx.text_system().all_font_names();
+        if cfg!(debug_assertions) {
+            println!("polices   {}", installed.iter().filter(|f| f.contains("Inter") || f.contains("Instrument") || f.contains("JetBrains")).cloned().collect::<Vec<_>>().join(", "));
+        }
+        theme::pick_fonts(&installed);
         apply_base_theme(cx);
         actions::bind_keys(cx);
         // L'icône de la zone de notification : sans elle, fermer la fenêtre quitte Zyvro.
