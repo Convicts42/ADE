@@ -230,7 +230,7 @@ impl Workspace {
                 setting("Enchaîner les plans", Some("Tu lances le premier plan d’une intention ; les suivants du manager partent seuls. Tu valides le résultat à la livraison.".into()), chain),
                 setting(
                     "Enchaîner la feuille de route",
-                    Some("Quand rien n’est en cours, Zyvro ouvre l’intention de la prochaine étape « Maintenant » jamais commencée. Tu lances toujours son plan.".into()),
+                    Some("Quand rien n’est en cours, Zyvro ouvre l’intention du prochain jalon « Maintenant » jamais commencé et dont les dépendances sont atteintes. Tu lances toujours son plan.".into()),
                     roadmap,
                 ),
                 setting("Fusionner les tâches vertes", Some("Vérifications passées et relecture croisée approuvée ; sinon tu relis chaque tâche.".into()), merge),

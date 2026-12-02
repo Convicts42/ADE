@@ -780,7 +780,7 @@ impl Workspace {
                 let tone = if *status == MilestoneStatus::Reached { Tone::Success } else { Tone::Accent };
                 ui::state_pill(format!("{m} · {title}"), Some(tone), PillLead::Icon(IconName::Flag)).max_w(u(LINK_CHIP_MAX_W)).overflow_hidden()
             }
-            None => ui::state_pill("Rattacher à une étape", None, PillLead::Icon(IconName::Flag)),
+            None => ui::state_pill("Rattacher à un jalon", None, PillLead::Icon(IconName::Flag)),
         };
         let current = linked.as_ref().map(|(m, ..)| *m);
         let menu = open.then(|| {
@@ -831,7 +831,7 @@ impl Workspace {
                         .cursor_pointer()
                         .rounded_full()
                         .hover(|s| s.opacity(0.85))
-                        .tooltip(ui::tooltip(if linked.is_some() { "L’étape de la feuille de route que sert cette intention" } else { "Dire quelle étape de la feuille de route elle sert" }))
+                        .tooltip(ui::tooltip(if linked.is_some() { "Le jalon de la feuille de route que sert cette intention" } else { "Dire quel jalon de la feuille de route elle sert" }))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_link_menu(cx)))
                         .child(chip),
                 )
@@ -1902,7 +1902,9 @@ impl Workspace {
             let label = if a.id.starts_with("revert/") { "Annuler les fusions".to_owned() } else { a.label.clone() };
             let kind = ButtonKind::from(a.variant);
             let el = if a.variant == Variant::Primary {
-                ui::button_icon(SharedString::from(format!("{id}-{}", a.id)), IconName::Check, label, kind, false)
+                // « Continuer le jalon » relance le travail ; « Valider » le clôt.
+                let icon = if a.id.starts_with("continue/") { IconName::Play } else { IconName::Check };
+                ui::button_icon(SharedString::from(format!("{id}-{}", a.id)), icon, label, kind, false)
             } else {
                 ui::button(SharedString::from(format!("{id}-{}", a.id)), label, kind, None, false)
             };
@@ -1941,7 +1943,12 @@ impl Workspace {
                                     .child("LIVRAISON · À VALIDER"),
                             )
                             .child(ui::display("Le travail est livré", text::LG))
-                            .child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).child("Valide pour clore l’intention, ou écris au manager pour une suite.")),
+                            .child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).child(if d.actions.iter().any(|a| a.id.starts_with("continue/")) {
+                                // Le corps de la décision dit ce qui manque au jalon.
+                                d.body.clone().unwrap_or_default()
+                            } else {
+                                "Valide pour clore l’intention, ou écris au manager pour une suite.".to_owned()
+                            })),
                     )
                     .child(
                         div()
@@ -1977,12 +1984,48 @@ impl Workspace {
                         })))
                     })
                     .children(extra.into_iter().map(|(label, value)| {
+                        // Le jalon : son titre, puis un critère par ligne, coché (✓) ou non (✗).
+                        let lines: Vec<AnyElement> = if label == "Feuille de route" {
+                            value
+                                .lines()
+                                .enumerate()
+                                .map(|(i, line)| {
+                                    let (mark, text) = match line.split_once(' ') {
+                                        Some(("✓", rest)) => (Some(true), rest),
+                                        Some(("✗", rest)) => (Some(false), rest),
+                                        _ => (None, line),
+                                    };
+                                    div()
+                                        .flex()
+                                        .items_start()
+                                        .gap(u(sp::S4))
+                                        .when(i == 0, |d| d.font_weight(FontWeight::MEDIUM).text_color(theme::text_primary()))
+                                        .when_some(mark, |d, met| {
+                                            let (icon, color) = if met { (IconName::Check, Tone::Success.text()) } else { (IconName::Close, Tone::Danger.text()) };
+                                            d.child(div().flex_none().pt(u(3.)).child(ui::icon(icon, 13., color)))
+                                        })
+                                        .child(div().flex_1().min_w_0().child(text.to_owned()))
+                                        .into_any_element()
+                                })
+                                .collect()
+                        } else {
+                            vec![div().child(value).into_any_element()]
+                        };
                         div()
                             .flex()
                             .flex_col()
                             .gap(u(sp::S2))
-                            .child(ui::label(&label))
-                            .child(div().text_size(u(text::SM)).line_height(relative(leading::NORMAL)).text_color(theme::text_secondary()).child(value))
+                            .child(ui::label(if label == "Feuille de route" { "Jalon" } else { &label }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(u(sp::S2))
+                                    .text_size(u(text::SM))
+                                    .line_height(relative(leading::NORMAL))
+                                    .text_color(theme::text_secondary())
+                                    .children(lines),
+                            )
                     }))
                     .child(div().flex().flex_wrap().items_center().gap(u(sp::S4)).pt(u(sp::S2)).children(actions)),
             )

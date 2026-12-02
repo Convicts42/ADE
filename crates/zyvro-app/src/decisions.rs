@@ -433,6 +433,10 @@ impl Workspace {
                 let n = d.facts.iter().filter(|f| f.label.starts_with("T-")).count();
                 format!("Lancer le plan de {} ?", ui::plural(n, "tâche"))
             }
+            // Un jalon livré incomplet : on le continue, ou on valide quand même.
+            DecisionKind::Delivery if d.actions.iter().any(|a| a.id.starts_with("continue/")) => {
+                "Il manque des critères au jalon : continue-le, ou valide quand même".to_owned()
+            }
             DecisionKind::Delivery => "Le travail est livré : valide-le pour clore l’intention".to_owned(),
             _ => d.title.clone(),
         };

@@ -42,7 +42,7 @@ impl Destination {
     pub fn title(self) -> &'static str {
         match self {
             Self::Atelier => "Maintenant : qui travaille, la file, la consommation",
-            Self::Roadmap => "Feuille de route : ce que le projet veut atteindre, étape par étape",
+            Self::Roadmap => "Feuille de route : les jalons du projet, et ce qui les rend atteints",
             Self::Knowledge => "Mémoire : histoire, savoir et carte du projet",
             Self::Costs => "Coûts et limites des abonnements",
             Self::Settings => "Réglages",
@@ -53,7 +53,7 @@ impl Destination {
     pub fn hint(self) -> &'static str {
         match self {
             Self::Atelier => "qui travaille, la file, la consommation",
-            Self::Roadmap => "étapes du projet : maintenant, ensuite, plus tard",
+            Self::Roadmap => "jalons du projet : maintenant, ensuite, plus tard",
             Self::Knowledge => "histoire, savoir et carte du projet",
             Self::Costs => "jetons, limites des abonnements",
             Self::Settings => "autonomie, vérifications, agents",
@@ -66,7 +66,7 @@ impl Destination {
             Self::Atelier => {
                 "Qui travaille sur quoi, ce qui attend son tour, et ce que Zyvro a fait seul."
             }
-            Self::Roadmap => "Ce que le projet veut atteindre au-delà d’une intention : chaque intention fait avancer une étape.",
+            Self::Roadmap => "Les jalons du projet : chacun est ce qu’une intention livre en entier, jusqu’à ses critères de sortie.",
             Self::Knowledge => {
                 "Ce qui dure au-delà des intentions : ce qui a été livré, ce que les agents savent, la carte du dépôt."
             }

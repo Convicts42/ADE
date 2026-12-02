@@ -1,8 +1,9 @@
-//! La feuille de route du projet : ce que l'humain veut atteindre au-delà
-//! d'une intention, rangé en « Maintenant », « Ensuite » et « Plus tard ».
-//! Chaque intention s'y rattache à une étape ; le manager note ce qu'elle a
-//! fait avancer et dit quand une étape est atteinte. Elle ne quitte jamais la
-//! mémoire : quelques étapes, pour toute la vie du projet.
+//! La feuille de route du projet : ses jalons, rangés en « Maintenant »,
+//! « Ensuite » et « Plus tard ». Un jalon est ce qu'une intention livre en
+//! entier : un objectif, un périmètre, des critères de sortie vérifiables et
+//! les jalons dont il dépend. Lancé, il devient une intention dont il est le
+//! contrat : le manager planifie jusqu'à ce que ses critères soient atteints,
+//! et la livraison validée le dit atteint. Elle ne quitte jamais la mémoire.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,13 @@ pub const TITLE_MAX_CHARS: usize = 80;
 pub const GOAL_MAX_CHARS: usize = 600;
 /// Longueur d'une note d'avancement, au plus.
 pub const PROGRESS_MAX_CHARS: usize = 400;
+/// Longueur du périmètre d'un jalon, au plus.
+pub const SCOPE_MAX_CHARS: usize = 800;
+/// Critères de sortie d'un jalon, au plus, et longueur de chacun.
+pub const MAX_CRITERIA: usize = 10;
+pub const CRITERION_MAX_CHARS: usize = 240;
+/// Longueur de ce qui prouve un critère, au plus.
+pub const EVIDENCE_MAX_CHARS: usize = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -59,10 +67,10 @@ pub enum MilestoneStatus {
 impl MilestoneStatus {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Proposed => "proposée",
-            Self::Active => "active",
-            Self::Reached => "atteinte",
-            Self::Dropped => "écartée",
+            Self::Proposed => "proposé",
+            Self::Active => "actif",
+            Self::Reached => "atteint",
+            Self::Dropped => "écarté",
         }
     }
 
@@ -82,6 +90,34 @@ pub struct Progress {
     pub at: u64,
 }
 
+/// Un critère de sortie, et s'il est atteint (constaté par le manager au bilan).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Criterion {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub met: bool,
+    /// Ce qui le montre (« npm test passe, 12 tests »), ou ce qui manque.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+}
+
+impl Criterion {
+    pub fn new(text: String) -> Self {
+        Self { text, met: false, evidence: None }
+    }
+}
+
+/// Un critère constaté : son numéro (à partir de 1), atteint ou non, et pourquoi.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CriterionCheck {
+    /// Numéro du critère, à partir de 1.
+    pub criterion: u32,
+    pub met: bool,
+    /// Ce qui le montre, ou ce qui manque, en une phrase.
+    #[serde(default)]
+    pub evidence: String,
+}
+
 /// Qui a atteint ou écarté une étape, quand, et pourquoi.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Closing {
@@ -94,9 +130,18 @@ pub struct Closing {
 pub struct Milestone {
     pub id: MilestoneId,
     pub title: String,
-    /// Ce qui compte comme atteint.
+    /// L'objectif : ce que le jalon apporte.
     #[serde(default)]
     pub goal: String,
+    /// Le périmètre : ce qui est dedans, ce qui est dehors.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub scope: String,
+    /// Les critères de sortie : tous atteints, le jalon l'est.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub criteria: Vec<Criterion>,
+    /// Les jalons qui doivent être atteints avant de lancer celui-ci.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<MilestoneId>,
     pub horizon: Horizon,
     pub status: MilestoneStatus,
     pub by: Actor,
@@ -132,6 +177,40 @@ impl Milestone {
     pub fn last_progress(&self) -> Option<&Progress> {
         self.progress.last()
     }
+
+    /// Les critères encore à atteindre, avec leur numéro (à partir de 1).
+    pub fn criteria_left(&self) -> Vec<(usize, &Criterion)> {
+        self.criteria.iter().enumerate().filter(|(_, c)| !c.met).map(|(i, c)| (i + 1, c)).collect()
+    }
+
+    /// Tous ses critères sont atteints (et il en a).
+    pub fn criteria_met(&self) -> bool {
+        !self.criteria.is_empty() && self.criteria.iter().all(|c| c.met)
+    }
+}
+
+/// Les jalons dont `m` dépend et qui ne sont pas encore atteints.
+pub fn unmet_deps(roadmap: &[Milestone], m: &Milestone) -> Vec<MilestoneId> {
+    m.depends_on.iter().copied().filter(|d| roadmap.iter().find(|o| o.id == *d).is_none_or(|o| o.status != MilestoneStatus::Reached)).collect()
+}
+
+/// Faire dépendre `id` de `deps` créerait un cycle.
+pub fn would_cycle(roadmap: &[Milestone], id: MilestoneId, deps: &[MilestoneId]) -> bool {
+    let mut stack: Vec<MilestoneId> = deps.to_vec();
+    let mut seen: Vec<MilestoneId> = Vec::new();
+    while let Some(d) = stack.pop() {
+        if d == id {
+            return true;
+        }
+        if seen.contains(&d) {
+            continue;
+        }
+        seen.push(d);
+        if let Some(m) = roadmap.iter().find(|m| m.id == d) {
+            stack.extend(m.depends_on.iter().copied());
+        }
+    }
+    false
 }
 
 /// Où en est une étape, d'après les intentions qui la servent.
@@ -141,6 +220,8 @@ pub enum Phase {
     Proposed,
     /// Aucune intention ne l'a encore servie.
     NotStarted,
+    /// Un jalon dont il dépend n'est pas encore atteint.
+    Blocked(MilestoneId),
     /// Une intention y travaille.
     Running(IntentId),
     /// Une intention livrée attend que l'humain la valide.
@@ -154,13 +235,14 @@ pub enum Phase {
 impl Phase {
     pub fn label(self) -> String {
         match self {
-            Self::Proposed => "proposée".to_owned(),
-            Self::NotStarted => "pas commencée".to_owned(),
+            Self::Proposed => "proposé".to_owned(),
+            Self::NotStarted => "pas commencé".to_owned(),
+            Self::Blocked(m) => format!("après {m}"),
             Self::Running(i) => format!("en cours · {i}"),
-            Self::Delivered(i) => format!("livrée · {i} à valider"),
+            Self::Delivered(i) => format!("livré · {i} à valider"),
             Self::Resume => "à reprendre".to_owned(),
-            Self::Reached => "atteinte".to_owned(),
-            Self::Dropped => "écartée".to_owned(),
+            Self::Reached => "atteint".to_owned(),
+            Self::Dropped => "écarté".to_owned(),
         }
     }
 
@@ -171,13 +253,21 @@ impl Phase {
 }
 
 /// Ce que Zyvro (ou « Lancer » sur la feuille de route) écrit pour ouvrir
-/// l'intention d'une étape. Le titre d'abord : l'intention en prend son nom.
+/// l'intention d'un jalon : son contrat complet. Le titre d'abord : l'intention
+/// en prend son nom.
 pub fn intent_text(m: &Milestone) -> String {
-    let mut text = format!("{}
-
-Étape {} de la feuille de route.", m.title, m.id);
+    let mut text = format!("{}\n\nJalon {} de la feuille de route, à livrer en entier.", m.title, m.id);
     if !m.goal.is_empty() {
-        text.push_str(&format!(" Atteinte quand : {}", m.goal));
+        text.push_str(&format!("\n\nObjectif : {}", m.goal));
+    }
+    if !m.scope.is_empty() {
+        text.push_str(&format!("\n\nPérimètre : {}", m.scope));
+    }
+    if !m.criteria.is_empty() {
+        text.push_str("\n\nCritères de sortie :");
+        for (n, c) in m.criteria.iter().enumerate() {
+            text.push_str(&format!("\n{}. {}", n + 1, c.text));
+        }
     }
     text
 }
@@ -223,7 +313,7 @@ pub fn push(roadmap: &mut Vec<Milestone>, item: Milestone) {
 /// La première étape active de « Maintenant » qu'aucune intention n'a encore
 /// servie : celle que le réglage « Enchaîner la feuille de route » ouvrira.
 pub fn next_unstarted(roadmap: &[Milestone]) -> Option<&Milestone> {
-    in_horizon(roadmap, Horizon::Now).find(|m| m.status == MilestoneStatus::Active && m.intents.is_empty())
+    in_horizon(roadmap, Horizon::Now).find(|m| m.status == MilestoneStatus::Active && m.intents.is_empty() && unmet_deps(roadmap, m).is_empty())
 }
 
 /// Les étapes d'un horizon, dans l'ordre.
@@ -240,6 +330,9 @@ mod tests {
             id: MilestoneId(id),
             title: title.into(),
             goal: String::new(),
+            scope: String::new(),
+            criteria: Vec::new(),
+            depends_on: Vec::new(),
             horizon,
             status: MilestoneStatus::Active,
             by: Actor::Human,
@@ -277,6 +370,20 @@ mod tests {
 
     fn move_to(r: &mut Vec<Milestone>, id: u32, h: Horizon, after: Option<MilestoneId>) {
         super::move_to(r, MilestoneId(id), h, after);
+    }
+
+    #[test]
+    fn dependencies_hold_back_and_never_loop() {
+        let mut r = vec![item(1, Horizon::Now, "Événements"), item(2, Horizon::Now, "Tâches"), item(3, Horizon::Now, "Ressources")];
+        r[1].depends_on = vec![MilestoneId(1)];
+        r[2].depends_on = vec![MilestoneId(2)];
+        assert_eq!(unmet_deps(&r, &r[1]), vec![MilestoneId(1)]);
+        assert!(would_cycle(&r, MilestoneId(1), &[MilestoneId(3)]), "1 → 3 → 2 → 1");
+        assert!(!would_cycle(&r, MilestoneId(3), &[MilestoneId(1)]));
+        r[0].intents.push(IntentId(1));
+        assert!(next_unstarted(&r).is_none(), "R-2 attend R-1");
+        r[0].status = MilestoneStatus::Reached;
+        assert_eq!(next_unstarted(&r).map(|m| m.id), Some(MilestoneId(2)));
     }
 
     #[test]

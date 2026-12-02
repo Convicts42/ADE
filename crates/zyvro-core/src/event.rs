@@ -11,7 +11,7 @@ use crate::ids::{DecisionId, IntentId, KnowledgeId, MilestoneId, TaskId};
 use crate::knowledge::{Knowledge, ProjectMap, Retirement};
 use crate::review::AgentReview;
 use crate::policy::Policy;
-use crate::roadmap::{Horizon, Milestone, MilestoneStatus};
+use crate::roadmap::{CriterionCheck, Horizon, Milestone, MilestoneStatus};
 use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Message, Stage, Task};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -93,7 +93,21 @@ pub enum EventKind {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         goal: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<String>,
+        /// Les critères réécrits ; un critère inchangé garde son état.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        criteria: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        depends_on: Option<Vec<MilestoneId>>,
         note: String,
+    },
+    /// Des critères constatés atteints ou non (au bilan d'une intention).
+    MilestoneChecked {
+        id: MilestoneId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        intent: Option<IntentId>,
+        checks: Vec<CriterionCheck>,
     },
     /// Une étape déplacée dans `horizon`, juste après `after` (en tête sans lui).
     MilestoneMoved {
@@ -260,10 +274,14 @@ impl EventKind {
                 format!("Relecture de {task} par {} : {}", review.by, review.verdict.label().to_lowercase())
             }
             EventKind::MilestoneAdded { milestone } => {
-                let verb = if milestone.status == MilestoneStatus::Proposed { "proposée" } else { "ajoutée" };
+                let verb = if milestone.status == MilestoneStatus::Proposed { "proposé" } else { "ajouté" };
                 format!("Feuille de route : {} « {} » {verb} ({})", milestone.id, milestone.title, milestone.horizon.label())
             }
-            EventKind::MilestoneRevised { id, note, .. } => format!("Feuille de route : {id} réécrite : {note}"),
+            EventKind::MilestoneRevised { id, note, .. } => format!("Feuille de route : {id} réécrit : {note}"),
+            EventKind::MilestoneChecked { id, checks, .. } => {
+                let met = checks.iter().filter(|c| c.met).count();
+                format!("Feuille de route : {id}, {met} critère(s) sur {} constaté(s) atteint(s)", checks.len())
+            }
             EventKind::MilestoneMoved { id, horizon, .. } => format!("Feuille de route : {id} passe en « {} »", horizon.label()),
             EventKind::MilestoneProgress { id, text, .. } => format!("Feuille de route : {id} avance : {text}"),
             EventKind::MilestoneStatusChanged { id, status, reason } => match reason {

@@ -1,6 +1,7 @@
-//! La feuille de route, côté humain : ajouter, réécrire, ranger, lancer,
-//! garder ou écarter ce que le manager propose. Les mêmes outils que les
-//! agents (`zyvro_roadmap_*`), avec les mêmes règles.
+//! La feuille de route, côté humain : ajouter un jalon, le réécrire, le
+//! ranger, le lancer, garder ou écarter ce que le manager propose, importer
+//! la roadmap écrite dans le dépôt. Les mêmes outils que les agents
+//! (`zyvro_roadmap_*`), avec les mêmes règles.
 
 use gpui_kit::base::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
@@ -18,6 +19,8 @@ use crate::workspace::Workspace;
 pub(crate) enum Field {
     Title,
     Goal,
+    Scope,
+    Criteria,
     Reason,
 }
 
@@ -29,6 +32,11 @@ pub(crate) struct Editor {
     pub(crate) opened_in: Horizon,
     pub(crate) title: Entity<InputState>,
     pub(crate) goal: Entity<TextareaState>,
+    pub(crate) scope: Entity<TextareaState>,
+    /// Les critères de sortie, un par ligne.
+    pub(crate) criteria: Entity<TextareaState>,
+    /// Les jalons dont il dépend.
+    pub(crate) depends_on: Vec<MilestoneId>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -81,30 +89,48 @@ impl Workspace {
     /// Ouvre l'éditeur : vide pour ajouter dans `horizon`, rempli pour réécrire `id`.
     pub(crate) fn edit_milestone(&mut self, id: Option<MilestoneId>, horizon: Horizon, window: &mut Window, cx: &mut Context<Self>) {
         let item = id.and_then(|id| self.engine.read(|s| s.milestone(id).cloned()));
-        let (horizon, title, goal) = match &item {
-            Some(m) => (m.horizon, m.title.clone(), m.goal.clone()),
-            None => (horizon, String::new(), String::new()),
+        let (horizon, title, goal, scope, criteria, depends_on) = match &item {
+            Some(m) => {
+                let criteria = m.criteria.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("\n");
+                (m.horizon, m.title.clone(), m.goal.clone(), m.scope.clone(), criteria, m.depends_on.clone())
+            }
+            None => (horizon, String::new(), String::new(), String::new(), String::new(), Vec::new()),
         };
-        let title = cx.new(|cx| InputState::new(window, cx).placeholder("Ce que le projet veut atteindre, en quelques mots").default_value(title));
-        let goal = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(2, 8)
-                .placeholder("Ce qu’on pourra constater : « une partie se reprend sur une autre machine sans perte »")
-                .default_value(goal)
-        });
+        let title = cx.new(|cx| InputState::new(window, cx).placeholder("Ce que le jalon livre, en quelques mots : « Système d’événements »").default_value(title));
+        let area = |placeholder: &'static str, rows: (usize, usize), value: String, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| TextareaState::new(window, cx).auto_grow(rows.0, rows.1).placeholder(placeholder).default_value(value))
+        };
+        let goal = area("Ce qu’il apporte, en une ou deux phrases", (2, 6), goal, window, cx);
+        let scope = area("Ce qui est dedans, ce qui reste dehors (facultatif)", (2, 6), scope, window, cx);
+        let criteria = area("Un critère vérifiable par ligne : « les tests de désabonnement passent »", (3, 10), criteria, window, cx);
+        let save_on_ctrl = |this: &mut Workspace, ctrl: bool, w: &mut Window, cx: &mut Context<Workspace>| {
+            if ctrl {
+                this.save_milestone(w, cx);
+            }
+        };
         let subscriptions = vec![
             watch(&title, Field::Title, window, cx, |this, _, w, cx| this.save_milestone(w, cx)),
-            watch(&goal, Field::Goal, window, cx, |this, ctrl, w, cx| {
-                if ctrl {
-                    this.save_milestone(w, cx);
-                }
-            }),
+            watch(&goal, Field::Goal, window, cx, save_on_ctrl),
+            watch(&scope, Field::Scope, window, cx, save_on_ctrl),
+            watch(&criteria, Field::Criteria, window, cx, save_on_ctrl),
         ];
         title.update(cx, |input, cx| input.focus(window, cx));
         self.open_roadmap_view();
         if let Some(view) = self.roadmap_view.as_mut() {
             view.dropping = None;
-            view.editor = Some(Editor { id, horizon, opened_in: horizon, title, goal, _subscriptions: subscriptions });
+            view.editor = Some(Editor { id, horizon, opened_in: horizon, title, goal, scope, criteria, depends_on, _subscriptions: subscriptions });
+        }
+        cx.notify();
+    }
+
+    /// Ajoute ou retire un jalon des dépendances de celui qu'on écrit.
+    pub(crate) fn toggle_milestone_dep(&mut self, dep: MilestoneId, cx: &mut Context<Self>) {
+        if let Some(editor) = self.roadmap_view.as_mut().and_then(|v| v.editor.as_mut()) {
+            if let Some(at) = editor.depends_on.iter().position(|d| *d == dep) {
+                editor.depends_on.remove(at);
+            } else {
+                editor.depends_on.push(dep);
+            }
         }
         cx.notify();
     }
@@ -132,11 +158,17 @@ impl Workspace {
         let (edited, horizon) = (editor.id, editor.horizon);
         let title = editor.title.read(cx).value().trim().to_owned();
         let goal = editor.goal.read(cx).value().trim().to_owned();
+        let scope = editor.scope.read(cx).value().trim().to_owned();
+        let criteria: Vec<String> = editor.criteria.read(cx).value().lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect();
+        let deps: Vec<String> = editor.depends_on.iter().map(ToString::to_string).collect();
         let (tool, input): (&str, Value) = match edited {
-            None => (tools::ROADMAP_ADD, json!({ "title": title, "goal": goal, "horizon": horizon })),
+            None => (tools::ROADMAP_ADD, json!({ "title": title, "goal": goal, "scope": scope, "criteria": criteria, "depends_on": deps, "horizon": horizon })),
             Some(id) => {
                 let moved = self.engine.read(|s| s.milestone(id).is_some_and(|m| m.horizon != horizon));
-                let mut input = json!({ "milestone": id, "title": title, "goal": goal, "note": "depuis la feuille de route" });
+                let mut input = json!({
+                    "milestone": id, "title": title, "goal": goal, "scope": scope, "criteria": criteria, "depends_on": deps,
+                    "note": "depuis la feuille de route"
+                });
                 if moved {
                     input["horizon"] = json!(horizon);
                 }
@@ -146,12 +178,12 @@ impl Workspace {
         match self.engine.call(&Actor::Human, tool, input) {
             Ok(out) => {
                 let id = out["milestone"].as_str().unwrap_or("").to_owned();
-                let what = if edited.is_some() { "réécrite" } else { "ajoutée" };
-                self.notify_success(&format!("Étape {id} {what}"), &title, cx);
+                let what = if edited.is_some() { "réécrit" } else { "ajouté" };
+                self.notify_success(&format!("Jalon {id} {what}"), &title, cx);
                 self.close_roadmap_form(window, cx);
             }
             Err(e) if e.to_string().contains("rien ne change") => self.close_roadmap_form(window, cx),
-            Err(e) => self.notify_error("Étape refusée", &e.to_string(), cx),
+            Err(e) => self.notify_error("Jalon refusé", &e.to_string(), cx),
         }
     }
 
@@ -198,16 +230,16 @@ impl Workspace {
     pub(crate) fn set_milestone_status(&mut self, id: MilestoneId, status: MilestoneStatus, cx: &mut Context<Self>) {
         let title = match status {
             MilestoneStatus::Active => format!("{id} dans la feuille de route"),
-            MilestoneStatus::Reached => format!("{id} atteinte"),
+            MilestoneStatus::Reached => format!("{id} atteint"),
             _ => format!("{id} : {}", status.label()),
         };
-        let reason = (status == MilestoneStatus::Reached).then_some("Dite atteinte par l’humain");
+        let reason = (status == MilestoneStatus::Reached).then_some("Dit atteint par l’humain");
         self.roadmap_call(tools::ROADMAP_UPDATE, json!({ "milestone": id, "status": status, "reason": reason }), Some((&title, String::new())), cx);
     }
 
     pub(crate) fn start_dropping_milestone(&mut self, id: MilestoneId, window: &mut Window, cx: &mut Context<Self>) {
         let proposed = self.engine.read(|s| s.milestone(id).is_some_and(|m| m.status == MilestoneStatus::Proposed));
-        let hint = if proposed { "Pourquoi tu l’écartes (facultatif)" } else { "Pourquoi elle ne sert plus, en une phrase" };
+        let hint = if proposed { "Pourquoi tu l’écartes (facultatif)" } else { "Pourquoi il ne sert plus, en une phrase" };
         let reason = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let subscription = watch(&reason, Field::Reason, window, cx, |this, _, w, cx| this.confirm_drop_milestone(w, cx));
         reason.update(cx, |input, cx| input.focus(window, cx));
@@ -223,12 +255,13 @@ impl Workspace {
         let (id, reason) = (*id, reason.read(cx).value().trim().to_owned());
         let reason = (!reason.is_empty()).then_some(reason);
         let input = json!({ "milestone": id, "status": "dropped", "reason": reason });
-        if self.roadmap_call(tools::ROADMAP_UPDATE, input, Some((&format!("{id} écartée"), String::new())), cx).is_some() {
+        if self.roadmap_call(tools::ROADMAP_UPDATE, input, Some((&format!("{id} écarté"), String::new())), cx).is_some() {
             self.close_roadmap_form(window, cx);
         }
     }
 
-    /// Ouvre l'intention d'une étape et va dans son fil : le manager la planifie.
+    /// Ouvre l'intention d'un jalon, avec tout son contrat, et va dans son fil :
+    /// le manager la planifie jusqu'à ses critères de sortie.
     pub(crate) fn launch_milestone(&mut self, id: MilestoneId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.engine.read(|s| s.milestone(id).map(rm::intent_text)) else { return };
         let out = self.roadmap_call(tools::INTENT_SUBMIT, json!({ "text": text, "milestone": id }), None, cx);
@@ -237,11 +270,29 @@ impl Workspace {
         }
     }
 
-    /// Demande au manager une première feuille de route : ses étapes arrivent proposées.
+    /// Demande au manager une première feuille de route : ses jalons arrivent proposés.
     pub(crate) fn ask_manager_for_roadmap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = "Propose une feuille de route pour ce projet : d’après le dépôt, sa carte et ce que tu sais, \
-quelques étapes durables (zyvro_roadmap_add), rangées en Maintenant, Ensuite et Plus tard, chacune avec ce qui comptera comme atteint. \
+        let text = "Propose une feuille de route pour ce projet, d’après le dépôt, sa carte et ce que tu sais : des jalons (zyvro_roadmap_add), \
+chacun ce qu’une intention livrera en entier, avec son objectif, son périmètre, ses critères de sortie vérifiables et les jalons dont il dépend, \
+rangés en Maintenant, Ensuite et Plus tard. Pas de tâche isolée ni de reste de tâche comme jalon : rattache-les au jalon qu’ils complètent. \
 Ne planifie aucune tâche : je garderai ou écarterai tes propositions.";
+        self.submit_roadmap_intent(text, window, cx);
+    }
+
+    /// La roadmap écrite dans le dépôt devient celle de Zyvro : le manager en
+    /// propose les jalons, puis une tâche retire les fichiers, qui feraient doublon.
+    pub(crate) fn import_roadmap(&mut self, files: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let list = files.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>().join(", ");
+        let text = format!(
+            "Reprends la roadmap écrite dans le dépôt ({list}) dans la feuille de route de Zyvro, qui la remplace. \
+Pour chaque jalon encore à faire, propose un jalon (zyvro_roadmap_add) : objectif, périmètre, critères de sortie vérifiables, dépendances, horizon (le prochain en Maintenant). \
+Un reste d’un jalon presque fini (une preuve à consigner, une vérification) ne fait pas un jalon : intègre-le à un critère du jalon qui le suit, ou dis-le-moi. \
+Les jalons déjà livrés ne sont pas à reprendre. Puis propose une tâche qui supprime ces fichiers et ce qui y renvoie (README, carte du projet, autres documents) : la feuille de route de Zyvro est désormais la seule."
+        );
+        self.submit_roadmap_intent(&text, window, cx);
+    }
+
+    fn submit_roadmap_intent(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let out = self.roadmap_call(tools::INTENT_SUBMIT, json!({ "text": text }), None, cx);
         if let Some(intent) = out.and_then(|o| o["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok())) {
             self.select_intent(intent, window, cx);
@@ -259,9 +310,33 @@ Ne planifie aucune tâche : je garderai ou écarterai tes propositions.";
     pub(crate) fn link_intent(&mut self, intent: IntentId, milestone: Option<MilestoneId>, cx: &mut Context<Self>) {
         let value = milestone.map_or_else(String::new, |m| m.to_string());
         let done = match milestone {
-            Some(m) => (format!("{intent} rattachée à {m}"), String::new()),
+            Some(m) => (format!("{intent} rattachée au jalon {m}"), String::new()),
             None => (format!("{intent} détachée de la feuille de route"), String::new()),
         };
         self.roadmap_call(tools::INTENT_UPDATE, json!({ "intent": intent, "milestone": value }), Some((&done.0, done.1)), cx);
     }
+}
+
+/// Les fichiers de roadmap du dépôt (`ROADMAP.md`, `docs/roadmap*.md`…), relatifs à
+/// sa racine, avec leur vraie casse.
+pub(crate) fn repo_roadmap_files(root: &std::path::Path) -> Vec<String> {
+    let is_roadmap = |name: &str| {
+        let lower = name.to_lowercase();
+        lower.starts_with("roadmap") && lower.ends_with(".md")
+    };
+    let list = |dir: &std::path::Path| -> Vec<(String, bool)> {
+        std::fs::read_dir(dir)
+            .map(|entries| entries.filter_map(Result::ok).map(|e| (e.file_name().to_string_lossy().to_string(), e.path().is_dir())).collect())
+            .unwrap_or_default()
+    };
+    let mut found = Vec::new();
+    for (name, is_dir) in list(root) {
+        if !is_dir && is_roadmap(&name) {
+            found.push(name);
+        } else if is_dir && matches!(name.to_lowercase().as_str(), "doc" | "docs") {
+            found.extend(list(&root.join(&name)).into_iter().filter(|(f, d)| !d && is_roadmap(f)).map(|(f, _)| format!("{name}/{f}")));
+        }
+    }
+    found.sort();
+    found
 }

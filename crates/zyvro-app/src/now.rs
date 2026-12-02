@@ -835,7 +835,7 @@ fn queue_section(queued: Vec<Queued>, next_step: Option<(zyvro_core::ids::Milest
             .id("queue-next-step")
             .cursor_pointer()
             .on_click(cx.listener(|this, _, w, cx| this.run(crate::actions::go(zyvro_core::Destination::Roadmap), w, cx)))
-            .child(quiet(IconName::Flag, format!("Ensuite, de la feuille de route : {id} · {title}. Zyvro ouvrira son intention quand plus rien ne sera en cours.")))
+            .child(quiet(IconName::Flag, format!("Ensuite, de la feuille de route : le jalon {id} · {title}. Zyvro ouvrira son intention quand plus rien ne sera en cours.")))
     });
     let body = div().flex().flex_col().gap(u(sp::S4)).child(body).children(next);
     section("File d’attente", None, (n > 0).then(|| SharedString::from(ui::plural(n, "tâche"))), body).into_any_element()

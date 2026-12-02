@@ -1,7 +1,8 @@
-//! La feuille de route : ce que le projet veut atteindre au-delà d'une
-//! intention, en Maintenant, Ensuite et Plus tard. Chaque étape dit ce qui la
-//! rendra atteinte, quelles intentions la servent et ce qu'elles ont fait
-//! avancer ; le manager y propose des étapes, que tu gardes ou écartes.
+//! La feuille de route : les jalons du projet, en Maintenant, Ensuite et Plus
+//! tard. Un jalon est ce qu'une intention livre en entier : son objectif, son
+//! périmètre, ses critères de sortie (cochés au fil des bilans) et les jalons
+//! dont il dépend. Le manager en propose, que tu gardes ou écartes ; la
+//! roadmap écrite dans le dépôt s'importe une fois.
 
 use gpui_kit::base::input::{Input, InputState, Textarea};
 use gpui_kit::prelude::*;
@@ -15,7 +16,7 @@ use zyvro_engine::engine::now_ms;
 use super::{Page, empty_page, eyebrow, quiet};
 use crate::actions as act;
 use crate::roadmap_view::{Editor, Field};
-use crate::theme::{self, Tone, leading, size, sp, text, u};
+use crate::theme::{self, Tone, leading, radius, size, sp, text, u};
 use crate::ui::{self, ButtonKind, PillLead};
 use crate::workspace::Workspace;
 
@@ -36,7 +37,7 @@ fn frame(focused: bool) -> Div {
 fn phase_tone(phase: Phase) -> Option<Tone> {
     match phase {
         Phase::Proposed => Some(Tone::Review),
-        Phase::NotStarted | Phase::Dropped => None,
+        Phase::NotStarted | Phase::Blocked(_) | Phase::Dropped => None,
         Phase::Running(_) => Some(Tone::Running),
         Phase::Delivered(_) => Some(Tone::Attention),
         Phase::Resume => Some(Tone::Drift),
@@ -100,21 +101,31 @@ impl Workspace {
             focused: view.and_then(|v| v.focused),
         };
         let show_closed = view.is_some_and(|v| v.show_closed);
+        // Pour l'éditeur : les jalons dont un jalon peut dépendre.
+        let dep_choices: Vec<(MilestoneId, String)> =
+            rows.iter().filter(|r| matches!(r.m.status, MilestoneStatus::Active | MilestoneStatus::Reached)).map(|r| (r.m.id, r.m.title.clone())).collect();
+        let repo_files = crate::roadmap_view::repo_roadmap_files(self.engine.root());
+        let import = (!repo_files.is_empty()).then(|| {
+            let files = repo_files.clone();
+            ui::button_icon("rm-import", IconName::File, format!("Importer {}", repo_files[0]), ButtonKind::Secondary, false)
+                .tooltip(ui::tooltip("Le manager reprend la roadmap du dépôt en jalons, puis propose de supprimer les fichiers : la feuille de route de Zyvro les remplace"))
+                .on_click(cx.listener(move |this, _, w, cx| this.import_roadmap(files.clone(), w, cx)))
+        });
         let new_horizon = view.and_then(|v| v.editor.as_ref()).filter(|e| e.id.is_none()).map(|e| e.opened_in);
 
         let active = rows.iter().filter(|r| r.m.status == MilestoneStatus::Active).count();
         let reached = rows.iter().filter(|r| r.m.status == MilestoneStatus::Reached).count();
         let summary = if rows.is_empty() {
-            "Ce que le projet veut atteindre au-delà d’une intention : chaque intention fait avancer une étape.".to_owned()
+            "Les jalons du projet : chacun est ce qu’une intention livre en entier, jusqu’à ses critères de sortie.".to_owned()
         } else {
             format!(
-                "{} devant toi, {} atteinte{} : chaque intention fait avancer une étape, le manager dit quand elle est atteinte.",
-                ui::plural(active, "étape"),
+                "{} devant toi, {} atteint{} : lancer un jalon en fait une intention que le manager mène jusqu’à ses critères de sortie.",
+                ui::plural(active, "jalon"),
                 reached,
                 if reached > 1 { "s" } else { "" }
             )
         };
-        let add = ui::button_icon("rm-add", IconName::Plus, "Ajouter une étape", ButtonKind::Primary, false)
+        let add = ui::button_icon("rm-add", IconName::Plus, "Ajouter un jalon", ButtonKind::Primary, false)
             .on_click(cx.listener(|this, _, w, cx| this.edit_milestone(None, Horizon::Now, w, cx)));
 
         if rows.is_empty() && self.roadmap_view.as_ref().is_none_or(|v| v.editor.is_none()) {
@@ -125,7 +136,7 @@ impl Workspace {
                 .child(empty_page(
                     IconName::Flag,
                     "Pas encore de feuille de route",
-                    "Écris ce que le projet doit atteindre, étape par étape : le manager y rattache chaque intention, note ce qu’elle a fait avancer et te dit quand une étape est atteinte. Il peut aussi t’en proposer une d’après le dépôt.",
+                    "Écris les jalons du projet : ce que chaque intention livrera en entier, avec ses critères de sortie et ce dont il dépend. Lancé, un jalon devient une intention que le manager mène jusqu’au bout. Il peut aussi t’en proposer d’après le dépôt, ou reprendre la roadmap qui y est écrite.",
                 ))
                 .child(
                     div()
@@ -133,9 +144,10 @@ impl Workspace {
                         .justify_center()
                         .gap(u(sp::S4))
                         .child(
-                            ui::button_icon("rm-empty-add", IconName::Plus, "Ajouter une étape", ButtonKind::Primary, false)
+                            ui::button_icon("rm-empty-add", IconName::Plus, "Ajouter un jalon", ButtonKind::Primary, false)
                                 .on_click(cx.listener(|this, _, w, cx| this.edit_milestone(None, Horizon::Now, w, cx))),
                         )
+                        .children(import)
                         .child(
                             ui::button_icon("rm-ask", IconName::Sparkle, "Demander au manager", ButtonKind::Secondary, false)
                                 .on_click(cx.listener(|this, _, w, cx| this.ask_manager_for_roadmap(w, cx))),
@@ -146,7 +158,8 @@ impl Workspace {
 
         let editor = self.roadmap_view.as_ref().and_then(|v| v.editor.as_ref());
         let proposed: Vec<&Row> = rows.iter().filter(|r| r.m.status == MilestoneStatus::Proposed).collect();
-        let closed: Vec<&Row> = rows.iter().filter(|r| !r.m.is_open()).collect();
+        // Les propositions écartées sans avoir servi disparaissent : jetées, pas archivées.
+        let closed: Vec<&Row> = rows.iter().filter(|r| r.m.status == MilestoneStatus::Reached || (r.m.status == MilestoneStatus::Dropped && !r.m.intents.is_empty())).collect();
 
         let mut body = div()
             .id("roadmap")
@@ -157,13 +170,13 @@ impl Workspace {
             .gap(u(sp::S11));
 
         if !proposed.is_empty() {
-            let cards: Vec<AnyElement> = proposed.iter().map(|r| self.milestone_card(r, &ctx, editor, cx)).collect();
+            let cards: Vec<AnyElement> = proposed.iter().map(|r| self.milestone_card(r, &ctx, editor, &dep_choices, cx)).collect();
             body = body.child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(u(sp::S5))
-                    .child(eyebrow("Proposées par le manager", Some(Tone::Review), Some("garde-les ou écarte-les".into())))
+                    .child(eyebrow("Proposés par le manager", Some(Tone::Review), Some("garde-les ou écarte-les".into())))
                     .children(cards),
             );
         }
@@ -178,23 +191,23 @@ impl Workspace {
             let mut list = div().flex().flex_col().gap(u(sp::S5)).child(eyebrow(horizon.label(), None, Some(if items.is_empty() {
                 hint
             } else {
-                format!("{} · {hint}", ui::plural(items.len(), "étape")).into()
+                format!("{} · {hint}", ui::plural(items.len(), "jalon")).into()
             })));
             if new_horizon == Some(horizon)
                 && let Some(e) = editor
             {
-                list = list.child(editor_card(e, ctx.focused, cx));
+                list = list.child(editor_card(e, ctx.focused, &dep_choices, cx));
             }
             if items.is_empty() && new_horizon != Some(horizon) {
                 list = list.child(quiet(IconName::Flag, match horizon {
-                    Horizon::Now => "Rien en « Maintenant » : monte une étape d’Ensuite, ou ajoute celle sur laquelle travailler.",
+                    Horizon::Now => "Rien en « Maintenant » : monte un jalon d’Ensuite, ou ajoute celui sur lequel travailler.",
                     Horizon::Next => "Rien pour la suite pour l’instant.",
                     Horizon::Later => "Rien de plus lointain pour l’instant.",
                 }));
             }
             let count = items.len();
             for (n, r) in items.into_iter().enumerate() {
-                list = list.child(self.milestone_card_at(r, &ctx, editor, (n, count), cx));
+                list = list.child(self.milestone_card_at(r, &ctx, editor, &dep_choices, (n, count), cx));
             }
             if new_horizon != Some(horizon) {
                 list = list.child(
@@ -208,7 +221,7 @@ impl Workspace {
         }
 
         if !closed.is_empty() {
-            let title = format!("Atteintes et écartées ({})", closed.len());
+            let title = format!("Atteints ({})", closed.len());
             let mut section = div()
                 .flex()
                 .flex_col()
@@ -219,29 +232,34 @@ impl Workspace {
                 let mut sorted = closed;
                 sorted.sort_by_key(|r| std::cmp::Reverse(r.m.closed.as_ref().map_or(0, |c| c.at)));
                 for r in sorted {
-                    section = section.child(self.milestone_card(r, &ctx, editor, cx));
+                    section = section.child(self.milestone_card(r, &ctx, editor, &dep_choices, cx));
                 }
             }
             body = body.child(section);
         }
 
-        Page::new(body).summary(summary).action(add)
+        let page = Page::new(body).summary(summary);
+        let page = match import {
+            Some(i) => page.action(i),
+            None => page,
+        };
+        page.action(add)
     }
 
-    fn milestone_card(&self, r: &Row, ctx: &Ctx, editor: Option<&Editor>, cx: &Context<Self>) -> AnyElement {
-        self.milestone_card_at(r, ctx, editor, (0, 1), cx)
+    fn milestone_card(&self, r: &Row, ctx: &Ctx, editor: Option<&Editor>, deps: &[(MilestoneId, String)], cx: &Context<Self>) -> AnyElement {
+        self.milestone_card_at(r, ctx, editor, deps, (0, 1), cx)
     }
 
     /// Une étape : son titre, ce qui la rend atteinte, où elle en est, ses
     /// intentions, et ce que l'humain peut en faire. `place` : son rang dans
     /// son horizon et leur nombre (pour monter, descendre).
-    fn milestone_card_at(&self, r: &Row, ctx: &Ctx, editor: Option<&Editor>, place: (usize, usize), cx: &Context<Self>) -> AnyElement {
+    fn milestone_card_at(&self, r: &Row, ctx: &Ctx, editor: Option<&Editor>, deps: &[(MilestoneId, String)], place: (usize, usize), cx: &Context<Self>) -> AnyElement {
         let m = &r.m;
         let id = m.id;
         if ctx.editing == Some(Some(id))
             && let Some(e) = editor
         {
-            return editor_card(e, ctx.focused, cx).into_any_element();
+            return editor_card(e, ctx.focused, deps, cx).into_any_element();
         }
         let dropping = ctx.dropping.as_ref().filter(|(d, _)| *d == id).map(|(_, input)| input.clone());
         let tone = phase_tone(r.phase);
@@ -263,8 +281,46 @@ impl Workspace {
                 .text_size(u(text::BASE))
                 .line_height(relative(leading::RELAXED))
                 .text_color(theme::text_secondary())
-                .child(format!("Atteinte quand : {}", m.goal))
+                .child(m.goal.clone())
         });
+        let scope = (!m.scope.is_empty()).then(|| {
+            div()
+                .max_w(u(size::READING))
+                .text_size(u(text::SM))
+                .line_height(relative(leading::NORMAL))
+                .text_color(theme::text_tertiary())
+                .child(format!("Périmètre : {}", m.scope))
+        });
+        // Les critères de sortie : cochés quand le manager les a constatés au bilan.
+        let criteria = (!m.criteria.is_empty()).then(|| {
+            div().flex().flex_col().gap(u(sp::S2)).children(m.criteria.iter().map(|c| {
+                let (mark, color) = if c.met { (IconName::Check, Tone::Success.text()) } else { (IconName::Minus, theme::text_disabled()) };
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(u(sp::S4))
+                    .text_size(u(text::SM))
+                    .line_height(relative(leading::NORMAL))
+                    .child(div().flex_none().pt(u(3.)).child(ui::icon(mark, 13., color)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(if c.met { theme::text_secondary() } else { theme::text_primary() })
+                            .child(c.text.clone())
+                            .when_some(c.evidence.clone(), |d, e| d.child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(e))),
+                    )
+            }))
+        });
+        let needs: Vec<String> = m
+            .depends_on
+            .iter()
+            .map(|d| {
+                let title = deps.iter().find(|(id, _)| id == d).map_or_else(String::new, |(_, t)| format!(" {t}"));
+                format!("{d}{title}")
+            })
+            .collect();
+        let needs = (!needs.is_empty()).then(|| ui::meta(format!("Dépend de {}", needs.join(" · "))));
 
         let progress = (total > 0).then(|| {
             let percent = u8::try_from(done * 100 / total).unwrap_or(100);
@@ -291,16 +347,12 @@ impl Workspace {
             }))
         });
 
-        let last = m.last_progress().map(|p| {
-            let from = p.intent.map_or_else(String::new, |i| format!(" ({i})"));
-            ui::meta(format!("Dernier avancement{from}, {} : {}", ui::ago(p.at, ctx.now), p.text))
-        });
         let closing = m.closed.as_ref().map(|c| {
             let why = if c.reason.is_empty() { String::new() } else { format!(" : {}", c.reason) };
-            let verb = if m.status == MilestoneStatus::Reached { "Atteinte" } else { "Écartée" };
+            let verb = if m.status == MilestoneStatus::Reached { "Atteint" } else { "Écarté" };
             div().text_size(u(text::XS)).text_color(tone.map_or(theme::text_tertiary(), Tone::text)).child(format!("{verb} par {} {}{why}", c.by.label(), ui::ago(c.at, ctx.now)))
         });
-        let origin = (m.by != zyvro_core::Actor::Human).then(|| ui::meta(format!("Proposée par {} {}", m.by.label(), ui::ago(m.at, ctx.now))));
+        let origin = (m.by != zyvro_core::Actor::Human).then(|| ui::meta(format!("Proposé par {} {}", m.by.label(), ui::ago(m.at, ctx.now))));
 
         let actions = (dropping.is_none()).then(|| self.milestone_actions(r, place, cx));
         let drop_form = dropping.map(|input| {
@@ -330,9 +382,11 @@ impl Workspace {
             .when(m.status == MilestoneStatus::Proposed, |c| c.border_1().border_dashed().border_color(Tone::Review.border()))
             .child(head)
             .children(goal)
+            .children(scope)
+            .children(criteria)
+            .children(needs)
             .children(progress)
             .children(intents)
-            .children(last)
             .children(origin)
             .children(closing)
             .children(actions)
@@ -361,11 +415,18 @@ impl Workspace {
                 buttons.push(drop);
             }
             MilestoneStatus::Active => {
-                if !r.phase.live() {
+                if let Phase::Blocked(first) = r.phase {
+                    // Un jalon ne se lance qu'une fois atteints ceux dont il dépend.
+                    buttons.push(
+                        ui::button_disabled(eid("rm-launch", id), format!("Après {first}"), ButtonKind::Secondary, true)
+                            .tooltip(ui::tooltip(format!("Se lance quand {first} est atteint")))
+                            .into_any_element(),
+                    );
+                } else if !r.phase.live() {
                     let label = if r.phase == Phase::Resume { "Reprendre" } else { "Lancer" };
                     buttons.push(
                         ui::button_icon(eid("rm-launch", id), IconName::Play, label, ButtonKind::Secondary, true)
-                            .tooltip(ui::tooltip("Ouvre une intention pour cette étape : le manager propose le plan, tu le lances"))
+                            .tooltip(ui::tooltip("Ouvre l’intention du jalon : le manager la mène jusqu’à ses critères de sortie ; tu lances son premier plan"))
                             .on_click(cx.listener(move |this, _, w, cx| this.launch_milestone(id, w, cx)))
                             .into_any_element(),
                     );
@@ -394,7 +455,7 @@ impl Workspace {
                     );
                 }
                 buttons.push(
-                    ui::button_icon(eid("rm-reached", id), IconName::Check, "Atteinte", ButtonKind::Ghost, true)
+                    ui::button_icon(eid("rm-reached", id), IconName::Check, "Atteint", ButtonKind::Ghost, true)
                         .on_click(cx.listener(move |this, _, _, cx| this.set_milestone_status(id, MilestoneStatus::Reached, cx)))
                         .into_any_element(),
                 );
@@ -412,12 +473,15 @@ impl Workspace {
     }
 }
 
-/// L'éditeur : nouvelle étape (et son horizon) ou réécriture d'une étape.
-fn editor_card(editor: &Editor, focused: Option<Field>, cx: &Context<Workspace>) -> impl IntoElement + use<> {
+/// L'éditeur : nouveau jalon (et son horizon) ou réécriture d'un jalon, avec
+/// tout son contrat : objectif, périmètre, critères de sortie, dépendances.
+fn editor_card(editor: &Editor, focused: Option<Field>, deps: &[(MilestoneId, String)], cx: &Context<Workspace>) -> impl IntoElement + use<> {
     let heading = match editor.id {
         Some(id) => format!("Réécrire {id}"),
-        None => "Nouvelle étape".to_owned(),
+        None => "Nouveau jalon".to_owned(),
     };
+    let choices: Vec<(MilestoneId, String)> = deps.iter().filter(|(id, _)| Some(*id) != editor.id).cloned().collect();
+    let picked = editor.depends_on.clone();
     ui::card()
         .flex()
         .flex_col()
@@ -435,20 +499,37 @@ fn editor_card(editor: &Editor, focused: Option<Field>, cx: &Context<Workspace>)
             None,
             None,
         ))
-        .child(ui::field("Étape", frame(focused == Some(Field::Title)).font_weight(FontWeight::MEDIUM).child(Input::new(&editor.title)), None, None))
+        .child(ui::field("Jalon", frame(focused == Some(Field::Title)).font_weight(FontWeight::MEDIUM).child(Input::new(&editor.title)), None, None))
+        .child(ui::field("Objectif", frame(focused == Some(Field::Goal)).child(Textarea::new(&editor.goal)), None, None))
+        .child(ui::field("Périmètre", frame(focused == Some(Field::Scope)).child(Textarea::new(&editor.scope)), None, None))
         .child(ui::field(
-            "Atteinte quand",
-            frame(focused == Some(Field::Goal)).child(Textarea::new(&editor.goal)),
-            Some("Vérifiable : le manager s’en sert pour dire si l’étape est atteinte.".into()),
+            "Critères de sortie",
+            frame(focused == Some(Field::Criteria)).child(Textarea::new(&editor.criteria)),
+            Some("Un par ligne, vérifiables : le manager les constate à chaque bilan et ne livre pas le jalon tant qu’il en manque.".into()),
             None,
         ))
+        .when(!choices.is_empty(), |c| {
+            c.child(ui::field(
+                "Dépend de",
+                div().flex().flex_wrap().gap(u(sp::S3)).children(choices.into_iter().map(|(id, title)| {
+                    let on = picked.contains(&id);
+                    ui::segment(ElementId::Name(format!("rm-dep-{id}").into()), format!("{id} · {title}"), on)
+                        .border_1()
+                        .border_color(if on { Tone::Accent.border() } else { theme::border_subtle() })
+                        .rounded(u(radius::MD))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_milestone_dep(id, cx)))
+                })),
+                Some("Il ne se lance qu’une fois ceux-ci atteints.".into()),
+                None,
+            ))
+        })
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .gap(u(sp::S4))
-                .child(div().flex_1().min_w(u(FIELD_MIN_W)).child(ui::meta("Entrée enregistre (Ctrl Entrée dans le texte) ; Échap annule.")))
+                .child(div().flex_1().min_w(u(FIELD_MIN_W)).child(ui::meta("Entrée enregistre (Ctrl Entrée dans un texte) ; Échap annule.")))
                 .child(ui::button("rm-cancel", "Annuler", ButtonKind::Ghost, Some("Échap"), false).on_click(cx.listener(|this, _, w, cx| this.close_roadmap_form(w, cx))))
                 .child(ui::button("rm-save", "Enregistrer", ButtonKind::Primary, None, false).on_click(cx.listener(|this, _, w, cx| this.save_milestone(w, cx)))),
         )

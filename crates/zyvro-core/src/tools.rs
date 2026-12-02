@@ -21,7 +21,10 @@ use crate::ids::{DecisionId, IntentId, KnowledgeId, MilestoneId, TaskId};
 use crate::knowledge::{self as kn, Knowledge, KnowledgeKind, MAP_MAX_CHARS, ProjectMap, Retirement};
 use crate::policy::allowable_prefix;
 use crate::review::{AgentReview, Finding, Verdict};
-use crate::roadmap::{self as rm, GOAL_MAX_CHARS, Horizon, Milestone, MilestoneStatus, PROGRESS_MAX_CHARS, TITLE_MAX_CHARS};
+use crate::roadmap::{
+    self as rm, CRITERION_MAX_CHARS, Criterion, CriterionCheck, EVIDENCE_MAX_CHARS, GOAL_MAX_CHARS, Horizon, MAX_CRITERIA, Milestone, MilestoneStatus,
+    PROGRESS_MAX_CHARS, SCOPE_MAX_CHARS, TITLE_MAX_CHARS,
+};
 use crate::state::ProjectState;
 
 use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Lane, Message, Role, Stage, Task, clean_name};
@@ -414,15 +417,25 @@ pub struct RoadmapRead {
     pub include_closed: bool,
 }
 
-/// Ajouter une étape à la feuille de route.
+/// Ajouter un jalon à la feuille de route : ce qu'une intention livrera en
+/// entier, jamais une simple tâche ni un reste de tâche.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RoadmapAdd {
-    /// Ce qu'on veut atteindre, en quelques mots (80 caractères au plus) :
-    /// « Système de fichiers virtuel de production ».
+    /// Le jalon, en quelques mots (80 caractères au plus) : « Système d’événements ».
     pub title: String,
-    /// Ce qui comptera comme atteint, vérifiable, en une ou deux phrases.
+    /// L'objectif : ce que le jalon apporte, en une ou deux phrases.
     #[serde(default)]
     pub goal: String,
+    /// Le périmètre : ce qui est dedans, ce qui reste dehors.
+    #[serde(default)]
+    pub scope: String,
+    /// Les critères de sortie, vérifiables (2 à 8 en général, 10 au plus) : tous
+    /// atteints, le jalon l'est. « Les tests de désabonnement pendant la diffusion passent ».
+    #[serde(default)]
+    pub criteria: Vec<String>,
+    /// Les jalons qui doivent être atteints avant de le lancer (« R-2 »).
+    #[serde(default)]
+    pub depends_on: Vec<String>,
     /// now (Maintenant), next (Ensuite) ou later (Plus tard).
     pub horizon: Horizon,
     /// Facultatif : se placer juste après cette étape du même horizon (« R-2 ») ; sinon à la fin.
@@ -439,6 +452,17 @@ pub struct RoadmapUpdate {
     pub title: Option<String>,
     #[serde(default)]
     pub goal: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Les critères de sortie, réécrits en entier ; un critère inchangé garde son état.
+    #[serde(default)]
+    pub criteria: Option<Vec<String>>,
+    /// Les jalons dont il dépend, réécrits en entier (« R-2 »).
+    #[serde(default)]
+    pub depends_on: Option<Vec<String>>,
+    /// Au bilan : chaque critère constaté, atteint ou non, avec ce qui le montre.
+    #[serde(default)]
+    pub checks: Vec<CriterionCheck>,
     /// Vers un autre horizon (now, next, later), ou pour la replacer avec after.
     #[serde(default)]
     pub horizon: Option<Horizon>,
@@ -454,7 +478,7 @@ pub struct RoadmapUpdate {
     /// Ce qu'une intention vient de faire avancer, en une phrase.
     #[serde(default)]
     pub progress: Option<String>,
-    /// L'intention dont parle progress (« I-4 »).
+    /// L'intention dont parlent progress et checks (« I-4 »).
     #[serde(default)]
     pub intent: Option<String>,
     /// Ce qui change dans le titre ou le texte, en quelques mots.
@@ -740,21 +764,21 @@ pub fn catalog() -> Vec<ToolSpec> {
         ToolSpec {
             name: ROADMAP,
             title: "Feuille de route",
-            description: "La feuille de route du projet : ses étapes par horizon (Maintenant, Ensuite, Plus tard), ce que chacune vise, les intentions qui s’y rattachent et ce qui l’a fait avancer. Zyvro en donne déjà l’essentiel au manager.",
+            description: "La feuille de route du projet : ses jalons par horizon (Maintenant, Ensuite, Plus tard), avec objectif, périmètre, critères de sortie (atteints ou non), dépendances et intentions. Zyvro en donne déjà l’essentiel au manager.",
             read_only: true,
             schema: schema::<RoadmapRead>,
         },
         ToolSpec {
             name: ROADMAP_ADD,
-            title: "Ajouter une étape à la feuille de route",
-            description: "Ajoute une étape : un objectif durable, au-delà d’une intention, avec ce qui comptera comme atteint. Venant du manager, elle est proposée à l’humain, qui la garde ou l’écarte : n’en propose que si l’humain exprime un objectif durable absent de la feuille de route, jamais pour une intention ponctuelle. Refusée si une étape ouverte dit déjà la même chose.",
+            title: "Ajouter un jalon à la feuille de route",
+            description: "Ajoute un jalon : ce qu’une intention livrera en entier, de quoi utiliser ou montrer un résultat complet. Objectif, périmètre, critères de sortie vérifiables (au moins un, 2 à 8 en général) et jalons dont il dépend. Jamais une simple tâche, un reste de tâche ou une vérification isolée : ceux-là vont dans le jalon qu’ils complètent. Venant du manager, il est proposé à l’humain, qui le garde ou l’écarte. Refusé si un jalon ouvert dit déjà la même chose.",
             read_only: false,
             schema: schema::<RoadmapAdd>,
         },
         ToolSpec {
             name: ROADMAP_UPDATE,
-            title: "Faire évoluer une étape",
-            description: "Note ce qu’une intention a fait avancer (progress, intent), passe une étape en atteinte (status reached, reason) ; l’humain la réécrit, la déplace (horizon, after), la garde (active), l’écarte (dropped) ou la rouvre. Le manager ne réécrit ni ne déplace que ses propres propositions encore en attente.",
+            title: "Faire évoluer un jalon",
+            description: "Au bilan d’une intention, constate chaque critère de sortie (checks : numéro, atteint ou non, ce qui le montre ; intent). L’humain réécrit un jalon, le déplace (horizon, after), le garde (active), l’écarte (dropped), le rouvre ou le dit atteint ; un jalon est atteint quand l’humain valide une livraison qui remplit tous ses critères. Le manager ne réécrit ni ne déplace que ses propres propositions encore en attente.",
             read_only: false,
             schema: schema::<RoadmapUpdate>,
         },
@@ -890,6 +914,14 @@ fn intent_submit(state: &ProjectState, actor: &Actor, input: IntentSubmit, now: 
     let text = input.text.trim().to_owned();
     require(!text.is_empty(), "l’intention est vide")?;
     let milestone = input.milestone.as_deref().map(|m| linkable(state, m)).transpose()?;
+    // Un jalon ne se lance qu'une fois atteints ceux dont il dépend.
+    if let Some(m) = milestone.and_then(|id| state.milestone(id)) {
+        let waiting = rm::unmet_deps(&state.roadmap, m);
+        if !waiting.is_empty() {
+            let list: Vec<String> = waiting.iter().map(ToString::to_string).collect();
+            return Err(ToolError::Invalid(format!("{} dépend de {}, pas encore atteint", m.id, list.join(", "))));
+        }
+    }
     let id = state.next_intent_id();
     let first = Message { from: actor.clone(), text: text.clone(), at: now };
     let intent = Intent {
@@ -1479,6 +1511,18 @@ fn decision_resolve(state: &ProjectState, actor: &Actor, input: DecisionResolve,
             events.push(EventKind::IntentMessage { intent, message: Message { from: Actor::Human, text, at: now } });
         }
     }
+    // « Continuer le jalon » sur une livraison : l'humain le dit dans le fil, le manager reprend.
+    if *actor == Actor::Human
+        && decision.kind == DecisionKind::Delivery
+        && answer.starts_with("continue/")
+        && let Some(intent) = decision.intent.filter(|i| state.intents.contains_key(i))
+    {
+        let mut text = "Continue le jalon : atteins les critères de sortie qui manquent.".to_owned();
+        if let Some(note) = &note {
+            text.push_str(&format!(" {note}"));
+        }
+        events.push(EventKind::IntentMessage { intent, message: Message { from: Actor::Human, text, at: now } });
+    }
     if let Some(policy) = allowed {
         events.push(EventKind::PolicyChanged { policy });
     }
@@ -1693,10 +1737,12 @@ fn milestone_row(state: &ProjectState, m: &Milestone) -> Value {
             }
         })
         .collect();
+    let criteria: Vec<Value> =
+        m.criteria.iter().enumerate().map(|(i, c)| json!({ "n": i + 1, "text": c.text, "met": c.met, "evidence": c.evidence })).collect();
     let mut row = json!({
-        "id": m.id, "title": m.title, "goal": m.goal, "horizon": m.horizon, "status": m.status, "by": m.by.label(),
+        "id": m.id, "title": m.title, "goal": m.goal, "scope": m.scope, "criteria": criteria, "depends_on": m.depends_on,
+        "horizon": m.horizon, "status": m.status, "phase": state.milestone_phase(m).label(), "by": m.by.label(),
         "intents": intents,
-        "progress": m.progress.iter().map(|p| json!({ "intent": p.intent, "text": p.text })).collect::<Vec<_>>(),
     });
     if let Some(c) = &m.closed {
         row["closed"] = json!({ "by": c.by.label(), "reason": c.reason });
@@ -1714,32 +1760,66 @@ fn roadmap_read(state: &ProjectState, input: RoadmapRead) -> Outcome {
         out["closed"] = state.roadmap.iter().filter(|m| !m.is_open()).map(|m| milestone_row(state, m)).collect();
     }
     if state.roadmap.is_empty() {
-        out["hint"] = json!("Pas encore de feuille de route : l’humain écrit ses étapes ; le manager peut en proposer (zyvro_roadmap_add).");
+        out["hint"] = json!("Pas encore de feuille de route : l’humain écrit ses jalons ; le manager peut en proposer (zyvro_roadmap_add).");
     }
     Outcome::read(out)
+}
+
+/// Les critères de sortie, nettoyés et bornés.
+fn clean_criteria(raw: &[String]) -> Result<Vec<String>, ToolError> {
+    let list: Vec<String> = raw.iter().map(|c| clean_line(c.trim_start_matches(|ch: char| ch == '-' || ch == '*' || ch.is_whitespace()))).filter(|c| !c.is_empty()).collect();
+    require(!list.is_empty(), "un jalon a au moins un critère de sortie vérifiable (criteria)")?;
+    require(list.len() <= MAX_CRITERIA, format!("{} critères, {MAX_CRITERIA} au plus : un jalon trop gros se découpe en deux", list.len()))?;
+    for c in &list {
+        check_len(c, CRITERION_MAX_CHARS, "critère")?;
+    }
+    Ok(list)
+}
+
+/// Les jalons dont `id` dépendra : ils existent, ne sont pas écartés, et ne font pas de cycle.
+fn clean_deps(state: &ProjectState, raw: &[String], id: MilestoneId) -> Result<Vec<MilestoneId>, ToolError> {
+    let mut deps: Vec<MilestoneId> = Vec::new();
+    for r in raw.iter().filter(|r| !r.trim().is_empty()) {
+        let d: MilestoneId = parse_id(r)?;
+        require(d != id, "un jalon ne dépend pas de lui-même")?;
+        let m = state.milestone(d).ok_or_else(|| ToolError::NotFound(d.to_string()))?;
+        require(m.status != MilestoneStatus::Dropped, format!("{d} est écarté"))?;
+        if !deps.contains(&d) {
+            deps.push(d);
+        }
+    }
+    require(!rm::would_cycle(&state.roadmap, id, &deps), "ces dépendances feraient un cycle")?;
+    Ok(deps)
 }
 
 fn roadmap_add(state: &ProjectState, actor: &Actor, input: RoadmapAdd, now: u64) -> Result<Outcome, ToolError> {
     let status = match actor {
         Actor::Human => MilestoneStatus::Active,
         Actor::Manager => MilestoneStatus::Proposed,
-        _ => return Err(ToolError::Forbidden("la feuille de route est celle de l’humain ; seul le manager peut lui proposer une étape".into())),
+        _ => return Err(ToolError::Forbidden("la feuille de route est celle de l’humain ; seul le manager peut lui proposer un jalon".into())),
     };
     let title = clean_line(&input.title);
     let goal = input.goal.trim().to_owned();
-    require(!title.is_empty(), "une étape a un titre")?;
+    let scope = input.scope.trim().to_owned();
+    require(!title.is_empty(), "un jalon a un titre")?;
     check_len(&title, TITLE_MAX_CHARS, "titre")?;
-    check_len(&goal, GOAL_MAX_CHARS, "texte")?;
-    require(*actor == Actor::Human || !goal.is_empty(), "dis ce qui comptera comme atteint (goal)")?;
+    check_len(&goal, GOAL_MAX_CHARS, "objectif")?;
+    check_len(&scope, SCOPE_MAX_CHARS, "périmètre")?;
+    require(*actor == Actor::Human || !goal.is_empty(), "dis ce que le jalon apporte (goal)")?;
+    let criteria = clean_criteria(&input.criteria)?;
     if let Some(same) = rm::duplicate_of(&state.roadmap, &title) {
         return Err(ToolError::Invalid(format!("existe déjà : {} « {} » ({})", same.id, same.title, same.status.label())));
     }
-    let after = input.after.as_deref().map(|a| anchor(state, a, input.horizon, None)).transpose()?.flatten();
     let id = state.next_milestone_id();
+    let depends_on = clean_deps(state, &input.depends_on, id)?;
+    let after = input.after.as_deref().map(|a| anchor(state, a, input.horizon, None)).transpose()?.flatten();
     let milestone = Milestone {
         id,
         title,
         goal,
+        scope,
+        criteria: criteria.into_iter().map(Criterion::new).collect(),
+        depends_on,
         horizon: input.horizon,
         status,
         by: actor.clone(),
@@ -1757,31 +1837,44 @@ fn roadmap_add(state: &ProjectState, actor: &Actor, input: RoadmapAdd, now: u64)
 }
 
 fn roadmap_update(state: &ProjectState, actor: &Actor, input: RoadmapUpdate) -> Result<Outcome, ToolError> {
-    if !matches!(actor, Actor::Human | Actor::Manager) {
+    if !matches!(actor, Actor::Human | Actor::Manager | Actor::System) {
         return Err(ToolError::Forbidden("la feuille de route est tenue par l’humain et le manager".into()));
     }
     let id: MilestoneId = parse_id(&input.milestone)?;
     let m = state.milestone(id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
     let human = *actor == Actor::Human;
+    let system = *actor == Actor::System;
     // Le manager ne réécrit, ne déplace ou ne retire que ses propositions encore en attente.
     let own_proposal = *actor == Actor::Manager && m.by == Actor::Manager && m.status == MilestoneStatus::Proposed;
+    // Zyvro ne fait que dire un jalon atteint, quand l'humain valide sa livraison.
+    if system && (input.status != Some(MilestoneStatus::Reached) || input.title.is_some() || input.criteria.is_some() || !input.checks.is_empty()) {
+        return Err(ToolError::Forbidden("Zyvro ne fait que dire un jalon atteint, à la validation de sa livraison".into()));
+    }
     let mut events = Vec::new();
 
     let title = input.title.as_deref().map(clean_line).filter(|t| *t != m.title);
     let goal = input.goal.as_deref().map(|g| g.trim().to_owned()).filter(|g| *g != m.goal);
-    if title.is_some() || goal.is_some() {
+    let scope = input.scope.as_deref().map(|g| g.trim().to_owned()).filter(|g| *g != m.scope);
+    let criteria = input.criteria.as_deref().map(clean_criteria).transpose()?.filter(|c| c.iter().ne(m.criteria.iter().map(|o| &o.text)));
+    let depends_on = input.depends_on.as_deref().map(|d| clean_deps(state, d, id)).transpose()?.filter(|d| *d != m.depends_on);
+    if title.is_some() || goal.is_some() || scope.is_some() || criteria.is_some() || depends_on.is_some() {
         if !(human || own_proposal) {
-            return Err(ToolError::Forbidden(format!("{id} est dans la feuille de route de l’humain : lui seul la réécrit ; note plutôt l’avancement (progress)")));
+            return Err(ToolError::Forbidden(format!(
+                "{id} est dans la feuille de route de l’humain : lui seul le réécrit ; constate plutôt ses critères (checks)"
+            )));
         }
-        require(title.as_ref().is_none_or(|t| !t.is_empty()), "une étape a un titre")?;
+        require(title.as_ref().is_none_or(|t| !t.is_empty()), "un jalon a un titre")?;
         if let Some(t) = &title {
             check_len(t, TITLE_MAX_CHARS, "titre")?;
         }
         if let Some(g) = &goal {
-            check_len(g, GOAL_MAX_CHARS, "texte")?;
+            check_len(g, GOAL_MAX_CHARS, "objectif")?;
         }
-        let note = input.note.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or("réécrite").to_owned();
-        events.push(EventKind::MilestoneRevised { id, title, goal, note });
+        if let Some(g) = &scope {
+            check_len(g, SCOPE_MAX_CHARS, "périmètre")?;
+        }
+        let note = input.note.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or("réécrit").to_owned();
+        events.push(EventKind::MilestoneRevised { id, title, goal, scope, criteria, depends_on, note });
     }
 
     if input.horizon.is_some() || input.after.is_some() {
@@ -1801,13 +1894,26 @@ fn roadmap_update(state: &ProjectState, actor: &Actor, input: RoadmapUpdate) -> 
         }
     }
 
-    if let Some(text) = input.progress.as_deref().map(clean_line).filter(|t| !t.is_empty()) {
-        require(m.status != MilestoneStatus::Dropped, format!("{id} est écartée"))?;
-        check_len(&text, PROGRESS_MAX_CHARS, "avancement")?;
-        let intent: Option<IntentId> = input.intent.as_deref().map(parse_id).transpose()?;
-        if let Some(i) = intent {
-            require(state.intents.contains_key(&i) || state.chapters.contains_key(&i), format!("{i} n’existe pas"))?;
+    let intent: Option<IntentId> = input.intent.as_deref().map(parse_id).transpose()?;
+    if let Some(i) = intent {
+        require(state.intents.contains_key(&i) || state.chapters.contains_key(&i), format!("{i} n’existe pas"))?;
+    }
+    if !input.checks.is_empty() {
+        require(m.status != MilestoneStatus::Dropped, format!("{id} est écarté"))?;
+        let n = m.criteria.len() as u32;
+        let mut checks = Vec::new();
+        for c in input.checks {
+            require(c.criterion >= 1 && c.criterion <= n, format!("{id} a {n} critère(s) : pas de critère {}", c.criterion))?;
+            let evidence = clean_line(&c.evidence);
+            check_len(&evidence, EVIDENCE_MAX_CHARS, "constat")?;
+            checks.push(CriterionCheck { criterion: c.criterion, met: c.met, evidence });
         }
+        events.push(EventKind::MilestoneChecked { id, intent, checks });
+    }
+
+    if let Some(text) = input.progress.as_deref().map(clean_line).filter(|t| !t.is_empty()) {
+        require(m.status != MilestoneStatus::Dropped, format!("{id} est écarté"))?;
+        check_len(&text, PROGRESS_MAX_CHARS, "avancement")?;
         events.push(EventKind::MilestoneProgress { id, intent, text });
     }
 
@@ -1817,18 +1923,15 @@ fn roadmap_update(state: &ProjectState, actor: &Actor, input: RoadmapUpdate) -> 
             // Garder une proposition, écarter, rouvrir : l'humain.
             (_, MilestoneStatus::Active) | (_, MilestoneStatus::Proposed) => human && status == MilestoneStatus::Active,
             (_, MilestoneStatus::Dropped) => human || own_proposal,
-            (MilestoneStatus::Active, MilestoneStatus::Reached) => true,
-            (_, MilestoneStatus::Reached) => human,
+            // Atteint : l'humain, ou Zyvro quand il valide une livraison qui remplit tous les critères.
+            (_, MilestoneStatus::Reached) => human || (system && m.status == MilestoneStatus::Active),
         };
         if !allowed {
-            return Err(ToolError::Forbidden(format!(
-                "{id} : passer de « {} » à « {} » revient à l’humain ; si c’est le cas, dis-le-lui",
-                m.status.label(),
-                status.label()
-            )));
-        }
-        if status == MilestoneStatus::Reached && !human {
-            require(reason.is_some(), "dis en une phrase pourquoi elle est atteinte (reason)")?;
+            return Err(ToolError::Forbidden(if status == MilestoneStatus::Reached {
+                format!("{id} est atteint quand l’humain valide une livraison qui remplit tous ses critères : constate-les (checks)")
+            } else {
+                format!("{id} : passer de « {} » à « {} » revient à l’humain ; si c’est le cas, dis-le-lui", m.status.label(), status.label())
+            }));
         }
         events.push(EventKind::MilestoneStatusChanged { id, status, reason });
     }
@@ -2599,86 +2702,115 @@ mod tests {
         s.roadmap.iter().map(|m| format!("{}:{}", m.id, m.horizon.label())).collect()
     }
 
+    /// Un jalon complet : objectif, critères de sortie.
+    fn jalon(title: &str, horizon: &str) -> Value {
+        json!({ "title": title, "goal": format!("{title} utilisable"), "criteria": ["Les tests passent", "La doc l’explique"], "horizon": horizon })
+    }
+
     #[test]
     fn the_roadmap_belongs_to_the_human_and_the_manager_proposes() {
         let mut s = ProjectState::default();
-        let add = |title: &str, horizon: &str| json!({ "title": title, "goal": "Atteinte quand les tests passent", "horizon": horizon });
-        run(&mut s, Actor::Human, ROADMAP_ADD, add("VFS de production", "now")).unwrap();
-        run(&mut s, Actor::Human, ROADMAP_ADD, add("Sauvegardes cloud", "next")).unwrap();
-        run(&mut s, Actor::Human, ROADMAP_ADD, json!({ "title": "Paquet Windows", "horizon": "now" })).unwrap();
+        run(&mut s, Actor::Human, ROADMAP_ADD, jalon("VFS de production", "now")).unwrap();
+        run(&mut s, Actor::Human, ROADMAP_ADD, jalon("Sauvegardes cloud", "next")).unwrap();
+        run(&mut s, Actor::Human, ROADMAP_ADD, jalon("Paquet Windows", "now")).unwrap();
         assert_eq!(order(&s), vec!["R-1:Maintenant", "R-3:Maintenant", "R-2:Ensuite"]);
         assert_eq!(s.roadmap[0].status, MilestoneStatus::Active);
+        assert_eq!(s.roadmap[0].criteria.len(), 2);
 
-        // Les sessions et Zyvro n'y écrivent pas ; un doublon est refusé.
+        // Un jalon sans critère de sortie n'en est pas un ; les sessions et Zyvro n'en ajoutent pas.
+        let bare = json!({ "title": "Portage Linux", "goal": "Linux", "horizon": "later" });
+        assert!(matches!(run(&mut s, Actor::Human, ROADMAP_ADD, bare), Err(ToolError::Invalid(_))));
         let session = Actor::Agent("t-1".into());
-        assert!(matches!(run(&mut s, session.clone(), ROADMAP_ADD, add("Portage Linux", "later")), Err(ToolError::Forbidden(_))));
-        assert!(matches!(run(&mut s, Actor::System, ROADMAP_ADD, add("Portage Linux", "later")), Err(ToolError::Forbidden(_))));
-        assert!(matches!(run(&mut s, Actor::Human, ROADMAP_ADD, add("VFS production", "later")), Err(ToolError::Invalid(_))));
+        assert!(matches!(run(&mut s, session.clone(), ROADMAP_ADD, jalon("Portage Linux", "later")), Err(ToolError::Forbidden(_))));
+        assert!(matches!(run(&mut s, Actor::System, ROADMAP_ADD, jalon("Portage Linux", "later")), Err(ToolError::Forbidden(_))));
+        assert!(matches!(run(&mut s, Actor::Human, ROADMAP_ADD, jalon("VFS production", "later")), Err(ToolError::Invalid(_))));
 
-        // Le manager propose, avec ce qui comptera comme atteint.
-        assert!(run(&mut s, Actor::Manager, ROADMAP_ADD, json!({ "title": "Portage Linux", "horizon": "later" })).is_err());
-        run(&mut s, Actor::Manager, ROADMAP_ADD, add("Portage Linux", "later")).unwrap();
+        // Le manager propose ; il réécrit sa proposition, pas les jalons de l'humain.
+        run(&mut s, Actor::Manager, ROADMAP_ADD, jalon("Portage Linux", "later")).unwrap();
         assert_eq!(s.roadmap[3].status, MilestoneStatus::Proposed);
-        // Il réécrit sa proposition, pas les étapes de l'humain.
         run(&mut s, Actor::Manager, ROADMAP_UPDATE, json!({ "milestone": "R-4", "title": "Portage Linux et macOS" })).unwrap();
-        let rewrite = json!({ "milestone": "R-1", "title": "Autre chose" });
+        let rewrite = json!({ "milestone": "R-1", "criteria": ["Autre chose"] });
         assert!(matches!(run(&mut s, Actor::Manager, ROADMAP_UPDATE, rewrite), Err(ToolError::Forbidden(_))));
         let mv = json!({ "milestone": "R-1", "horizon": "later" });
         assert!(matches!(run(&mut s, Actor::Manager, ROADMAP_UPDATE, mv), Err(ToolError::Forbidden(_))));
-        // Il ne garde pas sa propre proposition : l'humain la garde.
         let keep = json!({ "milestone": "R-4", "status": "active" });
         assert!(matches!(run(&mut s, Actor::Manager, ROADMAP_UPDATE, keep.clone()), Err(ToolError::Forbidden(_))));
         run(&mut s, Actor::Human, ROADMAP_UPDATE, keep).unwrap();
-        assert_eq!(s.milestone(MilestoneId(4)).unwrap().status, MilestoneStatus::Active);
 
-        // Il note l'avancement et dit quand une étape est atteinte, avec la raison.
+        // Au bilan, il constate les critères ; il ne dit pas le jalon atteint : la validation le fait.
         run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "Monte les archives", "milestone": "R-1" })).unwrap();
-        run(&mut s, Actor::Manager, ROADMAP_UPDATE, json!({ "milestone": "R-1", "progress": "Archives montées", "intent": "I-1" })).unwrap();
-        let reached = json!({ "milestone": "R-1", "status": "reached" });
-        assert!(matches!(run(&mut s, Actor::Manager, ROADMAP_UPDATE, reached), Err(ToolError::Invalid(_))));
-        run(&mut s, Actor::Manager, ROADMAP_UPDATE, json!({ "milestone": "R-1", "status": "reached", "reason": "Tous les montages testés" })).unwrap();
+        let checks = json!({ "milestone": "R-1", "intent": "I-1", "checks": [{ "criterion": 1, "met": true, "evidence": "npm test : 12 ok" }, { "criterion": 2, "met": false, "evidence": "README muet" }] });
+        run(&mut s, Actor::Manager, ROADMAP_UPDATE, checks).unwrap();
         let r1 = s.milestone(MilestoneId(1)).unwrap();
-        assert_eq!((r1.status, r1.progress.len(), r1.intents.clone()), (MilestoneStatus::Reached, 1, vec![IntentId(1)]));
-        assert_eq!(r1.closed.as_ref().map(|c| c.reason.as_str()), Some("Tous les montages testés"));
+        assert_eq!((r1.criteria[0].met, r1.criteria[1].met, r1.criteria_left().len()), (true, false, 1));
+        assert!(run(&mut s, Actor::Manager, ROADMAP_UPDATE, json!({ "milestone": "R-1", "checks": [{ "criterion": 3, "met": true }] })).is_err());
+        let reached = json!({ "milestone": "R-1", "status": "reached", "reason": "fini" });
+        assert!(matches!(run(&mut s, Actor::Manager, ROADMAP_UPDATE, reached.clone()), Err(ToolError::Forbidden(_))));
+        // Zyvro, lui, ne fait que le dire atteint (à la validation d'une livraison).
+        assert!(run(&mut s, Actor::System, ROADMAP_UPDATE, json!({ "milestone": "R-1", "title": "x" })).is_err());
+        run(&mut s, Actor::System, ROADMAP_UPDATE, reached).unwrap();
+        assert_eq!(s.milestone(MilestoneId(1)).unwrap().status, MilestoneStatus::Reached);
         // Rouvrir revient à l'humain.
         let reopen = json!({ "milestone": "R-1", "status": "active" });
         assert!(run(&mut s, Actor::Manager, ROADMAP_UPDATE, reopen.clone()).is_err());
         run(&mut s, Actor::Human, ROADMAP_UPDATE, reopen).unwrap();
         assert!(s.milestone(MilestoneId(1)).unwrap().closed.is_none());
 
+        // Réécrire les critères garde l'état de ceux qui n'ont pas changé.
+        run(&mut s, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-1", "criteria": ["Les tests passent", "Un exemple tourne"] })).unwrap();
+        let r1 = s.milestone(MilestoneId(1)).unwrap();
+        assert_eq!((r1.criteria[0].met, r1.criteria[1].met), (true, false));
+
         let read = run(&mut s, session, ROADMAP, json!({})).unwrap();
         assert_eq!(read["now"][0]["intents"][0]["id"], "I-1");
+        assert_eq!(read["now"][0]["criteria"][0]["met"], true);
         assert_eq!(read["later"][0]["title"], "Portage Linux et macOS");
+    }
+
+    #[test]
+    fn a_milestone_waits_for_those_it_depends_on() {
+        let mut s = ProjectState::default();
+        run(&mut s, Actor::Human, ROADMAP_ADD, jalon("Événements", "now")).unwrap();
+        let mut tasks = jalon("Système de tâches", "now");
+        tasks["depends_on"] = json!(["R-1"]);
+        run(&mut s, Actor::Human, ROADMAP_ADD, tasks).unwrap();
+        assert_eq!(s.milestone(MilestoneId(2)).unwrap().depends_on, vec![MilestoneId(1)]);
+        // Pas de cycle, pas d'inconnu.
+        assert!(run(&mut s, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-1", "depends_on": ["R-2"] })).is_err());
+        assert!(run(&mut s, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-1", "depends_on": ["R-9"] })).is_err());
+        // Ni lancé avant R-1, ni par Zyvro.
+        let launch = json!({ "text": "Système de tâches", "milestone": "R-2" });
+        assert!(matches!(run(&mut s, Actor::Human, INTENT_SUBMIT, launch.clone()), Err(ToolError::Invalid(_))));
+        assert_eq!(s.milestone_phase(s.milestone(MilestoneId(2)).unwrap()), crate::roadmap::Phase::Blocked(MilestoneId(1)));
+        run(&mut s, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-1", "status": "reached" })).unwrap();
+        run(&mut s, Actor::Human, INTENT_SUBMIT, launch).unwrap();
     }
 
     #[test]
     fn roadmap_items_move_between_horizons() {
         let mut s = ProjectState::default();
         for (title, h) in [("Un", "now"), ("Deux", "now"), ("Trois", "next")] {
-            run(&mut s, Actor::Human, ROADMAP_ADD, json!({ "title": format!("Étape {title}"), "horizon": h })).unwrap();
+            run(&mut s, Actor::Human, ROADMAP_ADD, jalon(&format!("Jalon {title}"), h)).unwrap();
         }
-        // En tête de son horizon.
         run(&mut s, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-2", "after": "" })).unwrap();
         assert_eq!(order(&s), vec!["R-2:Maintenant", "R-1:Maintenant", "R-3:Ensuite"]);
-        // Vers un autre horizon, à la fin.
         run(&mut s, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-2", "horizon": "next" })).unwrap();
         assert_eq!(order(&s), vec!["R-1:Maintenant", "R-3:Ensuite", "R-2:Ensuite"]);
-        // Après une étape d'un autre horizon : refusé.
         let wrong = json!({ "milestone": "R-2", "after": "R-1" });
         assert!(matches!(run(&mut s, Actor::Human, ROADMAP_UPDATE, wrong), Err(ToolError::Invalid(_))));
-        // À sa création, juste après une autre.
-        run(&mut s, Actor::Human, ROADMAP_ADD, json!({ "title": "Étape Quatre", "horizon": "next", "after": "R-3" })).unwrap();
+        let mut four = jalon("Jalon Quatre", "next");
+        four["after"] = json!("R-3");
+        run(&mut s, Actor::Human, ROADMAP_ADD, four).unwrap();
         assert_eq!(order(&s), vec!["R-1:Maintenant", "R-3:Ensuite", "R-4:Ensuite", "R-2:Ensuite"]);
     }
 
     #[test]
     fn intents_link_to_one_milestone_at_a_time() {
         let mut s = ProjectState::default();
-        run(&mut s, Actor::Human, ROADMAP_ADD, json!({ "title": "VFS de production", "horizon": "now" })).unwrap();
-        run(&mut s, Actor::Human, ROADMAP_ADD, json!({ "title": "Sauvegardes cloud", "horizon": "next" })).unwrap();
+        run(&mut s, Actor::Human, ROADMAP_ADD, jalon("VFS de production", "now")).unwrap();
+        run(&mut s, Actor::Human, ROADMAP_ADD, jalon("Sauvegardes cloud", "next")).unwrap();
         run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "Monte les archives" })).unwrap();
-        // Zyvro n'ouvre une intention que pour une étape.
-        assert!(run(&mut s, Actor::System, INTENT_SUBMIT, json!({ "text": "Seul" })).is_err());
+        assert!(run(&mut s, Actor::System, INTENT_SUBMIT, json!({ "text": "Seul" })).is_err(), "Zyvro n’ouvre une intention que pour un jalon");
         run(&mut s, Actor::Manager, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-1" })).unwrap();
         assert_eq!(s.intents[&IntentId(1)].milestone, Some(MilestoneId(1)));
         run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-2" })).unwrap();
@@ -2687,14 +2819,25 @@ mod tests {
         assert!(run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-2" })).is_err(), "déjà rattachée");
         run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "" })).unwrap();
         assert_eq!(s.intents[&IntentId(1)].milestone, None);
-        assert!(s.milestone(MilestoneId(2)).unwrap().intents.is_empty());
-        // Pas vers une étape écartée ; les sessions ne rattachent rien.
         run(&mut s, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-2", "status": "dropped", "reason": "Abandonné" })).unwrap();
         assert!(run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-2" })).is_err());
         let session = Actor::Agent("t-1".into());
         assert!(matches!(run(&mut s, session, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-1" })), Err(ToolError::Forbidden(_))));
-        run(&mut s, Actor::System, INTENT_SUBMIT, json!({ "text": "Étape R-1", "milestone": "R-1" })).unwrap();
+        run(&mut s, Actor::System, INTENT_SUBMIT, json!({ "text": "VFS de production", "milestone": "R-1" })).unwrap();
         assert_eq!(s.milestone(MilestoneId(1)).unwrap().intents, vec![IntentId(2)]);
+    }
+
+    #[test]
+    fn continuing_a_milestone_wakes_the_manager() {
+        let mut s = planned_state();
+        let ask = json!({ "kind": "delivery", "title": "Livrée", "intent": "I-1",
+            "actions": [{ "id": "continue/I-1", "label": "Continuer le jalon" }, { "id": "accept/I-1", "label": "Valider quand même" }] });
+        run(&mut s, Actor::System, ASK_HUMAN, ask).unwrap();
+        let before = s.intents[&IntentId(1)].messages.len();
+        s.apply(&Event { seq: s.seq + 1, at: 9, actor: Actor::System, tool: None, kind: EventKind::IntentRead { intent: IntentId(1), upto: before } });
+        assert!(!s.intents[&IntentId(1)].awaits_manager());
+        run(&mut s, Actor::Human, DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "continue/I-1" })).unwrap();
+        assert!(s.intents[&IntentId(1)].awaits_manager(), "le manager reprend le jalon");
     }
 
     #[test]
@@ -2711,16 +2854,16 @@ mod tests {
                 events.push(back);
             }
         };
-        step(&mut s, Actor::Human, ROADMAP_ADD, json!({ "title": "VFS de production", "goal": "Tout monte", "horizon": "now" }));
+        step(&mut s, Actor::Human, ROADMAP_ADD, jalon("VFS de production", "now"));
         step(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "Monte les archives", "milestone": "R-1" }));
-        step(&mut s, Actor::Manager, ROADMAP_UPDATE, json!({ "milestone": "R-1", "progress": "Archives", "intent": "I-1", "status": "reached", "reason": "Fait" }));
+        step(&mut s, Actor::Manager, ROADMAP_UPDATE, json!({ "milestone": "R-1", "intent": "I-1", "checks": [{ "criterion": 1, "met": true, "evidence": "ok" }] }));
+        step(&mut s, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-1", "scope": "Lecture seule", "status": "reached" }));
         let mut replayed = ProjectState::default();
         for e in &events {
             replayed.apply(e);
         }
         assert_eq!(replayed.roadmap, s.roadmap);
         assert_eq!(replayed.next_milestone_id(), MilestoneId(2));
-        // Un journal d'avant la feuille de route se relit.
         let old: Intent = serde_json::from_str(r#"{"id":"I-1","text":"x","author":"human","status":"open","created_at":1}"#).unwrap();
         assert_eq!(old.milestone, None);
     }
@@ -2729,11 +2872,10 @@ mod tests {
     fn a_milestone_says_where_it_stands() {
         use crate::roadmap::Phase;
         let mut s = ProjectState::default();
-        run(&mut s, Actor::Human, ROADMAP_ADD, json!({ "title": "Streaming de textures", "horizon": "now" })).unwrap();
+        run(&mut s, Actor::Human, ROADMAP_ADD, jalon("Streaming de textures", "now")).unwrap();
         let phase = |s: &ProjectState| s.milestone_phase(s.milestone(MilestoneId(1)).unwrap());
         let tally = |s: &ProjectState| s.milestone_tally(s.milestone(MilestoneId(1)).unwrap());
         assert_eq!(phase(&s), Phase::NotStarted);
-        // planned_state, rattachée : en cours, deux tâches dont aucune fusionnée.
         let mut p = planned_state();
         p.roadmap = s.roadmap.clone();
         run(&mut p, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-1" })).unwrap();
@@ -2743,7 +2885,7 @@ mod tests {
         run(&mut p, Actor::System, INTENT_UPDATE, json!({ "intent": "I-1", "status": "delivered" })).unwrap();
         assert_eq!(phase(&p), Phase::Delivered(IntentId(1)));
         run(&mut p, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "status": "done" })).unwrap();
-        assert_eq!(phase(&p), Phase::Resume, "ses intentions sont closes, l’étape n’est pas atteinte");
+        assert_eq!(phase(&p), Phase::Resume, "ses intentions sont closes, le jalon n’est pas atteint");
         run(&mut p, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-1", "status": "reached" })).unwrap();
         assert_eq!(phase(&p), Phase::Reached);
     }

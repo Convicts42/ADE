@@ -17,7 +17,7 @@ use crate::ids::{DecisionId, IntentId, KnowledgeId, MilestoneId, TaskId};
 use crate::knowledge::{Knowledge, ProjectMap};
 use crate::policy::Policy;
 use crate::review::AgentReview;
-use crate::roadmap::{self as rm, Closing, Milestone, MilestoneStatus, PROGRESS_KEPT, Progress};
+use crate::roadmap::{self as rm, Closing, Criterion, Milestone, MilestoneStatus, PROGRESS_KEPT, Progress};
 use crate::decision::DecisionKind;
 use crate::work::{Flag, Intent, IntentStatus, Message, Stage, Task};
 
@@ -300,7 +300,7 @@ impl ProjectState {
                 self.last_milestone = self.last_milestone.max(milestone.id.0);
                 rm::push(&mut self.roadmap, milestone.clone());
             }
-            EventKind::MilestoneRevised { id, title, goal, .. } => {
+            EventKind::MilestoneRevised { id, title, goal, scope, criteria, depends_on, .. } => {
                 if let Some(m) = self.milestone_mut(*id) {
                     if let Some(title) = title {
                         m.title = title.clone();
@@ -308,7 +308,31 @@ impl ProjectState {
                     if let Some(goal) = goal {
                         m.goal = goal.clone();
                     }
+                    if let Some(scope) = scope {
+                        m.scope = scope.clone();
+                    }
+                    if let Some(texts) = criteria {
+                        // Un critère dont le texte n'a pas changé garde son état.
+                        let old = std::mem::take(&mut m.criteria);
+                        m.criteria = texts
+                            .iter()
+                            .map(|t| old.iter().find(|c| c.text == *t).cloned().unwrap_or_else(|| Criterion::new(t.clone())))
+                            .collect();
+                    }
+                    if let Some(deps) = depends_on {
+                        m.depends_on = deps.clone();
+                    }
                     m.revisions += 1;
+                }
+            }
+            EventKind::MilestoneChecked { id, checks, .. } => {
+                if let Some(m) = self.milestone_mut(*id) {
+                    for check in checks {
+                        if let Some(c) = (check.criterion as usize).checked_sub(1).and_then(|i| m.criteria.get_mut(i)) {
+                            c.met = check.met;
+                            c.evidence = Some(check.evidence.clone()).filter(|e| !e.is_empty());
+                        }
+                    }
                 }
             }
             EventKind::MilestoneMoved { id, horizon, after } => rm::move_to(&mut self.roadmap, *id, *horizon, *after),
@@ -387,11 +411,13 @@ impl ProjectState {
                 IntentStatus::Done | IntentStatus::Dropped => {}
             }
         }
-        match delivered {
-            Some(id) => rm::Phase::Delivered(id),
-            None if m.intents.is_empty() => rm::Phase::NotStarted,
-            None => rm::Phase::Resume,
+        if let Some(id) = delivered {
+            return rm::Phase::Delivered(id);
         }
+        if let Some(first) = rm::unmet_deps(&self.roadmap, m).first() {
+            return rm::Phase::Blocked(*first);
+        }
+        if m.intents.is_empty() { rm::Phase::NotStarted } else { rm::Phase::Resume }
     }
 
     /// Tâches fusionnées (ou closes) et tâches en tout, sur les intentions qui

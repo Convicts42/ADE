@@ -56,19 +56,26 @@ fn main() {
     let e = Engine::open(root).expect("ouverture du projet");
     let (h, m, sys) = (Actor::Human, Actor::Manager, Actor::System);
 
-    // La feuille de route : une étape dans chaque état.
-    for (title, goal, horizon) in [
-        ("Rendu des textures en production", "Les textures se chargent sans relecture disque à chaque frame, mesuré par le profiler.", "now"),
-        ("Pluriels complets dans toutes les langues", "Chaque langue livrée a ses règles CLDR testées, cas limites compris.", "now"),
-        ("Visualiseur agréable à utiliser", "Thème sombre, raccourcis documentés, aucune couleur codée en dur.", "now"),
-        ("Sauvegardes dans le cloud", "Une partie se reprend sur une autre machine sans perte.", "next"),
-        ("Portage Linux", "Le jeu démarre et passe ses tests sous Linux.", "later"),
-        ("Chargement des assets fiable", "Aucun plantage quand un fichier manque ; un message clair à la place.", "now"),
-    ] {
-        call(&e, &h, ROADMAP_ADD, json!({ "title": title, "goal": goal, "horizon": horizon }));
+    // La feuille de route : un jalon dans chaque état.
+    let jalons = [
+        ("Rendu des textures en production", "Les textures se chargent sans relire le disque à chaque frame.", "Le chargeur et son cache ; pas le streaming.",
+            vec!["Un cache LRU borné en mégaoctets", "load() passe par le cache", "hits et misses visibles dans le profiler"], vec![], "now"),
+        ("Pluriels complets dans toutes les langues", "Chaque langue livrée accorde ses nombres correctement.", "",
+            vec!["Règles CLDR testées pour chaque langue livrée", "Cas limites (0, décimaux) couverts", "L’arabe et ses six formes"], vec![], "now"),
+        ("Visualiseur agréable à utiliser", "Un visualiseur qu’on garde ouvert toute la journée.", "Thème et raccourcis ; pas de nouveaux outils.",
+            vec!["Thème sombre complet", "Aucune couleur codée en dur", "Raccourcis documentés"], vec![], "now"),
+        ("Sauvegardes dans le cloud", "Une partie se reprend sur une autre machine.", "",
+            vec!["Envoi et reprise d’une sauvegarde", "Conflit entre deux machines résolu sans perte"], vec!["R-1"], "next"),
+        ("Portage Linux", "Le jeu tourne sous Linux.", "", vec!["Le jeu démarre sous Linux", "Les tests passent sous Linux"], vec![], "later"),
+        ("Chargement des assets fiable", "Aucun plantage quand un fichier manque.", "",
+            vec!["Message clair si le dossier assets manque", "Textures de secours pour un fichier absent"], vec![], "now"),
+    ];
+    for (title, goal, scope, criteria, deps, horizon) in jalons {
+        call(&e, &h, ROADMAP_ADD, json!({ "title": title, "goal": goal, "scope": scope, "criteria": criteria, "depends_on": deps, "horizon": horizon }));
     }
-    call(&e, &m, ROADMAP_ADD, json!({ "title": "Profilage mémoire du rendu", "goal": "Un rapport par frame des octets alloués par sous-système.", "horizon": "next" }));
-    call(&e, &m, ROADMAP_UPDATE, json!({ "milestone": "R-6", "progress": "Racine des assets trouvée même depuis target/.", "status": "reached", "reason": "Plus aucun plantage sans fichier, tests à l’appui." }));
+    call(&e, &m, ROADMAP_ADD, json!({ "title": "Profilage mémoire du rendu", "goal": "Savoir où part la mémoire du rendu.", "criteria": ["Un rapport par frame des octets alloués par sous-système"], "horizon": "next" }));
+    call(&e, &m, ROADMAP_UPDATE, json!({ "milestone": "R-6", "checks": [{ "criterion": 1, "met": true, "evidence": "testé sans dossier" }, { "criterion": 2, "met": true, "evidence": "damier magenta" }] }));
+    call(&e, &h, ROADMAP_UPDATE, json!({ "milestone": "R-6", "status": "reached", "reason": "Livré, critères atteints" }));
 
     // 1. Une intention livrée, à valider.
     let i = id(&call(&e, &h, INTENT_SUBMIT, json!({ "text": "les tests des règles de pluriel sont trop maigres, il faudrait les renforcer", "milestone": "R-2" })), "intent");
@@ -86,8 +93,12 @@ fn main() {
         call(&e, &sys, TASK_UPDATE, json!({ "task": t, "stage": "approved" }));
         call(&e, &sys, TASK_UPDATE, json!({ "task": t, "stage": "merged", "release_agent": true, "report": "Tests ajoutés et verts ; une règle polonaise corrigée au passage." }));
     }
-    call(&e, &m, ROADMAP_UPDATE, json!({ "milestone": "R-2", "progress": "Langues à trois formes et cas limites couverts ; reste l’arabe (six formes).", "intent": i }));
+    call(&e, &m, ROADMAP_UPDATE, json!({ "milestone": "R-2", "intent": i, "checks": [
+        { "criterion": 1, "met": true, "evidence": "14 tests, ru, pl, uk" }, { "criterion": 2, "met": true, "evidence": "0, 1.5 et 21 testés" },
+        { "criterion": 3, "met": false, "evidence": "l’arabe n’est pas encore fait" } ] }));
     call(&e, &m, INTENT_MESSAGE, json!({ "intent": i, "text": "Bilan : les deux tâches sont fusionnées.\n\n- 14 tests ajoutés\n- une **vraie erreur** corrigée dans la règle polonaise (`few` pour 22–24)\n\nTu peux valider la livraison." }));
+    // Relancé parce que l'arabe manque : il ne peut pas le faire sans toi.
+    call(&e, &m, INTENT_MESSAGE, json!({ "intent": i, "text": "L’arabe demande des données CLDR que le dépôt n’a pas : c’est à toi de dire si on les ajoute maintenant ou si le jalon s’arrête là." }));
 
     // 2. Une intention en cours : une tâche fusionnée, une en session, une en relecture.
     let i = id(&call(&e, &h, INTENT_SUBMIT, json!({ "text": "j'aimerais un cache LRU pour le chargeur de textures, on relit les mêmes fichiers à chaque frame" })), "intent");
