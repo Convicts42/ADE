@@ -2722,7 +2722,7 @@ Le savoir du projet qui semble s’appliquer à ta tâche est plus bas ; les dé
 Ne sollicite l’humain (zyvro_ask_human) que si une décision lui revient vraiment ; sinon décide et avance.
 {touches}
 La carte du projet, plus bas, dit où vivent les choses : pars d’elle plutôt que de réexplorer. Si ton travail la rend fausse ou incomplète (module ajouté ou déplacé, fichier clé, commande, convention), réécris-la avec zyvro_project_map_update avant de passer en review.
-Quand le travail est fait et vérifié : committe sur ta branche avec un message clair, puis passe la tâche en review avec zyvro_task_update et une activité qui résume le résultat. Si tu ne peux pas aboutir, signale flag failed avec une activité qui dit pourquoi.
+Quand le travail est fait et vérifié : committe sur ta branche avec un message clair (une seule commande, accordée d’office : git commit -m \"titre\" -m \"détail\", ou -F avec un fichier écrit dans ton dossier ; pas de script qui l’enrobe, il te serait refusé ou demandé à l’humain), puis passe la tâche en review avec zyvro_task_update et une activité qui résume le résultat. Si tu ne peux pas aboutir, signale flag failed avec une activité qui dit pourquoi.
 
 {knowledge}
 
