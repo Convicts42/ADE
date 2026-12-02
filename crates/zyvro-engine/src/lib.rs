@@ -11,6 +11,7 @@ pub mod git;
 mod job;
 pub mod log;
 pub mod mcp;
+pub mod memory;
 pub mod orchestrator;
 
 pub use engine::{Changes, Engine, git_branch};

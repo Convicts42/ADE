@@ -106,6 +106,9 @@ pub struct PolicySet {
     /// Débuts de commandes que les sessions lancent sans demander ; remplace la liste.
     #[serde(default)]
     pub allowed_commands: Option<Vec<String>>,
+    /// Sessions Claude Code en même temps, au plus (de 1 à 6).
+    #[serde(default)]
+    pub max_sessions: Option<u8>,
 }
 
 /// Une tâche proposée dans un plan.
@@ -804,6 +807,9 @@ fn policy_set(state: &ProjectState, actor: &Actor, input: PolicySet) -> Result<O
     }
     if let Some(commands) = input.allowed_commands {
         policy.allowed_commands = commands;
+    }
+    if let Some(n) = input.max_sessions {
+        policy.max_sessions = n;
     }
     let policy = policy.normalized();
     require(policy != state.policy, "ces réglages sont déjà en place")?;

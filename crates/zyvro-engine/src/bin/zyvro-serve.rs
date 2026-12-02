@@ -23,9 +23,9 @@ fn main() -> std::io::Result<()> {
     println!("agent    {}", server.grant(Actor::Agent("essai".into())));
     println!("humain   {}", server.grant(Actor::Human));
     let _orchestrator = agents.then(|| {
-        let config = AgentsConfig::default();
-        println!("agents   {} session(s) au plus", config.max_sessions);
-        Orchestrator::start(engine.clone(), &server, config)
+        let orchestrator = Orchestrator::start(engine.clone(), &server, AgentsConfig::default());
+        println!("agents   {} session(s) au plus", orchestrator.max_sessions());
+        orchestrator
     });
     println!("(Ctrl+C pour arrêter)");
 

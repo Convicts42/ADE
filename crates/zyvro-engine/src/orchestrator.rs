@@ -38,6 +38,7 @@ use zyvro_core::{Actor, ProjectState};
 use crate::checks::{self as check_runner, CHECK_TIMEOUT};
 use crate::engine::{DATA_DIR, Engine, local_offset_minutes, now_ms};
 use crate::git::{self, MergeOutcome};
+use crate::memory;
 use crate::mcp::{McpAccess, McpServer};
 
 /// Réglages du lancement des agents.
@@ -45,8 +46,9 @@ use crate::mcp::{McpAccess, McpServer};
 pub struct AgentsConfig {
     pub codex: String,
     pub claude: String,
-    /// Sessions Claude Code simultanées au plus.
-    pub max_sessions: usize,
+    /// Sessions Claude Code simultanées au plus, imposées par
+    /// `ZYVRO_MAX_SESSIONS` ; sinon le réglage du projet.
+    pub max_sessions: Option<usize>,
     /// Modèle des sessions (alias Claude Code : « sonnet », « opus »…).
     pub session_model: String,
     /// Lancer des agents ; `ZYVRO_AGENTS=off` les coupe au démarrage.
@@ -55,21 +57,21 @@ pub struct AgentsConfig {
     pub cross_review: bool,
     /// Une commande de vérification au plus (`ZYVRO_CHECK_TIMEOUT`, en minutes).
     pub check_timeout: std::time::Duration,
-    /// Emplacements de travail gardés d'une tâche à l'autre, avec leurs builds
-    /// (`ZYVRO_SLOTS` ; une de plus que de sessions, pour qu'une tâche en revue
-    /// n'empêche pas la suivante de partir).
-    pub slots: usize,
+    /// Emplacements de travail gardés d'une tâche à l'autre, avec leurs builds,
+    /// imposés par `ZYVRO_SLOTS` ; sinon un de plus que de sessions, pour
+    /// qu'une tâche en revue n'empêche pas la suivante de partir.
+    pub slots: Option<usize>,
 }
 
 impl Default for AgentsConfig {
     fn default() -> Self {
         let env = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
-        let max_sessions = env("ZYVRO_MAX_SESSIONS").and_then(|v| v.parse().ok()).unwrap_or(2);
+        let max_sessions = env("ZYVRO_MAX_SESSIONS").and_then(|v| v.parse().ok());
         Self {
             codex: env("ZYVRO_CODEX").unwrap_or_else(|| "codex".into()),
             claude: env("ZYVRO_CLAUDE").unwrap_or_else(|| "claude".into()),
             max_sessions,
-            slots: env("ZYVRO_SLOTS").and_then(|v| v.parse().ok()).filter(|n: &usize| *n > 0).unwrap_or(max_sessions + 1),
+            slots: env("ZYVRO_SLOTS").and_then(|v| v.parse().ok()).filter(|n: &usize| *n > 0),
             session_model: env("ZYVRO_SESSION_MODEL").unwrap_or_else(|| "sonnet".into()),
             enabled: env("ZYVRO_AGENTS").is_none_or(|v| v != "off"),
             cross_review: env("ZYVRO_REVIEW").is_none_or(|v| v != "off"),
@@ -223,8 +225,22 @@ impl Orchestrator {
         if inner.book().paused {
             return say("agents suspendus", "les agents sont suspendus (palette : « Suspendre ou reprendre les agents »).".to_owned(), false);
         }
-        if inner.config.max_sessions == 0 {
+        if inner.max_sessions() == 0 {
             return say("aucune session permise", "aucune session n’est permise (ZYVRO_MAX_SESSIONS=0).".to_owned(), false);
+        }
+        // Pas de quoi faire tourner une session de plus et ses compilations.
+        if inner.book().sessions.is_empty()
+            && let Some(mb) = memory::available_mb().filter(|mb| memory::sessions_room(Some(*mb)) == 0)
+        {
+            return say(
+                &format!("mémoire : {} libres", memory::format_mb(mb)),
+                format!(
+                    "il ne reste que {} de mémoire libre, et une session demande environ {} avec ses compilations. Elles partiront quand de la mémoire se libérera (ferme ce qui n’est pas utile).",
+                    memory::format_mb(mb),
+                    memory::format_mb(memory::SESSION_NEEDS_MB)
+                ),
+                false,
+            );
         }
         let now = now_ms();
         let (gate, limit, pause_at) = inner.engine.read(|s| {
@@ -287,6 +303,16 @@ impl Orchestrator {
 
     pub fn config(&self) -> &AgentsConfig {
         &self.inner.config
+    }
+
+    /// Sessions en même temps, au plus (environnement, sinon réglage du projet).
+    pub fn max_sessions(&self) -> usize {
+        self.inner.max_sessions()
+    }
+
+    /// Emplacements de travail gardés.
+    pub fn slots(&self) -> usize {
+        self.inner.slots()
     }
 
     /// Les sessions exigent un dépôt Git : chacune travaille dans son worktree.
@@ -381,7 +407,17 @@ impl Inner {
         }
         let alive = self.engine.read(alive_tasks);
         let held = git::slots(&root).into_iter().filter(|(_, _, t)| t.is_some_and(|t| alive.contains(&t))).count();
-        held < self.config.slots
+        held < self.slots()
+    }
+
+    /// Sessions en même temps, au plus : imposé par l'environnement, sinon le réglage.
+    fn max_sessions(&self) -> usize {
+        self.config.max_sessions.unwrap_or_else(|| usize::from(self.engine.read(|s| s.policy.max_sessions)))
+    }
+
+    /// Emplacements de travail gardés : imposés, sinon un de plus que de sessions.
+    fn slots(&self) -> usize {
+        self.config.slots.unwrap_or_else(|| self.max_sessions() + 1)
     }
 
     /// Fait suivre la branche de Zyvro à celle du projet, sous le verrou des
@@ -552,7 +588,7 @@ impl Inner {
     /// s'installe. Une erreur dit pourquoi ; « aucun » si tout est pris.
     async fn workdir(&self, task: TaskId) -> Result<PathBuf, String> {
         let alive = self.engine.read(alive_tasks);
-        let (root, slots) = (self.engine.root().to_path_buf(), self.config.slots);
+        let (root, slots) = (self.engine.root().to_path_buf(), self.slots());
         exclude_data_dir(&root).await;
         tokio::task::spawn_blocking(move || git::take_slot(&root, task, slots, &|t| alive.contains(&t)))
             .await
@@ -1629,9 +1665,11 @@ impl Inner {
     }
 
     fn maybe_start_sessions(self: &Arc<Self>) {
+        // Le réglage, et pas plus que la mémoire libre ne le permet.
+        let (max, room) = (self.max_sessions(), memory::sessions_room(memory::available_mb()));
         let candidates: Vec<Task> = {
             let book = self.book();
-            let free = self.config.max_sessions.saturating_sub(book.sessions.len());
+            let free = max.saturating_sub(book.sessions.len()).min(room);
             if free == 0 {
                 return;
             }
@@ -1645,7 +1683,8 @@ impl Inner {
             let alive = self.engine.read(alive_tasks);
             let holding: HashSet<TaskId> = git::slots(&root).into_iter().filter_map(|(_, _, t)| t).filter(|t| alive.contains(t)).collect();
             let has_own = |t: TaskId| git::worktree_dir(&root, t).join(".git").exists();
-            self.engine.read(|s| pick_sessions(s, ready, &holding, &has_own, self.config.slots, free))
+            let slots = self.slots();
+            self.engine.read(|s| pick_sessions(s, ready, &holding, &has_own, slots, free))
         };
         if candidates.is_empty() || !self.claude_allows_sessions() {
             return;

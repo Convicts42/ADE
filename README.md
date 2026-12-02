@@ -372,10 +372,17 @@ Mesuré fin novembre 2026 (build release, arbre de processus complet) :
 | Une session Claude Code, au repos              | 1         | 220 Mo             | 470 Mo         |
 | Codex CLI (`codex exec`), au repos             | 1         | 33 Mo              | 16 Mo          |
 
+Au travail (I-3 sur kage, 2 décembre, arbre de processus de Zyvro) : Zyvro 15 Mo, une session
+Claude 230 à 300 Mo ; le pic, 3 Go, vient des compilations qu'elle lance (17 `rustc` et
+l'éditeur de liens, 2,4 Go à eux seuls).
+
 La RAM se joue donc sur les sessions. Ce qui la tient :
 
 - un agent n'existe que le temps de son travail ; le manager s'arrête à la fin de chaque tour ;
-- les sessions simultanées sont plafonnées (2 par défaut) ;
+- les sessions simultanées sont plafonnées (2 par défaut, de 1 à 6 dans les Réglages), et une
+  session de plus ne part que s'il reste environ 2,5 Go de mémoire libre pour elle et ses
+  compilations ; sinon elle attend, et si aucune ne peut partir le fil dit pourquoi
+  (« mémoire : 1,4 Go libres ») ;
 - chaque agent est rattaché à un Job Object Windows : il meurt avec Zyvro, même en cas d'arrêt
   brutal, avec ses propres sous-processus ; aucune session ne reste orpheline ;
 - les sessions n'ont que le serveur MCP de Zyvro (`--strict-mcp-config`).
@@ -445,7 +452,8 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
   tâches les plus coûteuses, derniers lancements. La barre d'état résume la limite la plus tendue
   de Claude et de Codex, et les jetons du jour.
 - **Les Réglages** commencent par « Ce que Zyvro fait seul » : fusion des tâches vertes (oui, ou
-  relire chaque tâche), pause des agents (80, 90, 95 % ou à la limite), commandes autorisées (un
+  relire chaque tâche), sessions en même temps (1 à 6, 2 par défaut ; `ZYVRO_MAX_SESSIONS`
+  l'impose), pause des agents (80, 90, 95 % ou à la limite), commandes autorisées (un
   clic en retire une). Puis le projet, la façon dont les agents sont lancés, et les vérifications
   du projet (un champ par commande ; « Proposer d'après le dépôt » remplit les champs sans
   enregistrer). Pendant la saisie, les raccourcis à lettres se taisent.
@@ -465,9 +473,7 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
 
 ## Prochaines étapes
 
-1. Régler le plafond de sessions d'après la mesure au travail (I-3 sur kage : 230 à 300 Mo par
-   session Claude, 15 Mo pour Zyvro ; le pic, 3 Go, vient de rustc pendant les vérifications).
-2. Un instantané de l'état quand le journal deviendra vraiment gros : à deux ans de travail
+1. Un instantané de l'état quand le journal deviendra vraiment gros : à deux ans de travail
    intensif l'ouverture prend 0,46 s, elle en prendrait environ 2,5 à dix ans.
-3. Lire depuis le journal sur disque le fil complet d'une intention archivée, et les chapitres
+2. Lire depuis le journal sur disque le fil complet d'une intention archivée, et les chapitres
    au-delà des 2 000 gardés, pour qui veut remonter très loin.

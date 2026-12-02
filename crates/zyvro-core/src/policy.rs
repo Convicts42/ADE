@@ -24,6 +24,19 @@ pub struct Policy {
     /// Débuts de commandes que les sessions lancent sans demander (« cargo clippy »).
     #[serde(default)]
     pub allowed_commands: Vec<String>,
+    /// Sessions Claude Code en même temps, au plus ; Zyvro en lance moins si la
+    /// mémoire libre ne suffit pas.
+    #[serde(default = "max_sessions")]
+    pub max_sessions: u8,
+}
+
+/// Sessions en parallèle par défaut.
+pub const DEFAULT_MAX_SESSIONS: u8 = 2;
+/// Au plus : chacune pèse 230 à 300 Mo, et ses compilations jusqu'à 2 Go.
+pub const MAX_SESSIONS: u8 = 6;
+
+fn max_sessions() -> u8 {
+    DEFAULT_MAX_SESSIONS
 }
 
 fn yes() -> bool {
@@ -36,7 +49,7 @@ fn pause_at() -> u8 {
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new() }
+        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS }
     }
 }
 
@@ -44,6 +57,7 @@ impl Policy {
     /// Seuil borné, commandes nettoyées et sans doublon.
     pub fn normalized(mut self) -> Self {
         self.pause_at = self.pause_at.clamp(MIN_PAUSE_AT, 100);
+        self.max_sessions = self.max_sessions.clamp(1, MAX_SESSIONS);
         let mut seen = Vec::new();
         for command in self.allowed_commands {
             let command = command.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -102,8 +116,13 @@ mod tests {
 
     #[test]
     fn the_policy_is_bounded_and_deduplicated() {
-        let policy = Policy { auto_merge: true, pause_at: 10, allowed_commands: vec!["cargo  clippy".into(), "cargo clippy".into(), " ".into()] }.normalized();
+        let policy = Policy { auto_merge: true, pause_at: 10, allowed_commands: vec!["cargo  clippy".into(), "cargo clippy".into(), " ".into()], max_sessions: 40 }.normalized();
         assert_eq!(policy.pause_at, 50);
+        assert_eq!(policy.max_sessions, MAX_SESSIONS);
+        assert_eq!(Policy { max_sessions: 0, ..Policy::default() }.normalized().max_sessions, 1, "au moins une");
+        // Un journal d'avant ce réglage : la valeur par défaut.
+        let old: Policy = serde_json::from_str(r#"{"auto_merge":true,"pause_at":95,"allowed_commands":[]}"#).unwrap();
+        assert_eq!(old.max_sessions, DEFAULT_MAX_SESSIONS);
         assert_eq!(policy.allowed_commands, vec!["cargo clippy".to_owned()]);
         assert_eq!(policy.allowing("rg").allowed_commands.len(), 2);
     }

@@ -34,7 +34,9 @@ impl Workspace {
             ("Serveur MCP", self.mcp.url()),
         ];
         let sessions = if self.agents.sessions_possible() {
-            format!("{} au plus en même temps · modèle {}", config.max_sessions, config.session_model)
+            let imposed = if config.max_sessions.is_some() { " (ZYVRO_MAX_SESSIONS)" } else { "" };
+            let free = zyvro_engine::memory::available_mb().map_or_else(String::new, |mb| format!(" · {} de mémoire libre", zyvro_engine::memory::format_mb(mb)));
+            format!("{} au plus en même temps{imposed}{free} · modèle {}", self.agents.max_sessions(), config.session_model)
         } else {
             "désactivées : ce dossier n’est pas un dépôt Git (chaque session travaille dans son worktree)".to_owned()
         };
@@ -46,7 +48,7 @@ impl Workspace {
                 "Emplacements",
                 format!(
                     "{} worktrees gardés d’une tâche à l’autre avec leurs builds (.zyvro\\worktrees\\slot-1…) : seul ce qui change est recompilé · ZYVRO_SLOTS",
-                    config.slots
+                    self.agents.slots()
                 ),
             ),
             (
@@ -115,6 +117,11 @@ impl Workspace {
             choice(format!("policy-pause-{p}"), if p == 100 { "à la limite".to_owned() } else { format!("{p} %") }, policy.pause_at == p)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "pause_at": p }), cx)))
         }));
+        let imposed = self.agents.config().max_sessions;
+        let sessions = div().flex().gap(u(6.)).children((1..=zyvro_core::policy::MAX_SESSIONS).map(|n| {
+            choice(format!("policy-sessions-{n}"), n.to_string(), imposed.is_none() && policy.max_sessions == n)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "max_sessions": n }), cx)))
+        }));
         let commands = policy.allowed_commands.clone();
         let allowed = if commands.is_empty() {
             div()
@@ -182,6 +189,17 @@ impl Workspace {
                         "Fusionner les tâches vertes",
                         "vérifications passées et relecture de Codex approuvée",
                         merge.into_any_element(),
+                    ))
+                    .child(row(
+                        "Sessions en même temps",
+                        &match imposed {
+                            Some(n) => format!("imposé à {n} par ZYVRO_MAX_SESSIONS"),
+                            None => format!(
+                                "au plus ; moins si la mémoire libre manque (environ {} par session et ses compilations)",
+                                zyvro_engine::memory::format_mb(zyvro_engine::memory::SESSION_NEEDS_MB)
+                            ),
+                        },
+                        sessions.into_any_element(),
                     ))
                     .child(row(
                         "Mettre les agents en pause",
