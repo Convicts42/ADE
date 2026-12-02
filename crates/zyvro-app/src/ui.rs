@@ -1095,6 +1095,53 @@ pub fn hsla(c: Rgba) -> Hsla {
     Hsla::from(c)
 }
 
+// ---------------------------------------------------------------------------
+// Sections repliables et cartes teintées cliquables (revue, avancement)
+// ---------------------------------------------------------------------------
+
+/// Chevron d'une section repliable : vers la droite fermée, vers le bas ouverte.
+/// S'éclaire quand son conteneur `.group(HOVER)` est survolé.
+pub fn chevron(open: bool) -> Svg {
+    icon_hover(if open { IconName::ChevronDown } else { IconName::ChevronRight }, 14., theme::text_tertiary(), theme::text_primary())
+}
+
+/// En-tête cliquable d'une section repliable : chevron puis titre. L'appelant
+/// ajoute à droite ce qui résume la section fermée, et attache le clic.
+pub fn disclosure(id: impl Into<ElementId>, title: impl Into<SharedString>, open: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(u(sp::S3))
+        .min_h(u(size::ROW_TALL))
+        .px(u(sp::S6))
+        .rounded(u(radius::LG))
+        .cursor_pointer()
+        .group(HOVER)
+        .hover(|s| s.bg(theme::bg_hover()))
+        .active(|s| s.bg(theme::bg_active()))
+        .child(chevron(open))
+        .child(div().flex_none().text_size(u(text::CONTROL)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text_primary()).child(title.into()))
+}
+
+/// Carte cliquable bordée d'une teinte d'état (tâche en cours, en échec,
+/// qui t'attend) ; la sélection garde la même allure que [`card_interactive`].
+pub fn card_interactive_tone(id: impl Into<ElementId>, selected: bool, tone: Option<Tone>) -> Stateful<Div> {
+    let border = tone.map_or(theme::border_subtle(), Tone::border);
+    let hover_border = tone.map_or(theme::border_default(), Tone::border);
+    div()
+        .id(id)
+        .bg(theme::bg_raised())
+        .border_1()
+        .border_color(if selected { theme::focus_ring() } else { border })
+        .rounded(u(radius::LG))
+        .cursor_pointer()
+        .when(selected, |d| d.bg(theme::bg_selected()))
+        .when(!selected, |d| d.hover(move |s| s.bg(theme::bg_hover()).border_color(hover_border)))
+        .active(|s| s.bg(theme::bg_active()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
