@@ -645,11 +645,16 @@ pub fn scroll_y(id: impl Into<ElementId>, handle: &ScrollHandle, content: Statef
 /// Fait pulser un élément (opacité 0,4 ↔ 1), sans redessiner plus de 24 fois
 /// par seconde ; immobile si le système demande de réduire les animations.
 pub fn pulse<E: IntoElement + Styled + 'static>(id: impl Into<ElementId>, el: E) -> impl IntoElement {
+    // « Réduire les animations » (Réglages) : l'élément reste net et immobile.
+    if reduce_motion() {
+        return el.into_any_element();
+    }
     el.with_animation(
         id,
         Animation::new(Duration::from_millis(1600)).repeat().with_easing(pulsating_between(0.35, 1.0)).with_max_fps(24.),
         |el, t| el.opacity(t),
     )
+    .into_any_element()
 }
 
 /// Apparition douce (fondu de 0 à 1) d'un calque : palette, menu, toast.
@@ -1488,6 +1493,109 @@ pub fn turn_button(id: impl Into<ElementId>, label_text: impl Into<SharedString>
                 .child(label_text.into()),
         )
         .when_some(key, |d, k| d.child(kbd_in_button(k, on_solid)))
+}
+
+// ---------------------------------------------------------------------------
+// Écrans Atelier (chantier D) : copier d'un clic, animations réduites
+// ---------------------------------------------------------------------------
+
+static REDUCE_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Les animations continues (pulsations) sont coupées : réglage de l'Apparence.
+pub fn reduce_motion() -> bool {
+    REDUCE_MOTION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_reduce_motion(on: bool) {
+    REDUCE_MOTION.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Groupe de survol d'un texte copiable : distinct de [`HOVER`], car il vit
+/// souvent dans une carte cliquable qui a déjà le sien.
+pub const COPY_HOVER: &str = "zyvro-copy";
+/// Combien de temps « Copié » reste affiché.
+const COPIED_FOR: Duration = Duration::from_millis(1400);
+/// La dernière valeur copiée, et quand.
+static COPIED: std::sync::Mutex<Option<(SharedString, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// Cette valeur vient d'être copiée : « Copié » s'affiche à côté.
+fn just_copied(value: &SharedString) -> bool {
+    COPIED.lock().ok().and_then(|c| c.clone()).is_some_and(|(v, at)| &v == value && at.elapsed() < COPIED_FOR)
+}
+
+/// Copie `value` dans le presse-papiers, et redessine à la fin du « Copié ».
+pub fn copy_to_clipboard(value: SharedString, window: &mut Window, cx: &mut App) {
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(value.to_string()));
+    if let Ok(mut c) = COPIED.lock() {
+        *c = Some((value, std::time::Instant::now()));
+    }
+    window.refresh();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(COPIED_FOR + Duration::from_millis(50)).await;
+        cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
+}
+
+/// Un chemin, une commande, un identifiant qui se copie au clic : une petite
+/// icône apparaît au survol, puis « Copié » confirme. Le clic ne remonte pas
+/// à la carte qui le contient.
+pub fn copyable(id: impl Into<ElementId>, value: impl Into<SharedString>, content: impl IntoElement) -> Stateful<Div> {
+    let value: SharedString = value.into();
+    let done = just_copied(&value);
+    let tip = if value.chars().count() > 60 { "Copier".to_owned() } else { format!("Copier « {value} »") };
+    // L'icône et « Copié » flottent à droite du texte : ils ne lui prennent
+    // pas de place quand on ne survole pas.
+    let mark = div().absolute().top_0().bottom_0().left(relative(1.)).ml(u(sp::S2)).flex().items_center();
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .cursor_pointer()
+        .group(COPY_HOVER)
+        .when(!done, |d| d.tooltip(tooltip(tip)))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            copy_to_clipboard(value.clone(), window, cx);
+        })
+        .child(div().min_w_0().child(content))
+        .child(if done {
+            mark.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(u(sp::S1))
+                    .px(u(sp::S3))
+                    .py(u(sp::S1))
+                    .rounded(u(radius::SM))
+                    .bg(theme::tooltip_bg())
+                    .shadow(theme::shadow(2))
+                    .whitespace_nowrap()
+                    .text_size(u(text::XS))
+                    .font_weight(FontWeight::MEDIUM)
+                    .line_height(relative(1.))
+                    .text_color(Tone::Success.text())
+                    .child(icon(IconName::Check, 12., Tone::Success.text()))
+                    .child("Copié"),
+            )
+        } else {
+            mark.child(icon(IconName::Copy, 12., theme::transparent()).group_hover(COPY_HOVER, |s| s.text_color(theme::text_tertiary())))
+        })
+}
+
+/// Un identifiant (« T-12 », « K-3 ») en chasse fixe, qui se copie au clic.
+pub fn copy_id(id_prefix: &str, value: impl Into<SharedString>) -> Stateful<Div> {
+    let value: SharedString = value.into();
+    copyable(ElementId::Name(format!("{id_prefix}-{value}").into()), value.clone(), mono(value))
+}
+
+/// Un chemin ou une commande lisible, en chasse fixe, qui se copie au clic.
+pub fn copy_path(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Stateful<Div> {
+    let value: SharedString = value.into();
+    copyable(id, value.clone(), path_text(value))
 }
 
 #[cfg(test)]

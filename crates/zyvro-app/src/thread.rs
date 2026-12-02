@@ -19,12 +19,12 @@ use zyvro_core::tools;
 use zyvro_core::work::{Flag, Intent, IntentStatus, Lane, Message, Stage, Task};
 use zyvro_core::{Actor, IconName};
 use zyvro_engine::engine::now_ms;
-use zyvro_engine::{AgentInfo, AgentKind, git};
+use zyvro_engine::{AgentInfo, AgentKind};
 
 use crate::actions as act;
 use crate::decisions::{EVENT_TEXT_INDENT, event_icon, event_line, resolved_line, resolver};
 use crate::markdown;
-use crate::screens::{empty_state, mono, section_title};
+use crate::screens::{empty_state, mono};
 use crate::theme::{self, Identity, Tone, leading, radius, size, sp, text, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::{View, Workspace};
@@ -1314,119 +1314,6 @@ impl Workspace {
             .child(actions)
             .into_any_element()
     }
-
-    pub(crate) fn render_atelier(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let now = now_ms();
-        let (open, history) = self.engine.read(|s| {
-            let open: Vec<Decision> = s.open_decisions().filter(|d| s.intent_of(d).is_none()).cloned().collect();
-            let mut history: Vec<(u64, AnyElementSource)> = s.notices.iter().map(|n| (n.at, AnyElementSource::Notice(n.text.clone()))).collect();
-            history.extend(
-                s.decisions
-                    .values()
-                    .filter(|d| !d.is_open() && s.intent_of(d).is_none())
-                    .map(|d| (d.resolution.as_ref().map_or(d.created_at, |r| r.at), AnyElementSource::Decision(Box::new(d.clone())))),
-            );
-            history.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-            history.truncate(40);
-            (open, history)
-        });
-        let first = open.first().map(|d| d.id);
-        // Le bandeau « agents suspendus » est rendu par `render_now`.
-        let now_sections = self.render_now(cx);
-        let branch = self.snapshot.branch.clone().unwrap_or_else(|| "Ta branche".to_owned());
-        let (follow_text, follow_tone, follow_button) = match self.agents.main_follow() {
-            None | Some(git::Follow::UpToDate) | Some(git::Follow::Advanced(_)) => {
-                (format!("{branch} a tout le travail de Zyvro."), Some(Tone::Success), false)
-            }
-            Some(git::Follow::Dirty(n)) => (
-                format!("{} de Zyvro attendent : ton dossier a des modifications non commitées. {branch} suivra dès qu’il sera propre.", ui::plural(n as usize, "commit")),
-                Some(Tone::Attention),
-                true,
-            ),
-            Some(git::Follow::Diverged(_)) => (
-                format!("Tu as commité sur {branch} : Zyvro intègre ton travail à sa branche, puis {branch} la suit."),
-                None,
-                true,
-            ),
-            Some(git::Follow::Detached) => (
-                "Ton dossier n’est sur aucune de tes branches : la branche de Zyvro attend que tu reviennes sur la tienne.".to_owned(),
-                Some(Tone::Attention),
-                false,
-            ),
-            Some(git::Follow::Failed(e)) => (format!("{branch} n’a pas pu suivre la branche de Zyvro : {e}"), Some(Tone::Danger), true),
-        };
-        let follow_card = ui::card()
-            .flex()
-            .items_center()
-            .gap(u(sp::S5))
-            .px(u(sp::S7))
-            .py(u(sp::S5))
-            .child(ui::dot(follow_tone, true))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(u(text::SM))
-                    .line_height(relative(leading::NORMAL))
-                    .child(follow_text)
-                    .child(
-                        div()
-                            .text_size(u(text::XS))
-                            .text_color(theme::text_tertiary())
-                            .child("Zyvro fusionne et vérifie sur sa branche zyvro/integration, dans son propre dossier ; la tienne suit quand ton dossier est propre."),
-                    ),
-            )
-            .when(follow_button, |c| {
-                c.child(
-                    ui::button("follow-now", "Suivre maintenant", ButtonKind::Secondary, None, true)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.agents.follow_now();
-                            this.notify("Branche du projet", "Zyvro essaie de la faire suivre maintenant.", cx);
-                        })),
-                )
-            });
-
-        div()
-            .flex()
-            .flex_col()
-            .gap(u(sp::S9))
-            .when(!open.is_empty(), |page| {
-                page.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(u(sp::S6))
-                        .child(section_title("Ce qui t’attend ici", Some(open.len())))
-                        .children(open.iter().map(|d| self.decision_card(d, None, first == Some(d.id), now, cx))),
-                )
-            })
-            .children(now_sections)
-            .child(div().flex().flex_col().gap(u(sp::S5)).child(section_title("Ta branche", None)).child(follow_card))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(u(sp::S2))
-                    .child(div().pb(u(sp::S3)).child(section_title("Ce que Zyvro a fait", None)))
-                    .when(history.is_empty(), |c| {
-                        c.child(div().text_size(u(text::SM)).text_color(theme::text_tertiary()).child("Rien pour l’instant : ce que Zyvro décide seul (vérifications adoptées, pause d’un abonnement…) s’inscrit ici."))
-                    })
-                    .children(history.into_iter().map(|(at, source)| match source {
-                        AnyElementSource::Notice(text) => {
-                            event_line(event_icon(IconName::Info, theme::text_tertiary()), div().text_color(theme::text_secondary()).child(format!("{text} · {}", ui::ago(at, now))))
-                                .into_any_element()
-                        }
-                        AnyElementSource::Decision(d) => resolved_line(&d, now),
-                    })),
-            )
-            .into_any_element()
-    }
-}
-
-/// Une entrée de l'historique de « Maintenant », avant d'être dessinée.
-enum AnyElementSource {
-    Notice(String),
-    Decision(Box<Decision>),
 }
 
 /// Un bandeau et ses boutons : à droite, ou dessous quand le fil est étroit.
