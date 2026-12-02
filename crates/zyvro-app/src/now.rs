@@ -594,8 +594,9 @@ fn agent_mark(who: Identity, name: IconName) -> Div {
 }
 
 /// Qui c'est, en clair, et sa marque.
-fn agent_identity(kind: AgentKind) -> (&'static str, Identity, IconName) {
+fn agent_identity(kind: AgentKind, provider: Provider) -> (&'static str, Identity, IconName) {
     match kind {
+        AgentKind::Manager if provider == Provider::Claude => ("Manager · Claude", Identity::Claude, IconName::Prompt),
         AgentKind::Manager => ("Manager · Codex", Identity::Gpt, IconName::Prompt),
         AgentKind::Session => ("Session Claude", Identity::Claude, IconName::Sparkle),
         AgentKind::Reviewer => ("Relecture Codex", Identity::Gpt, IconName::Eye),
@@ -609,8 +610,8 @@ fn bench_section(live: Vec<(AgentInfo, Option<IntentId>, String)>, now: u64, off
     let aside = match (sessions, others) {
         (0, 0) => None,
         (s, 0) => Some(ui::plural(s, "session")),
-        (0, o) => Some(format!("{} Codex", ui::plural(o, "agent"))),
-        (s, o) => Some(format!("{} · {} Codex", ui::plural(s, "session"), ui::plural(o, "agent"))),
+        (0, o) => Some(ui::plural(o, "agent")),
+        (s, o) => Some(format!("{} · {}", ui::plural(s, "session"), ui::plural(o, "agent"))),
     };
     let body = if live.is_empty() {
         quiet(IconName::Agents, "Personne à l’établi. Une session s’y installe dès qu’une tâche part ; tu la suivras ici en direct.").into_any_element()
@@ -621,7 +622,7 @@ fn bench_section(live: Vec<(AgentInfo, Option<IntentId>, String)>, now: u64, off
 }
 
 fn bench_card(a: AgentInfo, intent: Option<IntentId>, about: String, now: u64, offset: i32, cx: &mut Context<Workspace>) -> AnyElement {
-    let (name, who, glyph) = agent_identity(a.kind);
+    let (name, who, glyph) = agent_identity(a.kind, a.provider);
     let task = a.target.parse::<TaskId>().ok();
     let shown: Vec<_> = a.steps.iter().rev().take(STEPS_SHOWN).cloned().collect::<Vec<_>>().into_iter().rev().collect();
     let last = shown.len().saturating_sub(1);

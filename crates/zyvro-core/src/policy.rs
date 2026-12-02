@@ -5,6 +5,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::cost::Provider;
+
 /// Usage d'un abonnement à partir duquel Zyvro ne lance plus d'agent, par défaut.
 pub const DEFAULT_PAUSE_AT: u8 = 95;
 /// En dessous, un réglage d'usage n'a pas de sens : il bloquerait tout.
@@ -37,6 +39,10 @@ pub struct Policy {
     /// manager partent seuls. Tu valides toujours le résultat à la livraison.
     #[serde(default = "yes")]
     pub chain_plans: bool,
+    /// L'agent qui tient le rôle de manager : Codex (forfait ChatGPT) ou
+    /// Claude Code (abonnement Claude, le même que les sessions).
+    #[serde(default = "manager")]
+    pub manager: Provider,
 }
 
 /// Sessions en parallèle par défaut.
@@ -52,13 +58,17 @@ fn yes() -> bool {
     true
 }
 
+fn manager() -> Provider {
+    Provider::Codex
+}
+
 fn pause_at() -> u8 {
     DEFAULT_PAUSE_AT
 }
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true }
+        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true, manager: Provider::Codex }
     }
 }
 
@@ -273,7 +283,7 @@ mod tests {
 
     #[test]
     fn the_policy_is_bounded_and_deduplicated() {
-        let policy = Policy { auto_merge: true, pause_at: 10, allowed_commands: vec!["cargo  clippy".into(), "cargo clippy".into(), " ".into()], max_sessions: 40, autonomous: true, chain_plans: true }.normalized();
+        let policy = Policy { auto_merge: true, pause_at: 10, allowed_commands: vec!["cargo  clippy".into(), "cargo clippy".into(), " ".into()], max_sessions: 40, ..Policy::default() }.normalized();
         assert_eq!(policy.pause_at, 50);
         assert_eq!(policy.max_sessions, MAX_SESSIONS);
         assert_eq!(Policy { max_sessions: 0, ..Policy::default() }.normalized().max_sessions, 1, "au moins une");

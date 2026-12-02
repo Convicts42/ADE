@@ -114,6 +114,7 @@ fn demo_agents(s: &ProjectState, now: u64) -> Vec<AgentInfo> {
         steps.drain(..keep);
         out.push(AgentInfo {
             kind: AgentKind::Session,
+            provider: zyvro_core::cost::Provider::Claude,
             name: "démo-session".into(),
             target: t.id.to_string(),
             title: t.title.clone(),
@@ -125,6 +126,7 @@ fn demo_agents(s: &ProjectState, now: u64) -> Vec<AgentInfo> {
     if let Some(t) = s.tasks.values().find(|t| t.stage == Stage::Review) {
         out.push(AgentInfo {
             kind: AgentKind::Reviewer,
+            provider: zyvro_core::cost::Provider::Codex,
             name: "démo-relecture".into(),
             target: t.id.to_string(),
             title: t.title.clone(),
@@ -1188,7 +1190,7 @@ mod tests {
     }
 
     fn agent(kind: AgentKind, target: &str) -> AgentInfo {
-        AgentInfo { kind, name: "a".into(), target: target.into(), title: String::new(), started_at: 0, tokens: 0, steps: Vec::new() }
+        AgentInfo { kind, provider: zyvro_core::cost::Provider::Claude, name: "a".into(), target: target.into(), title: String::new(), started_at: 0, tokens: 0, steps: Vec::new() }
     }
 
     #[test]

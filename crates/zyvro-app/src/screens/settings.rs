@@ -6,6 +6,7 @@ use std::path::MAIN_SEPARATOR as SEP;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, FontWeight, SharedString, div, relative};
 use serde_json::{Value, json};
+use zyvro_core::cost::Provider;
 use zyvro_core::policy::Policy;
 use zyvro_core::{Action, Actor, IconName, tools};
 
@@ -125,6 +126,17 @@ impl Workspace {
             ui::segment(SharedString::from(format!("policy-pause-{p}")), if p == 100 { "À la limite".to_owned() } else { format!("{p} %") }, policy.pause_at == p)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "pause_at": p }), cx)))
         }));
+        let manager = ui::segmented([Provider::Codex, Provider::Claude].map(|p| {
+            ui::segment(SharedString::from(format!("policy-manager-{}", p.label())), p.label(), policy.manager == p)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "manager": p }), cx)))
+        }));
+        let manager_hint = match policy.manager {
+            Provider::Codex => "Codex, sur ton forfait ChatGPT : il discute avec toi et découpe le travail. Le changement vaut dès son prochain tour.".to_owned(),
+            Provider::Claude => format!(
+                "Claude Code ({}), sur ton abonnement Claude comme les sessions : il discute avec toi et découpe le travail. Le changement vaut dès son prochain tour.",
+                self.agents.config().manager_model
+            ),
+        };
         let imposed = self.agents.config().max_sessions;
         let sessions = ui::segmented((1..=zyvro_core::policy::MAX_SESSIONS).map(|n| {
             ui::segment(SharedString::from(format!("policy-sessions-{n}")), n.to_string(), imposed.is_none() && policy.max_sessions == n)
@@ -176,6 +188,7 @@ impl Workspace {
             None,
             None,
             rows_card([
+                setting("Manager", Some(manager_hint.into()), manager),
                 setting("Sessions autonomes", Some("Seules les actions à risque te reviennent : publier, installer, sortir de leur dossier.".into()), free),
                 setting("Enchaîner les plans", Some("Tu lances le premier plan d’une intention ; les suivants du manager partent seuls. Tu valides le résultat à la livraison.".into()), chain),
                 setting("Fusionner les tâches vertes", Some("Vérifications passées et relecture de Codex approuvée ; sinon tu relis chaque tâche.".into()), merge),
@@ -324,7 +337,14 @@ impl Workspace {
                     .into_any_element()
             }
         });
-        let env = "ZYVRO_MAX_SESSIONS, ZYVRO_SLOTS, ZYVRO_SESSION_MODEL, ZYVRO_AGENTS=off, ZYVRO_REVIEW=off, ZYVRO_CHECK_TIMEOUT, ZYVRO_CODEX, ZYVRO_CLAUDE";
+        let (manager_text, manager_command) = match self.engine.read(|s| s.policy.manager) {
+            Provider::Codex => ("Codex, en lecture seule ; ses outils Zyvro sont approuvés d’avance.".to_owned(), format!("{} exec", config.codex)),
+            Provider::Claude => (
+                format!("Claude Code, modèle {}, en lecture seule (lire, chercher, Git en lecture) ; ses outils Zyvro sont approuvés d’avance.", config.manager_model),
+                format!("{} -p --model {}", config.claude, config.manager_model),
+            ),
+        };
+        let env = "ZYVRO_MAX_SESSIONS, ZYVRO_SLOTS, ZYVRO_SESSION_MODEL, ZYVRO_MANAGER_MODEL, ZYVRO_AGENTS=off, ZYVRO_REVIEW=off, ZYVRO_CHECK_TIMEOUT, ZYVRO_CODEX, ZYVRO_CLAUDE";
         let rows: Vec<AnyElement> = vec![
             setting("Lancements", Some("Suspendus : ceux qui travaillent finissent, aucun autre ne part.".into()), launches),
             info(
@@ -333,8 +353,8 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap(u(sp::S2))
-                    .child(plain("Codex, en lecture seule ; ses outils Zyvro sont approuvés d’avance."))
-                    .child(ui::copy_path("copy-codex", format!("{} exec", config.codex))),
+                    .child(plain(manager_text))
+                    .child(ui::copy_path("copy-manager", manager_command)),
             ),
             info("Sessions", sessions),
             info(

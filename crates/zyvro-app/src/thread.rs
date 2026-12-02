@@ -1594,13 +1594,14 @@ impl Workspace {
                 .into_any_element()
         } else {
             // Le manager : sa marque, son nom, son texte sans cadre.
+            let provider = self.engine.read(|s| s.policy.manager);
             div()
                 .flex()
                 .flex_col()
                 .gap(u(sp::S3))
                 .px(u(MSG_PAD))
                 .group(group)
-                .child(head(ui::brand_mark(Identity::Gpt, AUTHOR, 12., false).into_any_element(), "Manager", Some("Codex")))
+                .child(head(ui::brand_mark(Identity::of(provider), AUTHOR, 12., false).into_any_element(), "Manager", Some(provider.label())))
                 .child(body.text_color(theme::text_secondary()))
                 .into_any_element()
         }
@@ -1924,7 +1925,7 @@ fn manager_working(m: &AgentInfo, now: u64) -> AnyElement {
         .items_start()
         .gap(u(AUTHOR_GAP))
         .px(u(MSG_PAD))
-        .child(ui::brand_mark(Identity::Gpt, AUTHOR, 12., false))
+        .child(ui::brand_mark(Identity::of(m.provider), AUTHOR, 12., false))
         .child(
             div()
                 .flex()
@@ -1940,7 +1941,7 @@ fn manager_working(m: &AgentInfo, now: u64) -> AnyElement {
                         .h(u(sp::S8))
                         .text_size(u(text::SM))
                         .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text_primary()).child("Manager"))
-                        .child(div().text_color(theme::text_tertiary()).child("· Codex"))
+                        .child(div().text_color(theme::text_tertiary()).child(format!("· {}", m.provider.label())))
                         .child(ui::running_dot("manager-working", true))
                         .child(div().text_color(Tone::Running.text()).child("écrit sa réponse…"))
                         .child(

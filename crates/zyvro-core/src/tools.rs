@@ -127,6 +127,9 @@ pub struct PolicySet {
     /// Une intention déjà lancée : les plans suivants du manager partent seuls.
     #[serde(default)]
     pub chain_plans: Option<bool>,
+    /// L'agent manager : « codex » ou « claude ».
+    #[serde(default)]
+    pub manager: Option<crate::cost::Provider>,
 }
 
 /// Une tâche proposée dans un plan.
@@ -871,6 +874,9 @@ fn policy_set(state: &ProjectState, actor: &Actor, input: PolicySet) -> Result<O
     }
     if let Some(chain) = input.chain_plans {
         policy.chain_plans = chain;
+    }
+    if let Some(manager) = input.manager {
+        policy.manager = manager;
     }
     let policy = policy.normalized();
     require(policy != state.policy, "ces réglages sont déjà en place")?;
@@ -1773,6 +1779,9 @@ mod tests {
         assert!(run(&mut s, Actor::Manager, POLICY_SET, json!({ "auto_merge": false })).is_err());
         run(&mut s, Actor::Human, POLICY_SET, json!({ "auto_merge": false, "pause_at": 99 })).unwrap();
         assert_eq!((s.policy.auto_merge, s.policy.pause_at), (false, 99));
+        assert_eq!(s.policy.manager, crate::cost::Provider::Codex, "Codex reste le manager par défaut");
+        run(&mut s, Actor::Human, POLICY_SET, json!({ "manager": "claude" })).unwrap();
+        assert_eq!(s.policy.manager, crate::cost::Provider::Claude);
     }
 
     #[test]

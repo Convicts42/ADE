@@ -64,7 +64,8 @@ tu tranches ; le reste suit les **réglages du projet** au lieu de te poser des 
 
 1. **Tu écris une intention** (« Nouvelle intention », Ctrl N, ou `zyvro_intent_submit`) : c'est le
    premier message du fil.
-2. **Le manager répond dans le fil** (Codex CLI, sur ton forfait ChatGPT, en lecture seule). Il
+2. **Le manager répond dans le fil** (en lecture seule ; au choix dans les Réglages : Codex CLI sur
+   ton forfait ChatGPT, par défaut, ou Claude Code sur ton abonnement Claude). Il
    reçoit le fil, les tâches de l'intention, la **carte du projet** (voir plus bas) et le savoir qui
    s'applique. S'il lui manque un choix qui te revient, il te pose la question (réponses en un
    clic) et termine son tour : ta réponse rejoint le fil et il reprend. Sinon il **propose un plan**
@@ -416,7 +417,8 @@ La RAM se joue donc sur les sessions. Ce qui la tient :
 ## Réglages
 
 Variables d'environnement : `ZYVRO_MAX_SESSIONS` (2), `ZYVRO_SLOTS` (emplacements de travail,
-une de plus que de sessions), `ZYVRO_SESSION_MODEL` (`sonnet`),
+une de plus que de sessions), `ZYVRO_SESSION_MODEL` (`sonnet`), `ZYVRO_MANAGER_MODEL` (`opus`,
+quand le manager est Claude Code),
 `ZYVRO_AGENTS=off` (aucun lancement au démarrage), `ZYVRO_REVIEW=off` (pas de relecture croisée :
 tu relis seul), `ZYVRO_CHECK_TIMEOUT` (minutes par commande de vérification, 30),
 `ZYVRO_CODEX`, `ZYVRO_CLAUDE` (chemins des CLI). La palette propose aussi « Suspendre ou reprendre les agents ». Sans dépôt Git, les

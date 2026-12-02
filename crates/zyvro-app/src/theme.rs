@@ -278,13 +278,21 @@ pub fn identity_human_fg() -> Rgba { rgb(gray::G12) }
 pub enum Identity {
     /// Claude Code : les sessions (argile).
     Claude,
-    /// Codex (GPT) : le manager et la relecture (jade).
+    /// Codex (GPT) : la relecture, et le manager quand il est choisi (jade).
     Gpt,
     /// Zyvro lui-même : les vérifications, les fusions (bleu d'action).
     Zyvro,
 }
 
 impl Identity {
+    /// L'identité d'un fournisseur d'agents.
+    pub fn of(provider: zyvro_core::cost::Provider) -> Self {
+        match provider {
+            zyvro_core::cost::Provider::Claude => Identity::Claude,
+            zyvro_core::cost::Provider::Codex => Identity::Gpt,
+        }
+    }
+
     pub fn bg(self) -> Rgba {
         match self {
             Identity::Claude => rgb(0x2A1F18),

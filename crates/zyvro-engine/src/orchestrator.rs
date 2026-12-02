@@ -1,8 +1,8 @@
 //! L'orchestrateur : il lance les agents quand il y a du travail.
 //!
-//! - L'humain écrit dans le fil d'une intention → le manager (Codex CLI,
-//!   forfait ChatGPT) lit le fil, répond, et propose un plan
-//!   (`zyvro_plan_commit`) que l'humain lance.
+//! - L'humain écrit dans le fil d'une intention → le manager (Codex CLI ou
+//!   Claude Code, au choix des réglages) lit le fil, répond, et propose un
+//!   plan (`zyvro_plan_commit`) que l'humain lance.
 //! - Une tâche prête, dépendances satisfaites → une session Claude Code dans
 //!   un worktree Git dédié (`zyvro/T-n`), qui rend compte par les outils Zyvro.
 //!
@@ -53,6 +53,8 @@ pub struct AgentsConfig {
     pub max_sessions: Option<usize>,
     /// Modèle des sessions (alias Claude Code : « sonnet », « opus »…).
     pub session_model: String,
+    /// Modèle du manager quand c'est Claude Code qui tient le rôle.
+    pub manager_model: String,
     /// Lancer des agents ; `ZYVRO_AGENTS=off` les coupe au démarrage.
     pub enabled: bool,
     /// Relecture croisée par Codex avant l'humain ; `ZYVRO_REVIEW=off` la coupe.
@@ -75,6 +77,7 @@ impl Default for AgentsConfig {
             max_sessions,
             slots: env("ZYVRO_SLOTS").and_then(|v| v.parse().ok()).filter(|n: &usize| *n > 0),
             session_model: env("ZYVRO_SESSION_MODEL").unwrap_or_else(|| "sonnet".into()),
+            manager_model: env("ZYVRO_MANAGER_MODEL").unwrap_or_else(|| "opus".into()),
             enabled: env("ZYVRO_AGENTS").is_none_or(|v| v != "off"),
             cross_review: env("ZYVRO_REVIEW").is_none_or(|v| v != "off"),
             check_timeout: env("ZYVRO_CHECK_TIMEOUT")
@@ -96,6 +99,8 @@ pub enum AgentKind {
 #[derive(Clone, Debug)]
 pub struct AgentInfo {
     pub kind: AgentKind,
+    /// Le fournisseur qui le fait tourner (Claude Code ou Codex).
+    pub provider: Provider,
     pub name: String,
     /// Intention ou tâche portée (« I-3 », « T-12 »).
     pub target: String,
@@ -1115,10 +1120,10 @@ impl Inner {
             }
             // Avant de te la présenter, le manager fait le bilan : une exploration
             // n'est qu'une étape, et ce qui reste à faire est planifié sans que
-            // tu aies à relancer. Sans Codex disponible, elle est livrée telle quelle.
+            // tu aies à relancer. Sans manager disponible, elle est livrée telle quelle.
             let bilan = self.engine.read(|s| s.intents.get(&intent).filter(|i| needs_bilan(s, i)).map(|i| (i.clone(), bilan_note(s, i))));
             if let Some((intent, note)) = bilan
-                && self.quota(Provider::Codex) == QuotaGate::Open
+                && self.quota(self.manager_provider()) == QuotaGate::Open
             {
                 if self.book().manager.is_none() && !self.book().paused {
                     self.start_manager(intent, Some(note));
@@ -1399,6 +1404,7 @@ impl Inner {
             Running {
                 info: AgentInfo {
                     kind: AgentKind::Reviewer,
+                    provider: Provider::Codex,
                     name: reviewer_name(task.id),
                     target: task.id.to_string(),
                     title: task.title.clone(),
@@ -1767,13 +1773,18 @@ impl Inner {
         }
     }
 
+    /// L'agent qui tient le rôle de manager, d'après les réglages du projet.
+    fn manager_provider(&self) -> Provider {
+        self.engine.read(|s| s.policy.manager)
+    }
+
     fn maybe_start_manager(self: &Arc<Self>) {
         if self.book().manager.is_some() {
             return;
         }
         let Some(intent) = self.engine.read(|s| s.intents.values().find(|i| i.awaits_manager()).cloned()) else { return };
-        // Le manager tourne sur le forfait Codex : même règle que les sessions sur Claude.
-        if self.quota(Provider::Codex) != QuotaGate::Open {
+        // Le manager tourne sur l'abonnement de son fournisseur : même règle que les sessions.
+        if self.quota(self.manager_provider()) != QuotaGate::Open {
             return;
         }
         self.start_manager(intent, None);
@@ -1800,6 +1811,7 @@ impl Inner {
         self.book().manager = Some(Running {
             info: AgentInfo {
                 kind: AgentKind::Manager,
+                provider: self.manager_provider(),
                 name: "Manager".into(),
                 target: intent.id.to_string(),
                 title: intent.title(),
@@ -1853,6 +1865,7 @@ impl Inner {
                 Running {
                     info: AgentInfo {
                         kind: AgentKind::Session,
+                        provider: Provider::Claude,
                         name: name.clone(),
                         target: task.id.to_string(),
                         title: task.title.clone(),
@@ -1920,6 +1933,7 @@ impl Inner {
 
     async fn run_manager(self: Arc<Self>, intent: Intent, note: Option<String>, stop: oneshot::Receiver<()>) {
         let started_at = now_ms();
+        let provider = self.manager_provider();
         let token = self.mcp.grant(Actor::Manager);
         let root = self.engine.root().to_path_buf();
         // Le manager lit le code tel que Zyvro l'a fusionné : le dossier de
@@ -1934,21 +1948,6 @@ impl Inner {
             .await
             .unwrap_or_else(|_| self.engine.root().to_path_buf())
         };
-        let mut cmd = Command::new(&self.config.codex);
-        cmd.args(["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C"])
-            .arg(&at)
-            .arg("-c")
-            .arg(format!("mcp_servers.zyvro.url=\"{}\"", self.mcp.url()))
-            .arg("-c")
-            .arg("mcp_servers.zyvro.bearer_token_env_var=\"ZYVRO_TOKEN\"")
-            .arg("-c")
-            .arg("mcp_servers.zyvro.default_tools_approval_mode=\"approve\"")
-            .arg("-")
-            .env("ZYVRO_TOKEN", &token)
-            .current_dir(&at);
-        if let Some(limit) = git::ceiling(&at) {
-            cmd.env("GIT_CEILING_DIRECTORIES", limit);
-        }
         let log = log_path(&root, &format!("manager-{}", intent.id));
         let map = self.engine.read(|s| s.project_map.clone());
         let about: String = intent.messages.iter().filter(|m| m.from == Actor::Human).map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n");
@@ -1956,31 +1955,101 @@ impl Inner {
         let tasks = self.engine.read(|s| tasks_section(s, &intent));
         let mut prompt = manager_prompt(&intent, &tasks, note.as_deref(), map.as_ref(), &knowledge);
         if !self.git() {
-            prompt.push_str("
-
-");
+            prompt.push_str("\n\n");
             prompt.push_str(NO_GIT_NOTE);
         }
-        let outcome = run_agent(cmd, prompt, &log, stop, |line| {
-            let Ok(event) = serde_json::from_str::<Value>(line) else { return LineEffect::None };
-            match event["type"].as_str() {
-                Some("turn.completed") => LineEffect::Turn(Tokens::from_codex(&event["usage"])),
-                Some("item.completed") if event["item"]["type"] == "agent_message" => {
-                    LineEffect::Message(event["item"]["text"].as_str().unwrap_or("").to_owned())
+        let mcp_file = root.join(DATA_DIR).join("sessions").join(format!("manager-{}.mcp.json", intent.id));
+        let outcome = match provider {
+            Provider::Codex => {
+                let mut cmd = Command::new(&self.config.codex);
+                cmd.args(["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C"])
+                    .arg(&at)
+                    .arg("-c")
+                    .arg(format!("mcp_servers.zyvro.url=\"{}\"", self.mcp.url()))
+                    .arg("-c")
+                    .arg("mcp_servers.zyvro.bearer_token_env_var=\"ZYVRO_TOKEN\"")
+                    .arg("-c")
+                    .arg("mcp_servers.zyvro.default_tools_approval_mode=\"approve\"")
+                    .arg("-")
+                    .env("ZYVRO_TOKEN", &token)
+                    .current_dir(&at);
+                if let Some(limit) = git::ceiling(&at) {
+                    cmd.env("GIT_CEILING_DIRECTORIES", limit);
                 }
-                _ => steps::codex_step(&event).map_or(LineEffect::None, LineEffect::Step),
+                run_agent(cmd, prompt, &log, stop, |line| {
+                    let Ok(event) = serde_json::from_str::<Value>(line) else { return LineEffect::None };
+                    match event["type"].as_str() {
+                        Some("turn.completed") => LineEffect::Turn(Tokens::from_codex(&event["usage"])),
+                        Some("item.completed") if event["item"]["type"] == "agent_message" => {
+                            LineEffect::Message(event["item"]["text"].as_str().unwrap_or("").to_owned())
+                        }
+                        _ => steps::codex_step(&event).map_or(LineEffect::None, LineEffect::Step),
+                    }
+                }, |effect| match effect {
+                    LineEffect::Turn(t) => self.add_tokens(AgentKind::Manager, None, t.billable()),
+                    LineEffect::Step(step) => self.note_steps(AgentKind::Manager, None, vec![step.clone()]),
+                    LineEffect::Message(text) => self.note_steps(AgentKind::Manager, None, steps::said(text).into_iter().collect()),
+                    _ => {}
+                })
+                .await
             }
-        }, |effect| match effect {
-            LineEffect::Turn(t) => self.add_tokens(AgentKind::Manager, None, t.billable()),
-            LineEffect::Step(step) => self.note_steps(AgentKind::Manager, None, vec![step.clone()]),
-            LineEffect::Message(text) => self.note_steps(AgentKind::Manager, None, steps::said(text).into_iter().collect()),
-            _ => {}
-        })
-        .await;
+            Provider::Claude => {
+                // Claude Code en lecture seule : outils de lecture, commandes qui ne
+                // font que lire, et ceux de Zyvro ; tout le reste lui est refusé
+                // (en mode -p, sans outil de permission, rien n'est demandé à l'humain).
+                let mcp_config = json!({
+                    "mcpServers": { "zyvro": { "type": "http", "url": self.mcp.url(), "headers": { "Authorization": format!("Bearer {token}") } } }
+                });
+                let written = async {
+                    tokio::fs::create_dir_all(mcp_file.parent().unwrap_or(&root)).await?;
+                    tokio::fs::write(&mcp_file, mcp_config.to_string()).await
+                }
+                .await;
+                match written {
+                    Err(e) => Outcome { error: Some(format!("la configuration MCP n’a pas pu être écrite : {e}")), ..Outcome::default() },
+                    Ok(()) => {
+                        let mut cmd = Command::new(&self.config.claude);
+                        cmd.args(["-p", "--output-format", "stream-json", "--verbose", "--model"])
+                            .arg(&self.config.manager_model)
+                            .arg("--strict-mcp-config")
+                            .arg("--mcp-config")
+                            .arg(&mcp_file)
+                            .args(["-n", &format!("Zyvro · manager {}", intent.id)])
+                            .arg("--disallowedTools")
+                            .args(MANAGER_DENIED_TOOLS)
+                            .arg("--allowedTools")
+                            .args(manager_allowed_tools())
+                            .current_dir(&at);
+                        if let Some(limit) = git::ceiling(&at) {
+                            cmd.env("GIT_CEILING_DIRECTORIES", limit);
+                        }
+                        let mut meter = UsageMeter::default();
+                        let mut outcome = run_agent(cmd, prompt, &log, stop, claude_effect, |effect| match effect {
+                            LineEffect::Limits(limits) => self.observe_limits(limits),
+                            LineEffect::Usage { message, tokens, steps } => {
+                                self.note_steps(AgentKind::Manager, None, steps.clone());
+                                let t = meter.add(message, *tokens);
+                                if t > 0 {
+                                    self.add_tokens(AgentKind::Manager, None, t);
+                                }
+                            }
+                            _ => {}
+                        })
+                        .await;
+                        // Le résultat final fait foi ; à défaut, ce que le flux a compté.
+                        if outcome.usage.is_none() && meter.total != Tokens::default() {
+                            outcome.usage = Some(meter.total);
+                        }
+                        let _ = tokio::fs::remove_file(&mcp_file).await;
+                        outcome
+                    }
+                }
+            }
+        };
         self.mcp.revoke(&token);
         if outcome.error.is_none() {
             self.record_run(Run {
-                provider: Provider::Codex,
+                provider,
                 role: RunRole::Manager,
                 agent: "Manager".into(),
                 task: None,
@@ -1989,8 +2058,8 @@ impl Inner {
                 started_at,
                 ended_at: now_ms(),
                 tokens: outcome.usage.unwrap_or_default(),
-                cost_cents: None,
-                turns: None,
+                cost_cents: outcome.cost_usd.map(|usd| (usd * 100.0).round() as u64),
+                turns: outcome.turns,
                 outcome: outcome.run_outcome(),
             });
         }
@@ -2025,7 +2094,10 @@ impl Inner {
         }
         self.book().manager = None;
         self.engine.poke();
-        tokio::spawn(self.clone().read_codex_limits());
+        // Claude rapporte ses limites dans son flux ; celles de Codex se relisent.
+        if provider == Provider::Codex {
+            tokio::spawn(self.clone().read_codex_limits());
+        }
     }
 
     // ------------------------------------------------------------ sessions
@@ -2138,35 +2210,7 @@ impl Inner {
         let lane = task.lane;
         let this = self.clone();
         let task_id = task.id;
-        let outcome = run_agent(cmd, prompt, &log, stop, |line| {
-            let Ok(event) = serde_json::from_str::<Value>(line) else { return LineEffect::None };
-            match event["type"].as_str() {
-                Some("system") if event["subtype"] == "init" => LineEffect::Init {
-                    conversation: event["session_id"].as_str().unwrap_or("").to_owned(),
-                    model: event["model"].as_str().map(str::to_owned),
-                },
-                Some("assistant") => {
-                    // Un même message de l'API peut arriver en plusieurs événements
-                    // (un par bloc de contenu) qui répètent son usage : on le
-                    // rattache à son identifiant pour ne le compter qu'une fois.
-                    let message = &event["message"];
-                    LineEffect::Usage {
-                        message: message["id"].as_str().unwrap_or("").to_owned(),
-                        tokens: Tokens::from_claude(&message["usage"]),
-                        steps: steps::claude_steps(message),
-                    }
-                }
-                Some("rate_limit_event") => LineEffect::Limits(UsageLimit::from_claude_event(&event, now_ms())),
-                Some("result") => LineEffect::Result {
-                    error: event["is_error"].as_bool().unwrap_or(false),
-                    cost_usd: event["total_cost_usd"].as_f64(),
-                    text: event["result"].as_str().unwrap_or("").to_owned(),
-                    usage: event.get("usage").filter(|u| u.is_object()).map(Tokens::from_claude),
-                    turns: event["num_turns"].as_u64().map(|n| n as u32),
-                },
-                _ => LineEffect::None,
-            }
-        }, |effect| match effect {
+        let outcome = run_agent(cmd, prompt, &log, stop, claude_effect, |effect| match effect {
             LineEffect::Init { conversation, .. } if !conversation.is_empty() => {
                 let mut book = this.book();
                 book.conversations.insert(task_id, conversation.clone());
@@ -2613,6 +2657,21 @@ const SESSION_ALLOWED_TOOLS: &[&str] = &[
     "PowerShell(git commit:*)",
     "PowerShell(git merge:*)",
 ];
+
+/// Ce que le manager Claude ne peut jamais faire : il ne modifie aucun fichier.
+const MANAGER_DENIED_TOOLS: &[&str] = &["Edit", "MultiEdit", "Write", "NotebookEdit"];
+
+/// Ce que le manager Claude lance sans demander : lire le dépôt et ses
+/// commandes qui ne font que lire, Git en lecture, et les outils de Zyvro.
+fn manager_allowed_tools() -> Vec<String> {
+    let mut tools: Vec<String> = ["mcp__zyvro", "Read", "Grep", "Glob"].iter().map(|t| (*t).to_owned()).collect();
+    for prefix in READ_ONLY_COMMANDS.iter().chain(&["git status", "git diff", "git log"]) {
+        for shell in ["Bash", "PowerShell"] {
+            tools.push(format!("{shell}({prefix}:*)"));
+        }
+    }
+    tools
+}
 
 /// En dessous, le dernier message n'est qu'un « c'est fait » : rien à garder.
 const REPORT_MIN_CHARS: usize = 40;
@@ -3168,6 +3227,37 @@ impl Outcome {
         } else {
             RunOutcome::Done
         }
+    }
+}
+
+/// Ce que dit une ligne du flux de Claude Code (`--output-format stream-json`).
+fn claude_effect(line: &str) -> LineEffect {
+    let Ok(event) = serde_json::from_str::<Value>(line) else { return LineEffect::None };
+    match event["type"].as_str() {
+        Some("system") if event["subtype"] == "init" => LineEffect::Init {
+            conversation: event["session_id"].as_str().unwrap_or("").to_owned(),
+            model: event["model"].as_str().map(str::to_owned),
+        },
+        Some("assistant") => {
+            // Un même message de l'API peut arriver en plusieurs événements
+            // (un par bloc de contenu) qui répètent son usage : on le
+            // rattache à son identifiant pour ne le compter qu'une fois.
+            let message = &event["message"];
+            LineEffect::Usage {
+                message: message["id"].as_str().unwrap_or("").to_owned(),
+                tokens: Tokens::from_claude(&message["usage"]),
+                steps: steps::claude_steps(message),
+            }
+        }
+        Some("rate_limit_event") => LineEffect::Limits(UsageLimit::from_claude_event(&event, now_ms())),
+        Some("result") => LineEffect::Result {
+            error: event["is_error"].as_bool().unwrap_or(false),
+            cost_usd: event["total_cost_usd"].as_f64(),
+            text: event["result"].as_str().unwrap_or("").to_owned(),
+            usage: event.get("usage").filter(|u| u.is_object()).map(Tokens::from_claude),
+            turns: event["num_turns"].as_u64().map(|n| n as u32),
+        },
+        _ => LineEffect::None,
     }
 }
 
@@ -3846,6 +3936,17 @@ Trois lacunes, feuille de route en 2 incréments." }));
         let (verb, target) = action_id("drop", IntentId(2)).split_once('/').map(|(a, b)| (a.to_owned(), b.to_owned())).unwrap();
         assert_eq!(verb, "drop");
         assert_eq!(target.parse::<IntentId>(), Ok(IntentId(2)));
+    }
+
+    #[test]
+    fn a_claude_manager_reads_but_never_writes() {
+        let allowed = manager_allowed_tools();
+        assert!(allowed.iter().any(|t| t == "mcp__zyvro"), "ses outils Zyvro");
+        assert!(allowed.iter().any(|t| t == "Bash(git log:*)") && allowed.iter().any(|t| t == "PowerShell(Get-Content:*)"));
+        for write in MANAGER_DENIED_TOOLS {
+            assert!(!allowed.iter().any(|t| t == write), "{write} lui est refusé");
+        }
+        assert!(!allowed.iter().any(|t| t.contains("git commit") || t.contains("git merge") || t.contains("git add")), "Git en lecture seulement");
     }
 
     #[test]
