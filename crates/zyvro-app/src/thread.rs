@@ -240,6 +240,9 @@ impl Workspace {
             rows.push(working_row(
                 &format!("Le manager lit le fil et prépare sa réponse · {} · {} jetons", ui::ago(m.started_at, now).replace("il y a ", ""), zyvro_core::cost::format_tokens(m.tokens)),
             ));
+            if let Some(step) = m.step() {
+                rows.push(step_row(&step.text));
+            }
         } else if intent.awaits_manager() {
             let why = if self.agents.paused() { "les agents sont suspendus" } else { "il répond dès qu’il est libre, ou quand Codex sort de sa pause" };
             rows.push(working_row(&format!("En attente du manager : {why}")));
@@ -612,7 +615,17 @@ impl Workspace {
                     .child(ui::dot(Some(Tone::Running), true))
                     .child(div().w(u(80.)).flex_none().text_size(u(12.)).font_weight(FontWeight::MEDIUM).child(kind))
                     .child(mono(a.target.clone()))
-                    .child(div().flex_1().min_w_0().truncate().text_size(u(12.)).text_color(theme::text_secondary()).child(a.title.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().text_size(u(12.)).text_color(theme::text_secondary()).child(a.title.clone()))
+                            .when_some(a.step(), |c, step| {
+                                c.child(div().truncate().text_size(u(11.)).text_color(theme::text_tertiary()).child(step.text.clone()))
+                            }),
+                    )
                     .child(
                         div()
                             .flex_none()
@@ -752,6 +765,17 @@ enum AnyElementSource {
     Decision(Box<Decision>),
 }
 
+/// Ce que fait l'agent en ce moment, sous la ligne qui dit qu'il travaille.
+fn step_row(text: &str) -> AnyElement {
+    div()
+        .pl(u(50.))
+        .truncate()
+        .text_size(u(11.5))
+        .text_color(theme::text_secondary())
+        .child(text.to_owned())
+        .into_any_element()
+}
+
 fn working_row(text: &str) -> AnyElement {
     div()
         .flex()
@@ -816,7 +840,11 @@ fn task_row(row: &PlanRow, session: Option<&AgentInfo>, selected: bool, now: u64
     let report = match (task.stage, &row.waits_for) {
         (Stage::Draft, _) => touches,
         (Stage::Ready, Some((other, path))) => Some(format!("{other} modifie aussi {path} : elle partira après sa fusion, pour éviter un conflit")),
-        _ => task.activity.clone().or_else(|| task.summary.clone()).or(touches),
+        // Un agent y travaille : ce qu'il fait en ce moment, lu dans son flux.
+        _ => match session.and_then(|s| s.step()) {
+            Some(step) => Some(format!("{} · {}", step.text, ui::ago(step.at, now))),
+            None => task.activity.clone().or_else(|| task.summary.clone()).or(touches),
+        },
     };
     let id = task.id;
     div()

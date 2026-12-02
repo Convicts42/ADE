@@ -246,6 +246,12 @@ impl Engine {
         if self.read(|s| granted_for_session(s, actor, &request.tool_name)) {
             return Ok(request.reply("session", None));
         }
+        // Sessions autonomes : tout ce qui reste dans leur emplacement de travail
+        // leur est accordé ; l'humain ne voit que les actions à risque, et pourquoi.
+        let risk = self.session_risk(&request);
+        if self.read(|s| s.policy.autonomous) && risk.is_none() {
+            return Ok(request.reply("once", None));
+        }
         // Claude Code ne pose qu'une demande à la fois : une nouvelle demande
         // remplace celles qu'il a abandonnées (elles ne doivent pas traîner).
         let stale: Vec<DecisionId> = self.read(|s| {
@@ -263,7 +269,11 @@ impl Engine {
                 .find(|t| t.agent.as_deref() == Some(agent.as_str()) && t.stage < zyvro_core::work::Stage::Merged)
                 .map(|t| t.id)
         });
-        let asked = self.call(actor, tools::ASK_HUMAN, request.ask(task))?;
+        let mut ask = request.ask(task);
+        if let (Some(why), Some(facts)) = (risk, ask["facts"].as_array_mut()) {
+            facts.push(json!({ "label": "Pourquoi Zyvro te demande", "text": format!("cette action {why}") }));
+        }
+        let asked = self.call(actor, tools::ASK_HUMAN, ask)?;
         let id: DecisionId = asked["decision"]
             .as_str()
             .and_then(|s| s.parse().ok())
@@ -282,6 +292,16 @@ impl Engine {
             // La garde clôt la demande en sortant.
             None => Ok(request.reply("deny", Some("la demande a été abandonnée"))),
         }
+    }
+
+    /// Ce qui rend la demande risquée : ce qui sort des emplacements de travail
+    /// des sessions (et du dossier temporaire), publie, installe ou arrête.
+    fn session_risk(&self, request: &PermissionRequest) -> Option<&'static str> {
+        let inside: Vec<String> = [self.root().join(DATA_DIR).join("worktrees"), std::env::temp_dir()]
+            .iter()
+            .map(|p| zyvro_core::policy::normalize_host_path(&p.to_string_lossy()))
+            .collect();
+        zyvro_core::policy::permission_risk(&request.tool_name, &request.input, &inside)
     }
 
     /// Clôt les demandes encore ouvertes d'une session qui s'arrête.
@@ -475,6 +495,8 @@ mod tests {
     fn permission_requests_wait_for_the_human_and_remember_the_session() {
         let dir = temp_project("perm");
         let engine = Engine::open(&dir).unwrap();
+        // Sessions tenues en laisse : tout passe par l'humain.
+        engine.call(&Actor::Human, tools::POLICY_SET, json!({ "autonomous": false })).unwrap();
         let agent = Actor::Agent("t-1".into());
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let bash = json!({ "tool_name": "Bash", "input": { "command": "cargo build" } });
@@ -514,6 +536,37 @@ mod tests {
             assert_eq!(closed_by_zyvro(2), Some((Actor::System, Some("Remplacée par une demande plus récente de la session.".into()))));
             assert_eq!(closed_by_zyvro(3), Some((Actor::System, Some("La session a abandonné cette demande.".into()))));
         });
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn autonomous_sessions_only_ask_what_is_risky() {
+        let dir = temp_project("autonomous");
+        let engine = Engine::open(&dir).unwrap();
+        let agent = Actor::Agent("t-1".into());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let python = json!({ "tool_name": "Bash", "input": { "command": "cd crates/kage_vfs && python - <<'EOF'
+open('a','w')
+EOF" } });
+        let reply = rt.block_on(engine.permission_request(&agent, python, std::future::pending())).unwrap();
+        assert_eq!(reply["behavior"], json!("allow"));
+        engine.read(|s| assert!(s.decisions.is_empty(), "rien n'est demandé à l'humain"));
+
+        // Publier attend l'humain, qui voit pourquoi.
+        let push = json!({ "tool_name": "Bash", "input": { "command": "git push origin main" } });
+        let reply = rt.block_on(async {
+            let ask = engine.permission_request(&agent, push, std::future::pending());
+            let answer = async {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                engine.read(|s| {
+                    let d = &s.decisions[&DecisionId(1)];
+                    assert!(d.facts.iter().any(|f| f.label == "Pourquoi Zyvro te demande" && f.text.contains("publie")));
+                });
+                engine.call(&Actor::Human, tools::DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "deny" })).unwrap();
+            };
+            tokio::join!(ask, answer).0.unwrap()
+        });
+        assert_eq!(reply["behavior"], json!("deny"));
         std::fs::remove_dir_all(dir).ok();
     }
 

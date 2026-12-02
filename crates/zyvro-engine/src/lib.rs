@@ -13,7 +13,9 @@ pub mod log;
 pub mod mcp;
 pub mod memory;
 pub mod orchestrator;
+pub mod steps;
 
 pub use engine::{Changes, Engine, git_branch};
 pub use mcp::{McpAccess, McpServer};
 pub use orchestrator::{AgentInfo, AgentKind, AgentsConfig, Orchestrator, StartBlocker};
+pub use steps::Step;

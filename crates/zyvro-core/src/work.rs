@@ -365,6 +365,10 @@ pub struct Task {
     /// Le compte rendu de la session, donné quand elle passe la tâche en revue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    /// Le compte rendu complet de la session, son dernier message (un audit,
+    /// une analyse, le détail de ce qu'elle a fait) : relevé par Zyvro.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
     /// Ce que la tâche modifie, selon le plan : dossiers ou fichiers du dépôt.
     /// Deux tâches qui se recouvrent ne travaillent pas en même temps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

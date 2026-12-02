@@ -59,7 +59,11 @@ impl Workspace {
                     "désactivée (ZYVRO_REVIEW=off) : tu relis seul".to_owned()
                 },
             ),
-            ("Permissions", "modifications de fichiers et commits acceptés dans le worktree, plus les commandes autorisées ci-dessus ; le reste te revient dans le fil de l’intention".to_owned()),
+            ("Permissions", if self.engine.read(|s| s.policy.autonomous) {
+                "sessions autonomes : seules les actions à risque te reviennent, dans le fil de l’intention".to_owned()
+            } else {
+                "modifications de fichiers et commits acceptés dans le worktree, plus les commandes autorisées ci-dessus ; le reste te revient dans le fil de l’intention".to_owned()
+            }),
             ("Vérifications", format!("{} min au plus par commande, une tâche à la fois", config.check_timeout.as_secs() / 60)),
             ("Après fusion", self.engine.read(|s| match &s.main_check {
                 None => "pas encore lancée".to_owned(),
@@ -112,6 +116,17 @@ impl Workspace {
             .child(
                 choice("policy-merge-off".into(), "Non, je relis chaque tâche".into(), !policy.auto_merge)
                     .on_click(cx.listener(|this, _, _, cx| this.set_policy(json!({ "auto_merge": false }), cx))),
+            );
+        let free = div()
+            .flex()
+            .gap(u(6.))
+            .child(
+                choice("policy-free-on".into(), "Oui, sauf les actions à risque".into(), policy.autonomous)
+                    .on_click(cx.listener(|this, _, _, cx| this.set_policy(json!({ "autonomous": true }), cx))),
+            )
+            .child(
+                choice("policy-free-off".into(), "Non, je réponds à chaque demande".into(), !policy.autonomous)
+                    .on_click(cx.listener(|this, _, _, cx| this.set_policy(json!({ "autonomous": false }), cx))),
             );
         let pause = div().flex().gap(u(6.)).children(PAUSES.into_iter().map(|p| {
             choice(format!("policy-pause-{p}"), if p == 100 { "à la limite".to_owned() } else { format!("{p} %") }, policy.pause_at == p)
@@ -185,6 +200,11 @@ impl Workspace {
             .child(
                 ui::card()
                     .overflow_hidden()
+                    .child(row(
+                        "Sessions autonomes",
+                        "tout ce qui reste dans leur emplacement de travail ; te sont posés : publier, installer, arrêter un programme, toucher hors de leur dossier",
+                        free.into_any_element(),
+                    ))
                     .child(row(
                         "Fusionner les tâches vertes",
                         "vérifications passées et relecture de Codex approuvée",

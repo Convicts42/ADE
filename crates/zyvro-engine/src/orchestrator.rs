@@ -31,6 +31,7 @@ use zyvro_core::knowledge::{self as kn, KnowledgeKind, ProjectMap};
 use zyvro_core::review::{AgentReview, MAX_REVIEW_ROUNDS, Verdict};
 use zyvro_core::policy::Policy;
 use zyvro_core::text::{format_duration, format_moment};
+use crate::steps::{self, STEPS_KEPT, Step};
 use zyvro_core::tools;
 use zyvro_core::work::{GateKind, GateState, Intent, IntentStatus, Lane, Stage, Task};
 use zyvro_core::{Actor, ProjectState};
@@ -101,6 +102,15 @@ pub struct AgentInfo {
     pub started_at: u64,
     /// Jetons consommés par ce lancement.
     pub tokens: u64,
+    /// Ce qu'il a fait dernièrement, lu dans son flux (le plus récent en dernier).
+    pub steps: Vec<Step>,
+}
+
+impl AgentInfo {
+    /// Ce qu'il fait en ce moment.
+    pub fn step(&self) -> Option<&Step> {
+        self.steps.last()
+    }
 }
 
 /// Ce qui empêche toutes les tâches prêtes de démarrer, dit à l'humain.
@@ -981,7 +991,7 @@ impl Inner {
 
     /// Une intention dont tout est fusionné est livrée : l'humain valide le
     /// résultat, ou écrit au manager pour une suite.
-    fn maybe_deliver(&self) {
+    fn maybe_deliver(self: &Arc<Self>) {
         let busy = self.book().manager.as_ref().map(|m| m.info.target.clone());
         let (ready, stale) = self.engine.read(|s| deliveries(s, busy.as_deref()));
         for (id, why) in stale {
@@ -994,6 +1004,18 @@ impl Inner {
                 (book.reverting.contains(&intent), book.unchecked.clone())
             };
             if reverting || self.engine.read(|s| unchecked.iter().any(|t| s.tasks.get(t).is_some_and(|t| t.intent == intent))) {
+                continue;
+            }
+            // Avant de te la présenter, le manager fait le bilan : une exploration
+            // n'est qu'une étape, et ce qui reste à faire est planifié sans que
+            // tu aies à relancer. Sans Codex disponible, elle est livrée telle quelle.
+            let bilan = self.engine.read(|s| s.intents.get(&intent).filter(|i| needs_bilan(s, i)).map(|i| (i.clone(), bilan_note(s, i))));
+            if let Some((intent, note)) = bilan
+                && self.quota(Provider::Codex) == QuotaGate::Open
+            {
+                if self.book().manager.is_none() && !self.book().paused {
+                    self.start_manager(intent, Some(note));
+                }
                 continue;
             }
             let delivered = self.engine.read(|s| s.intents.get(&intent).is_some_and(|i| i.status == IntentStatus::Delivered));
@@ -1275,6 +1297,7 @@ impl Inner {
                     title: task.title.clone(),
                     started_at: now_ms(),
                     tokens: 0,
+                    steps: Vec::new(),
                 },
                 stop: Some(stop_tx),
             },
@@ -1335,12 +1358,13 @@ impl Inner {
                         Some("item.completed") if event["item"]["type"] == "agent_message" => {
                             LineEffect::Message(event["item"]["text"].as_str().unwrap_or("").to_owned())
                         }
-                        _ => LineEffect::None,
+                        _ => steps::codex_step(&event).map_or(LineEffect::None, LineEffect::Step),
                     }
-                }, |effect| {
-                    if let LineEffect::Turn(t) = effect {
-                        self.add_tokens(AgentKind::Reviewer, Some(task_id), t.billable());
-                    }
+                }, |effect| match effect {
+                    LineEffect::Turn(t) => self.add_tokens(AgentKind::Reviewer, Some(task_id), t.billable()),
+                    LineEffect::Step(step) => self.note_steps(AgentKind::Reviewer, Some(task_id), vec![step.clone()]),
+                    LineEffect::Message(text) => self.note_steps(AgentKind::Reviewer, Some(task_id), steps::said(text).into_iter().collect()),
+                    _ => {}
                 })
                 .await;
                 self.mcp.revoke(&token);
@@ -1642,6 +1666,12 @@ impl Inner {
         if self.quota(Provider::Codex) != QuotaGate::Open {
             return;
         }
+        self.start_manager(intent, None);
+    }
+
+    /// Un tour du manager sur une intention ; `task_note` : ce que Zyvro lui
+    /// demande en plus de répondre au fil (le bilan d'une intention finie).
+    fn start_manager(self: &Arc<Self>, intent: Intent, task_note: Option<String>) {
         // Le fil lui est remis jusqu'ici ; ce que l'humain écrira pendant son
         // tour lui arrivera au suivant.
         let _ = self.engine.record(vec![EventKind::IntentRead { intent: intent.id, upto: intent.messages.len() }]);
@@ -1665,11 +1695,17 @@ impl Inner {
                 title: intent.title(),
                 started_at: now_ms(),
                 tokens: 0,
+                steps: Vec::new(),
             },
             stop: Some(stop_tx),
         });
         self.engine.poke();
-        let note = self.limits_note();
+        let note = match (task_note, self.limits_note()) {
+            (Some(a), Some(b)) => Some(format!("{a}
+
+{b}")),
+            (a, b) => a.or(b),
+        };
         let this = self.clone();
         tokio::spawn(async move { this.run_manager(intent, note, stop_rx).await });
     }
@@ -1712,6 +1748,7 @@ impl Inner {
                         title: task.title.clone(),
                         started_at: now_ms(),
                         tokens: 0,
+                        steps: Vec::new(),
                     },
                     stop: Some(stop_tx),
                 },
@@ -1745,6 +1782,30 @@ impl Inner {
         }
     }
 
+    /// Ce que l'agent vient de faire, pour le suivi en direct (en mémoire seulement).
+    fn note_steps(&self, kind: AgentKind, task: Option<TaskId>, steps: Vec<String>) {
+        if steps.is_empty() {
+            return;
+        }
+        {
+            let mut book = self.book();
+            let running = match (kind, task) {
+                (AgentKind::Manager, _) => book.manager.as_mut(),
+                (AgentKind::Session, Some(task)) => book.sessions.get_mut(&task),
+                (AgentKind::Reviewer, Some(task)) => book.reviewers.get_mut(&task),
+                _ => None,
+            };
+            let Some(running) = running else { return };
+            let at = now_ms();
+            let list = &mut running.info.steps;
+            list.extend(steps.into_iter().map(|text| Step { at, text }));
+            if list.len() > STEPS_KEPT {
+                list.drain(..list.len() - STEPS_KEPT);
+            }
+        }
+        self.engine.poke();
+    }
+
     // ------------------------------------------------------------ manager
 
     async fn run_manager(self: Arc<Self>, intent: Intent, note: Option<String>, stop: oneshot::Receiver<()>) {
@@ -1776,12 +1837,13 @@ impl Inner {
                 Some("item.completed") if event["item"]["type"] == "agent_message" => {
                     LineEffect::Message(event["item"]["text"].as_str().unwrap_or("").to_owned())
                 }
-                _ => LineEffect::None,
+                _ => steps::codex_step(&event).map_or(LineEffect::None, LineEffect::Step),
             }
-        }, |effect| {
-            if let LineEffect::Turn(t) = effect {
-                self.add_tokens(AgentKind::Manager, None, t.billable());
-            }
+        }, |effect| match effect {
+            LineEffect::Turn(t) => self.add_tokens(AgentKind::Manager, None, t.billable()),
+            LineEffect::Step(step) => self.note_steps(AgentKind::Manager, None, vec![step.clone()]),
+            LineEffect::Message(text) => self.note_steps(AgentKind::Manager, None, steps::said(text).into_iter().collect()),
+            _ => {}
         })
         .await;
         self.mcp.revoke(&token);
@@ -1956,6 +2018,7 @@ impl Inner {
                     LineEffect::Usage {
                         message: message["id"].as_str().unwrap_or("").to_owned(),
                         tokens: Tokens::from_claude(&message["usage"]),
+                        steps: steps::claude_steps(message),
                     }
                 }
                 Some("rate_limit_event") => LineEffect::Limits(UsageLimit::from_claude_event(&event, now_ms())),
@@ -1975,7 +2038,8 @@ impl Inner {
                 book.fresh.remove(&task_id);
             }
             LineEffect::Limits(limits) => this.observe_limits(limits),
-            LineEffect::Usage { message, tokens } => {
+            LineEffect::Usage { message, tokens, steps } => {
+                this.note_steps(AgentKind::Session, Some(task_id), steps.clone());
                 let t = meter.add(message, *tokens);
                 if t == 0 {
                     return;
@@ -2024,6 +2088,13 @@ impl Inner {
         }
         self.mcp.revoke(&token);
         let _ = tokio::fs::remove_file(&mcp_file).await;
+        // Son dernier message est son compte rendu complet (un audit, une analyse,
+        // le détail de ce qu'elle a fait) : gardé avec la tâche, lisible dans la revue.
+        if !outcome.stopped
+            && let Some(report) = outcome.last_message.as_deref().map(str::trim).filter(|r| r.chars().count() >= REPORT_MIN_CHARS)
+        {
+            self.system(tools::TASK_UPDATE, json!({ "task": task.id, "report": report }));
+        }
 
         let spent_now = already + flushed + rest;
         let current = self.engine.read(|s| s.tasks.get(&task.id).cloned());
@@ -2350,6 +2421,9 @@ const SESSION_ALLOWED_TOOLS: &[&str] = &[
     "PowerShell(git merge:*)",
 ];
 
+/// En dessous, le dernier message n'est qu'un « c'est fait » : rien à garder.
+const REPORT_MIN_CHARS: usize = 40;
+
 /// Des commandes qui ne font que lire : une session les lance sans demander.
 const READ_ONLY_COMMANDS: &[&str] = &[
     "cat", "ls", "head", "tail", "wc", "grep", "rg", "pwd", "git show", "git branch", "git rev-parse", "git ls-files",
@@ -2501,6 +2575,50 @@ fn deliveries(s: &ProjectState, busy: Option<&str>) -> (Vec<IntentId>, Vec<(Deci
         .map(|i| i.id)
         .collect();
     (ready, stale)
+}
+
+/// Le manager n'a rien dit depuis la dernière fusion de cette intention : il
+/// en fait le bilan avant qu'elle soit présentée à l'humain.
+fn needs_bilan(s: &ProjectState, intent: &Intent) -> bool {
+    let last_merge = intent.tasks.iter().filter_map(|t| s.tasks.get(t)).filter(|t| t.stage == Stage::Merged).map(|t| t.updated_at).max();
+    let last_reply = intent.messages.iter().filter(|m| m.from == Actor::Manager).map(|m| m.at).max().unwrap_or(0);
+    last_merge.is_some_and(|merged| last_reply < merged)
+}
+
+/// Les comptes rendus donnés au manager pour son bilan, au plus.
+const BILAN_REPORT_CHARS: usize = 6_000;
+const BILAN_CHARS: usize = 14_000;
+
+/// Ce que Zyvro demande au manager quand tout est fusionné, avec les comptes
+/// rendus complets des sessions (le plus récent d'abord quand il faut couper).
+fn bilan_note(s: &ProjectState, intent: &Intent) -> String {
+    let mut note = "Bilan : toutes les tâches lancées de cette intention sont fusionnées. Relis la demande de l’humain dans le fil et les comptes rendus ci-dessous, puis :
+- s’il reste du travail qu’il a demandé (une exploration ou un audit n’est qu’une étape : sa feuille de route se réalise ensuite), propose la suite tout de suite avec zyvro_plan_commit, sans attendre qu’il te relance ; ne lui pose une question que si une décision lui revient vraiment ;
+- si l’intention est accomplie, dis-le en quelques lignes : ce qui a été fait, et ce qui resterait hors de ce qu’il a demandé. Zyvro lui présentera la livraison.".to_owned();
+    let mut used = 0;
+    let mut reports: Vec<String> = Vec::new();
+    for task in intent.tasks.iter().rev().filter_map(|t| s.tasks.get(t)) {
+        let Some(report) = task.report.as_deref().or(task.summary.as_deref()) else { continue };
+        let room = BILAN_CHARS.saturating_sub(used).min(BILAN_REPORT_CHARS);
+        if room < 200 {
+            reports.push(format!("{} · {} : {}", task.id, task.title, truncate(task.summary.as_deref().unwrap_or(""), 200)));
+            continue;
+        }
+        let text = truncate(report.trim(), room);
+        used += text.chars().count();
+        reports.push(format!("Compte rendu de {} · {} ({}) :
+{text}", task.id, task.title, task.role.label()));
+    }
+    reports.reverse();
+    if !reports.is_empty() {
+        note.push_str("
+
+");
+        note.push_str(&reports.join("
+
+"));
+    }
+    note
 }
 
 /// La décision « Livraison » : ce qui a changé, tâche par tâche, ce qui a été
@@ -2660,9 +2778,9 @@ Tu ne codes pas et tu ne modifies aucun fichier. Pour lire le dépôt, sers-toi 
 3. Le savoir du projet qui semble s’appliquer est donné plus bas : respecte les décisions de l’humain, reprends les conventions dans les briefs. Cherche (zyvro_knowledge_search) seulement ce qui manque.
 4. S’il faut du travail, propose le plan avec zyvro_plan_commit : des tâches petites et vérifiables (une session chacune), un brief précis (quoi, où, limites, comment vérifier), un rôle, des dépendances seulement quand elles sont réelles ; mais une tâche qui documente, teste ou utilise ce qu’une autre crée en dépend, même si elles touchent des fichiers différents (chaque session part de la branche principale telle qu’elle est à son lancement). \
 Budget en jetons entiers : une session coûte déjà environ 50000 jetons au démarrage, compte donc 150000 à 400000 pour une petite tâche, jusqu’à 1000000 pour une grosse. \
-Pour chaque tâche, touches : les dossiers ou fichiers qu’elle modifiera, au plus juste (« crates/kage_i18n », « Cargo.lock » si elle ajoute une dépendance). Zyvro ne fait pas travailler en même temps deux tâches qui touchent les mêmes chemins, pour éviter les conflits de fusion : des tâches vraiment parallèles ont des touches disjointes. \
+Une tâche d’exploration (rôle explorer : audit, analyse) ne livre rien par elle-même : quand tout est fusionné, Zyvro te relance avec les comptes rendus complets pour que tu planifies la suite ; ne fais donc pas d’un audit tout le plan quand l’humain demande un résultat. Une intention livrée ou terminée se rouvre d’elle-même quand tu proposes une suite : ne demande pas à l’humain de la rouvrir. Pour chaque tâche, touches : les dossiers ou fichiers qu’elle modifiera, au plus juste (« crates/kage_i18n », « Cargo.lock » si elle ajoute une dépendance). Zyvro ne fait pas travailler en même temps deux tâches qui touchent les mêmes chemins, pour éviter les conflits de fusion : des tâches vraiment parallèles ont des touches disjointes. \
 L’humain lance le plan lui-même. Tant qu’il ne l’a pas lancé, un nouveau plan remplace toutes les tâches proposées : redonne alors toutes celles que tu veux garder. Sur une intention déjà lancée, ne propose que les tâches à ajouter ; pour changer une tâche lancée qu’aucune session n’a encore prise (« Prête » plus bas), redonne-la modifiée et nomme-la dans replaces, plutôt que d’en ajouter une deuxième qui ferait le même travail.
-5. Si un choix revient vraiment à l’humain et bloque, pose-lui la question avec zyvro_ask_human (intent \"{id}\", au moins deux réponses, une recommandée), puis termine ton tour sans attendre : sa réponse arrivera dans le fil et tu seras relancé. Tes questions restées sans réponse sont closes quand l’humain écrit : s’il n’y a pas répondu dans le fil et qu’elles bloquent encore, repose-les. Une simple précision se demande dans ton message final.
+5. Si un choix revient vraiment à l’humain et bloque, pose-lui la question avec zyvro_ask_human (intent \"{id}\", au moins deux réponses, une recommandée ; chaque réponse se suffit à elle-même, avec des valeurs concrètes : jamais « indique les valeurs dans ta réponse », l’humain répond d’un clic). Pour un détail technique que tu peux trancher avec une valeur raisonnable, tranche et dis-le plutôt que de demander. Puis termine ton tour sans attendre : sa réponse arrivera dans le fil et tu seras relancé. Tes questions restées sans réponse sont closes quand l’humain écrit : s’il n’y a pas répondu dans le fil et qu’elles bloquent encore, repose-les. Une simple précision se demande dans ton message final.
 6. N’appelle ni zyvro_task_update ni zyvro_intent_message. Ton dernier message est ta réponse dans le fil : court, en français, au tutoiement ; dis ce que tu proposes ou réponds, sans recopier le plan (l’humain le voit).
 
 Intention {id} ({status}).
@@ -2790,7 +2908,9 @@ enum LineEffect {
     /// Usage d'un tour complet (Codex).
     Turn(Tokens),
     /// Usage d'un message de l'API, identifié pour éviter les doublons (Claude Code).
-    Usage { message: String, tokens: Tokens },
+    Usage { message: String, tokens: Tokens, steps: Vec<String> },
+    /// Ce que fait un agent Codex (commande, outil).
+    Step(String),
     Message(String),
     Init { conversation: String, model: Option<String> },
     Limits(Vec<UsageLimit>),
@@ -3164,6 +3284,13 @@ mod tests {
         j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-3", "stage": "merged", "activity": "Fusionnée dans main (abc)" }));
         assert_eq!(deliveries(&s, Some("I-1")).0, Vec::<IntentId>::new(), "le manager travaille encore dessus");
         assert_eq!(deliveries(&s, None).0, vec![IntentId(1)]);
+        // Avant la livraison, le bilan du manager, avec le compte rendu complet.
+        j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-3", "report": "## Audit
+Trois lacunes, feuille de route en 2 incréments." }));
+        assert!(needs_bilan(&s, &s.intents[&IntentId(1)]));
+        assert!(bilan_note(&s, &s.intents[&IntentId(1)]).contains("feuille de route en 2 incréments"));
+        j.call(&mut s, Actor::Manager, tools::INTENT_MESSAGE, json!({ "intent": "I-1", "text": "C’est fait : pluriels et tests." }));
+        assert!(!needs_bilan(&s, &s.intents[&IntentId(1)]), "le manager a fait son bilan");
         let ask = delivery_ask(&s, &s.intents[&IntentId(1)]);
         assert_eq!(ask["facts"][0]["text"], json!("Pluriels ajoutés, tests verts."), "le compte rendu de la session, pas la fusion");
         assert_eq!(ask["actions"][0]["id"], json!("accept/I-1"));
@@ -3402,6 +3529,7 @@ mod tests {
             agent: Some("t-5".into()),
             activity: Some("Vérifications du projet en cours".into()),
             summary: Some("NOTES.md ajouté".into()),
+            report: None,
             touches: Vec::new(),
             created_at: 0,
             updated_at: 0,
@@ -3480,6 +3608,7 @@ mod tests {
             agent: None,
             activity: None,
             summary: None,
+            report: None,
             touches: vec!["HELLO.md".into()],
             created_at: 0,
             updated_at: 0,

@@ -17,7 +17,7 @@ use zyvro_core::review::{AgentReview, Severity, Verdict};
 use zyvro_core::tools;
 use zyvro_core::work::{GateKind, GateState, Stage, Task};
 use zyvro_core::Actor;
-use zyvro_engine::git;
+use zyvro_engine::{AgentInfo, AgentKind, git};
 
 use crate::actions as act;
 use crate::screens::{empty_state, mono, section_title};
@@ -39,6 +39,8 @@ pub(crate) struct Review {
     pub(crate) task: TaskId,
     diff: ReviewDiff,
     note: Option<(Entity<TextareaState>, Subscription)>,
+    /// Le compte rendu complet est déplié.
+    full_report: bool,
 }
 
 impl Review {
@@ -63,7 +65,7 @@ fn open_decision(engine: &zyvro_engine::Engine, task: TaskId) -> Option<Decision
 
 impl Workspace {
     pub(crate) fn open_review(&mut self, task: TaskId, with_note: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.review = Some(Review { task, diff: ReviewDiff::Loading, note: None });
+        self.review = Some(Review { task, diff: ReviewDiff::Loading, note: None, full_report: false });
         self.load_diff(task, cx);
         if with_note {
             self.open_note(window, cx);
@@ -220,6 +222,9 @@ impl Workspace {
         };
         let decision = open_decision(&self.engine, task_id);
         let note = review.note.as_ref().map(|(input, _)| input.clone());
+        let full_report = review.full_report;
+        let live = self.agents.agents().into_iter().find(|a| a.kind != AgentKind::Manager && a.target == task_id.to_string());
+        let now = zyvro_engine::engine::now_ms();
         let note_focused = review.note_focused(window, cx);
         let diff = match &review.diff {
             ReviewDiff::Loading => None,
@@ -247,6 +252,8 @@ impl Workspace {
         })
             .child(header(&task, flag, panel))
             .child(summary(&task))
+            .when_some(live, |page, agent| page.child(live_card(&agent, now)))
+            .when_some(task.report.clone(), |page, report| page.child(report_card(&report, full_report, cx)))
             .when(check_run.is_some() || checks_running(&task), |page| page.child(checks_card(check_run.as_ref(), checks_running(&task))))
             .when(!reviews.is_empty() || task.gates.get(GateKind::Review) == GateState::Running, |page| {
                 page.child(cross_review(&reviews, task.gates.get(GateKind::Review) == GateState::Running))
@@ -383,6 +390,128 @@ fn summary(task: &Task) -> impl IntoElement {
                 .child(ui::label("Brief du manager"))
                 .child(div().text_size(u(12.)).line_height(relative(1.55)).text_color(theme::text_secondary()).child(task.brief.clone())),
         )
+}
+
+/// Ce que fait l'agent sur cette tâche, en direct : ses dernières étapes.
+fn live_card(agent: &AgentInfo, now: u64) -> impl IntoElement {
+    let who = match agent.kind {
+        AgentKind::Reviewer => "Le relecteur Codex",
+        _ => "La session",
+    };
+    let header = format!(
+        "{who} travaille · depuis {} · {} jetons",
+        zyvro_core::text::format_duration(now.saturating_sub(agent.started_at)),
+        zyvro_core::cost::format_tokens(agent.tokens)
+    );
+    let steps: Vec<_> = agent.steps.iter().rev().take(LIVE_STEPS).collect();
+    let empty = steps.is_empty();
+    ui::card()
+        .flex()
+        .flex_col()
+        .gap(u(6.))
+        .px(u(16.))
+        .py(u(12.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(8.))
+                .child(ui::dot(Some(Tone::Running), true))
+                .child(ui::label("En direct"))
+                .child(div().text_size(u(11.)).text_color(theme::text_tertiary()).child(header)),
+        )
+        .when(empty, |c| c.child(div().text_size(u(12.)).text_color(theme::text_tertiary()).child("Elle démarre…")))
+        .children(steps.into_iter().enumerate().map(|(i, step)| {
+            div()
+                .flex()
+                .items_start()
+                .gap(u(10.))
+                .child(
+                    div()
+                        .w(u(52.))
+                        .flex_none()
+                        .text_size(u(11.))
+                        .text_color(theme::text_tertiary())
+                        .child(zyvro_core::text::format_duration(now.saturating_sub(step.at))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(u(12.))
+                        .line_height(relative(1.45))
+                        .text_color(if i == 0 { theme::text_primary() } else { theme::text_secondary() })
+                        .child(step.text.clone()),
+                )
+        }))
+}
+
+/// Étapes montrées en direct dans la revue.
+const LIVE_STEPS: usize = 12;
+/// Lignes du compte rendu montrées avant « Tout afficher ».
+const REPORT_PREVIEW_LINES: usize = 18;
+
+/// Le compte rendu complet de la session (un audit, une analyse…), mis en
+/// forme simplement : titres, puces, tableaux en chasse fixe.
+fn report_card(report: &str, open: bool, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+    let lines: Vec<&str> = report.lines().collect();
+    let long = lines.len() > REPORT_PREVIEW_LINES;
+    let shown = if open || !long { lines.len() } else { REPORT_PREVIEW_LINES };
+    ui::card()
+        .flex()
+        .flex_col()
+        .gap(u(3.))
+        .px(u(16.))
+        .py(u(14.))
+        .child(div().pb(u(4.)).child(ui::label("Compte rendu complet de la session")))
+        .children(lines[..shown].iter().map(|line| report_line(line)))
+        .when(long, |c| {
+            c.child(
+                div().pt(u(6.)).child(
+                    ui::button("report-toggle", if open { "Réduire" } else { "Tout afficher" }, ButtonKind::Ghost, None, true).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            if let Some(r) = this.review.as_mut() {
+                                r.full_report = !r.full_report;
+                            }
+                            cx.notify();
+                        },
+                    )),
+                ),
+            )
+        })
+}
+
+fn report_line(line: &str) -> AnyElement {
+    let trimmed = line.trim_end();
+    if trimmed.trim().is_empty() {
+        return div().h(u(6.)).into_any_element();
+    }
+    if let Some(title) = trimmed.strip_prefix('#') {
+        return div()
+            .pt(u(6.))
+            .text_size(u(13.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(title.trim_start_matches('#').trim().to_owned())
+            .into_any_element();
+    }
+    if trimmed.trim_start().starts_with('|') {
+        // Une ligne de séparation de tableau n'apporte rien à l'écran.
+        if trimmed.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
+            return div().into_any_element();
+        }
+        return div()
+            .font_family(FONT_MONO)
+            .text_size(u(11.))
+            .text_color(theme::text_secondary())
+            .child(trimmed.to_owned())
+            .into_any_element();
+    }
+    div()
+        .text_size(u(12.5))
+        .line_height(relative(1.5))
+        .text_color(theme::text_secondary())
+        .child(trimmed.replace("**", ""))
+        .into_any_element()
 }
 
 fn checks_running(task: &Task) -> bool {

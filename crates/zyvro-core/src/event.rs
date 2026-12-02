@@ -107,6 +107,9 @@ pub struct TaskPatch {
     pub release_agent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<String>,
+    /// Le compte rendu complet de la session (son dernier message), relevé par Zyvro.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
 }
 
 /// Un champ présent dans le JSON, même `null`, donne `Some(…)`.

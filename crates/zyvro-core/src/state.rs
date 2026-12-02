@@ -208,6 +208,9 @@ impl ProjectState {
                             t.summary = Some(activity.clone());
                         }
                     }
+                    if let Some(report) = &patch.report {
+                        t.report = Some(report.clone());
+                    }
                     t.updated_at = event.at;
                 }
             }

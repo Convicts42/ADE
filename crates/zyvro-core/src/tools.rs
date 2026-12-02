@@ -109,6 +109,9 @@ pub struct PolicySet {
     /// Sessions Claude Code en même temps, au plus (de 1 à 6).
     #[serde(default)]
     pub max_sessions: Option<u8>,
+    /// Les sessions travaillent sans demander ; seules les actions à risque attendent l'humain.
+    #[serde(default)]
+    pub autonomous: Option<bool>,
 }
 
 /// Une tâche proposée dans un plan.
@@ -192,6 +195,10 @@ pub struct TaskUpdate {
     /// Ce que fait l'agent en ce moment, en une ligne.
     #[serde(default)]
     pub activity: Option<String>,
+    /// Le compte rendu complet de la session (réservé à Zyvro, qui le relève).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub report: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -811,6 +818,9 @@ fn policy_set(state: &ProjectState, actor: &Actor, input: PolicySet) -> Result<O
     if let Some(n) = input.max_sessions {
         policy.max_sessions = n;
     }
+    if let Some(free) = input.autonomous {
+        policy.autonomous = free;
+    }
     let policy = policy.normalized();
     require(policy != state.policy, "ces réglages sont déjà en place")?;
     let output = serde_json::to_value(&policy).unwrap_or(Value::Null);
@@ -903,6 +913,7 @@ fn plan_commit(state: &ProjectState, actor: &Actor, input: PlanCommit, now: u64)
             agent: None,
             activity: None,
             summary: None,
+            report: None,
             touches: {
                 let mut touches: Vec<String> = t.touches.iter().map(|p| crate::work::normalize_path(p)).filter(|p| !p.is_empty()).collect();
                 touches.sort();
@@ -1010,8 +1021,8 @@ fn task_update(state: &ProjectState, actor: &Actor, input: TaskUpdate) -> Result
             ),
         )?;
     }
-    if (input.budget_add.is_some() || input.release_agent) && !privileged {
-        return Err(ToolError::Forbidden("seuls l’humain et Zyvro changent le budget ou détachent une session".into()));
+    if (input.budget_add.is_some() || input.release_agent || input.report.is_some()) && !privileged {
+        return Err(ToolError::Forbidden("seuls l’humain et Zyvro changent le budget, détachent une session ou relèvent son compte rendu".into()));
     }
     // Une session ne valide pas elle-même sa revue, son approbation ou sa fusion.
     let protected = input.gates.iter().any(|g| matches!(g.gate, GateKind::Review | GateKind::Approval | GateKind::Merge));
@@ -1040,12 +1051,27 @@ fn task_update(state: &ProjectState, actor: &Actor, input: TaskUpdate) -> Result
         }),
         release_agent: input.release_agent,
         activity: input.activity,
+        report: input.report.map(|r| clip_report(r.trim())).filter(|r| !r.is_empty()),
     };
     require(patch != TaskPatch::default(), "rien à mettre à jour")?;
     Ok(Outcome {
         events: vec![EventKind::TaskUpdated { task: id, patch }],
         output: json!({ "task": id, "updated": true }),
     })
+}
+
+/// Un compte rendu de session gardé dans le journal : assez pour un audit
+/// détaillé, borné pour que le journal reste léger.
+pub const REPORT_CHARS: usize = 16_000;
+
+fn clip_report(text: &str) -> String {
+    if text.chars().count() <= REPORT_CHARS {
+        text.to_owned()
+    } else {
+        text.chars().take(REPORT_CHARS).collect::<String>() + "
+
+[… compte rendu coupé ; la suite est dans le journal de la session]"
+    }
 }
 
 fn task_row(state: &ProjectState, t: &Task) -> Value {
