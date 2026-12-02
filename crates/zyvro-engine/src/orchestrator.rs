@@ -130,6 +130,10 @@ struct Book {
     handled: HashSet<DecisionId>,
     /// Conversation Claude Code de chaque tâche, pour reprendre plutôt que recommencer.
     conversations: BTreeMap<TaskId, String>,
+    /// Sessions coupées par une fermeture de Zyvro, reprises dans leur conversation.
+    interrupted: HashSet<TaskId>,
+    /// Relancées à la demande de l'humain : une conversation neuve, pas celle du journal.
+    fresh: HashSet<TaskId>,
     /// Relectures croisées en cours.
     reviewers: BTreeMap<TaskId, Running>,
     /// Relectures qui n'ont pas pu se faire : l'humain relit sans elles (et pourquoi).
@@ -675,7 +679,14 @@ impl Inner {
                 .map(|t| t.id)
                 .collect()
         });
+        let root = self.engine.root().to_path_buf();
         for task in orphans {
+            // La conversation reprend là où elle en était, plutôt que de tout relire.
+            if let Some(conversation) = last_conversation(&root, task) {
+                let mut book = self.book();
+                book.conversations.insert(task, conversation);
+                book.interrupted.insert(task);
+            }
             self.system(
                 tools::TASK_UPDATE,
                 json!({ "task": task, "stage": "ready", "release_agent": true, "activity": "Reprise : Zyvro avait été fermé pendant la session" }),
@@ -785,6 +796,7 @@ impl Inner {
                         let mut book = self.book();
                         book.held_tasks.remove(&task);
                         book.conversations.remove(&task);
+                        book.fresh.insert(task);
                         drop(book);
                         self.system(
                             tools::TASK_UPDATE,
@@ -1803,7 +1815,18 @@ impl Inner {
             return;
         }
 
-        let resume = self.book().conversations.get(&task.id).cloned();
+        // Un retour (vérifications, relecture) après un redémarrage de Zyvro reprend
+        // la conversation de la session, retrouvée dans son journal.
+        let resume = {
+            let book = self.book();
+            let known = book.conversations.get(&task.id).cloned();
+            let fresh = book.fresh.contains(&task.id);
+            drop(book);
+            known.or_else(|| {
+                let returned = self.engine.read(|s| pending_feedback(s, task.id).is_some());
+                (returned && !fresh).then(|| last_conversation(&root, task.id)).flatten()
+            })
+        };
         let checks = self.engine.read(|s| s.checks.clone()).unwrap_or_default();
         let map = self.engine.read(|s| s.project_map.clone());
         let policy = self.engine.read(|s| s.policy.clone());
@@ -1849,6 +1872,9 @@ impl Inner {
                 "{}\n\nUne version précédente est déjà sur ta branche. {from} à prendre en compte : {text}",
                 session_prompt(&task)
             ),
+            (Some(_), None) if self.book().interrupted.remove(&task.id) => {
+                "Zyvro a été fermé pendant ta session : reprends la tâche là où tu l’avais laissée (ton emplacement de travail est intact). Termine, vérifie, committe, puis rends compte.".to_owned()
+            }
             (Some(_), None) => {
                 "Reprends la tâche là où tu l’avais laissée : le budget a été relevé. Termine, vérifie, puis rends compte.".to_owned()
             }
@@ -1886,7 +1912,9 @@ impl Inner {
             }
         }, |effect| match effect {
             LineEffect::Init { conversation, .. } if !conversation.is_empty() => {
-                this.book().conversations.insert(task_id, conversation.clone());
+                let mut book = this.book();
+                book.conversations.insert(task_id, conversation.clone());
+                book.fresh.remove(&task_id);
             }
             LineEffect::Limits(limits) => this.observe_limits(limits),
             LineEffect::Usage { message, tokens } => {
@@ -2470,6 +2498,27 @@ fn delivery_ask(s: &ProjectState, intent: &Intent) -> Value {
 
 fn log_path(root: &Path, name: &str) -> PathBuf {
     root.join(DATA_DIR).join("logs").join(format!("{name}-{}.jsonl", now_ms()))
+}
+
+/// La conversation Claude Code de la dernière session d'une tâche, d'après son
+/// journal (`session-T-n-<ms>.jsonl`, dont les premiers événements portent `session_id`).
+fn last_conversation(root: &Path, task: TaskId) -> Option<String> {
+    use std::io::BufRead;
+    let prefix = format!("session-{task}-");
+    let latest = std::fs::read_dir(root.join(DATA_DIR).join("logs"))
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let at: u64 = name.strip_prefix(&prefix)?.strip_suffix(".jsonl")?.parse().ok()?;
+            Some((at, e.path()))
+        })
+        .max_by_key(|(at, _)| *at)?;
+    let file = std::io::BufReader::new(std::fs::File::open(latest.1).ok()?);
+    file.lines().take(200).map_while(Result::ok).find_map(|line| {
+        let event: Value = serde_json::from_str(&line).ok()?;
+        event["session_id"].as_str().filter(|id| !id.is_empty()).map(str::to_owned)
+    })
 }
 
 /// Entrées du savoir jointes d'office à un agent, au plus.
@@ -3282,6 +3331,23 @@ mod tests {
         assert!(prompt.contains("Compte rendu de la session : NOTES.md ajouté"));
         let long = format!("{diff}{}", "+x\n".repeat(40_000));
         assert!(reviewer_prompt(&task, &long, None, None, "").contains("diff tronqué"));
+    }
+
+    #[test]
+    fn an_interrupted_session_finds_its_conversation_again() {
+        let root = std::env::temp_dir().join(format!("zyvro-conversation-{}", now_ms()));
+        let logs = root.join(DATA_DIR).join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let line = |id: &str| format!("{{\"type\":\"system\",\"subtype\":\"hook_started\",\"session_id\":\"{id}\"}}
+{{\"type\":\"assistant\"}}
+");
+        std::fs::write(logs.join("session-T-3-100.jsonl"), line("ancienne")).unwrap();
+        std::fs::write(logs.join("session-T-3-200.jsonl"), line("derniere")).unwrap();
+        std::fs::write(logs.join("session-T-30-300.jsonl"), line("autre-tache")).unwrap();
+        std::fs::write(logs.join("review-T-3-400.jsonl"), line("relecteur")).unwrap();
+        assert_eq!(last_conversation(&root, TaskId(3)).as_deref(), Some("derniere"));
+        assert_eq!(last_conversation(&root, TaskId(4)), None);
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]
