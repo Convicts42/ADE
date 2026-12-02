@@ -156,10 +156,10 @@ pub struct Workspace {
     /// Le champ pour écrire au manager, dans le fil ou pour une nouvelle intention.
     pub(crate) composer: Option<Composer>,
     pub(crate) thread_scroll: ScrollHandle,
-    /// Les barres de défilement de la coque : barre latérale, zone principale, revue.
+    /// Les barres de défilement de la coque : barre latérale, écrans. La revue
+    /// et l'avancement défilent eux-mêmes.
     pub(crate) sidebar_scroll: ScrollHandle,
     pub(crate) main_scroll: ScrollHandle,
-    pub(crate) review_scroll: ScrollHandle,
     /// Largeurs tirées à la main (px à 100 %) ; la revue suit la fenêtre tant qu'on n'y touche pas.
     pub(crate) sidebar_w: f32,
     pub(crate) progress_w: f32,
@@ -249,7 +249,6 @@ impl Workspace {
             thread_scroll: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
             main_scroll: ScrollHandle::new(),
-            review_scroll: ScrollHandle::new(),
             sidebar_w: saved.sidebar.unwrap_or(widths::SIDEBAR).clamp(widths::SIDEBAR_MIN, widths::SIDEBAR_MAX),
             progress_w: saved.progress.unwrap_or(widths::PROGRESS).clamp(widths::PROGRESS_MIN, widths::PROGRESS_MAX),
             review_w: saved.review.map(|w| w.max(widths::REVIEW_MIN)),
@@ -1142,7 +1141,7 @@ impl Workspace {
     fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let resizing = self.resizing;
         let review_w = self.review_w;
-        let (main_scroll, review_scroll) = (self.main_scroll.clone(), self.review_scroll.clone());
+        let main_scroll = self.main_scroll.clone();
         match (self.review.is_some(), self.view) {
             // La revue à côté du fil, quand la fenêtre est assez large.
             (true, View::Intent(id)) if side_by_side(window) => div()
@@ -1165,11 +1164,9 @@ impl Workspace {
                         .border_l_1()
                         .border_color(theme::border_subtle())
                         .bg(theme::bg_panel())
-                        .child(ui::scroll_y(
-                            "review-scrollbar",
-                            &review_scroll,
-                            div().id("review-panel").child(self.render_review(true, window, cx)),
-                        ))
+                        // La revue défile elle-même (en-tête et décision épinglés) :
+                        // le panneau ne lui donne qu'une hauteur définie.
+                        .child(div().id("review-panel").flex_1().min_h_0().min_w_0().child(self.render_review(true, window, cx)))
                         .child(edge_handle("review-resize", Edge::Review, resizing).left_0()),
                 )
                 .into_any_element(),
@@ -1195,12 +1192,14 @@ impl Workspace {
                 .into_any_element(),
             (false, View::Intent(id)) => div().flex_1().min_w_0().min_h_0().child(self.render_thread(id, false, cx)).into_any_element(),
             (false, View::NewIntent) => div().flex_1().min_w_0().min_h_0().child(self.render_new_intent(cx)).into_any_element(),
+            // La revue en plein écran défile elle-même, comme dans le panneau.
             (true, _) => div()
                 .flex_1()
                 .min_w_0()
+                .min_h_0()
                 .flex()
                 .flex_col()
-                .child(ui::scroll_y("main-scrollbar", &main_scroll, div().id("main").child(self.render_review(false, window, cx))))
+                .child(div().id("main").size_full().min_h_0().child(self.render_review(false, window, cx)))
                 .into_any_element(),
             (false, View::Screen(_)) => div()
                 .flex_1()
