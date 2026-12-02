@@ -14,9 +14,22 @@ sont conservés pour les agents qui viennent après.
 cargo run -p zyvro -- <dossier du projet>
 ```
 
-Sans argument, Zyvro ouvre le dossier courant. Il range son journal dans `<projet>/.zyvro/`
-(exclu de Git dès l'ouverture). Il faut `codex` (manager) et `claude` (sessions) dans le PATH,
-connectés à leurs comptes.
+Zyvro rouvre les projets de la dernière fois, plus celui passé en argument, qu'il montre ; la
+toute première fois sans argument, le dossier courant. Il range le journal de chaque projet dans
+`<projet>/.zyvro/` (exclu de Git dès l'ouverture). Il faut `codex` (manager) et `claude`
+(sessions) dans le PATH, connectés à leurs comptes.
+
+**Plusieurs projets.** Un onglet par projet dans la barre de titre, avec sa pastille (au travail,
+t'attend) et le nombre de décisions qui t'attendent. « + » ou Ctrl O ouvre un dossier comme
+projet ; la croix d'un onglet (au survol) le ferme et arrête ses agents. Les projets qui ne sont
+pas à l'écran continuent : leurs agents travaillent, leurs décisions arrivent en notification
+(« kage · Plan à lancer · … ») et un clic sur la notification ouvre le bon projet ; l'icône dit
+combien de décisions t'attendent, et où. Chaque onglet retrouve la vue qu'il montrait. La liste
+est retenue d'un lancement à l'autre (`%APPDATA%\Zyvro\projects.json`, 8 projets au plus).
+Relancer `zyvro <dossier>` pendant que Zyvro tourne n'en démarre pas un second : le dossier
+s'ouvre dans un onglet de la fenêtre existante, qui revient au premier plan (port local et jeton
+dans `%APPDATA%\Zyvro\instance.json`). Chaque projet ouvert ajoute un thread et l'état de son
+journal (quelques Mo) ; le nombre de sessions et la mémoire libre se règlent par projet.
 
 **Fermer la fenêtre ne quitte pas Zyvro** : elle se cache, les agents continuent, et l'icône de
 Zyvro reste dans la zone de notification (un Z bleu, avec une pastille ambre quand une décision

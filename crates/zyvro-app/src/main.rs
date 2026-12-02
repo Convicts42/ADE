@@ -4,7 +4,8 @@
 //! réécriture de Discord) : un seul processus, pas de WebView. Le moteur du
 //! projet (journal, état, serveur MCP local) tourne dans le même processus.
 //!
-//! `zyvro [dossier du projet]` : sans argument, le dossier courant.
+//! `zyvro [dossier du projet]` : rouvre les projets de la dernière fois, plus
+//! celui-ci, à l'écran ; la toute première fois sans argument, le dossier courant.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -13,9 +14,11 @@ mod assets;
 mod checks_form;
 mod decisions;
 mod icons;
+mod instance;
 mod knowledge_view;
 mod overlays;
 mod palette;
+mod projects;
 mod review;
 mod screens;
 mod sidebar;
@@ -33,7 +36,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui_kit::{App, Bounds, Hsla, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size};
-use zyvro_engine::{AgentsConfig, Engine, McpServer, Orchestrator};
 
 use crate::tray::TrayEvent;
 use crate::workspace::Workspace;
@@ -42,33 +44,39 @@ use crate::workspace::Workspace;
 static TOLD_BACKGROUND: AtomicBool = AtomicBool::new(false);
 
 fn main() {
-    let root = std::env::args().nth(1).unwrap_or_else(|| ".".into());
-    let engine = match Engine::open(&root) {
-        Ok(engine) => engine,
-        Err(e) => {
-            eprintln!("Zyvro ne peut pas ouvrir le projet « {root} » : {e}");
-            std::process::exit(1);
-        }
-    };
-    let mcp = match McpServer::start(engine.clone()) {
-        Ok(server) => server,
-        Err(e) => {
-            eprintln!("Zyvro ne peut pas démarrer son serveur MCP : {e}");
-            std::process::exit(1);
-        }
-    };
-    let agents = Orchestrator::start(engine.clone(), &mcp, AgentsConfig::default());
-    // En développement seulement : de quoi brancher un agent à la main.
-    if cfg!(debug_assertions) {
-        println!("projet   {}", engine.root().display());
-        println!("url      {}", mcp.url());
-        println!("manager  {}", mcp.grant(zyvro_core::Actor::Manager));
-        println!("agent    {}", mcp.grant(zyvro_core::Actor::Agent("essai".into())));
-        // Pour piloter l'interface par ses outils pendant le développement.
-        println!("humain   {}", mcp.grant(zyvro_core::Actor::Human));
+    // Les projets de la dernière fois, plus celui de la ligne de commande.
+    let argument = std::env::args().nth(1).map(std::path::PathBuf::from);
+    // Zyvro tourne déjà : il ouvre ce dossier dans un onglet, celle-ci s'arrête.
+    if instance::hand_over(argument.clone()) {
+        return;
     }
+    let (roots, shown) = projects::at_launch(argument, projects::remembered());
+    let mut slots: Vec<projects::Slot> = Vec::new();
+    let mut active = 0;
+    let mut refused: Vec<String> = Vec::new();
+    for (i, root) in roots.iter().enumerate() {
+        match projects::open(root) {
+            Ok(opened) => {
+                if i == shown {
+                    active = slots.len();
+                }
+                let name = opened.engine.name();
+                slots.push(projects::Slot { root: opened.engine.root().to_path_buf(), name, held: Some(opened) });
+            }
+            Err(e) => refused.push(format!("« {} » : {e}", root.display())),
+        }
+    }
+    if slots.is_empty() {
+        eprintln!("Zyvro ne peut ouvrir aucun projet : {}", refused.join(" ; "));
+        std::process::exit(1);
+    }
+    for r in &refused {
+        eprintln!("projet laissé fermé : {r}");
+    }
+    projects::remember(&slots, active);
+    instance::listen();
+    let name = if slots.len() > 1 { format!("{} projets", slots.len()) } else { slots[0].name.clone() };
 
-    let name = engine.name();
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
         apply_base_theme(cx);
@@ -112,7 +120,13 @@ fn main() {
                     false
                 });
             }
-            let workspace = cx.new(|cx| Workspace::new(engine, mcp, agents, cx));
+            let workspace = cx.new(|cx| {
+                let mut ws = Workspace::new(slots, active, cx);
+                if !refused.is_empty() {
+                    ws.notify("Un projet est resté fermé", &refused.join(" ; "), cx);
+                }
+                ws
+            });
             let focus = workspace.read(cx).focus.clone();
             window.focus(&focus, cx);
             workspace
@@ -120,11 +134,23 @@ fn main() {
         .expect("ouverture de la fenêtre Zyvro");
         cx.activate(true);
 
-        // Les clics sur l'icône, relevés quatre fois par seconde.
-        if in_tray {
+        // Les clics sur l'icône et les ouvertures confiées par une autre
+        // instance, relevés quatre fois par seconde.
+        {
             cx.spawn(async move |cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_millis(250)).await;
+                    for request in instance::take() {
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            workspace.update(cx, |ws, cx| {
+                                ws.reopen(false, window, cx);
+                                window.activate_window();
+                                if let Some(root) = request.open {
+                                    ws.add_project(root, window, cx);
+                                }
+                            })
+                        });
+                    }
                     while let Some(event) = tray::try_event() {
                         let quit = event == TrayEvent::Quit;
                         let _ = window_handle.update(cx, |_, window, cx| {

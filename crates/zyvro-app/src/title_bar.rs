@@ -28,6 +28,7 @@ impl Workspace {
             IconName::Bell
         };
 
+        let closable = self.snapshot.projects.len() > 1;
         let projects: Vec<AnyElement> = self
             .snapshot
             .projects
@@ -35,6 +36,7 @@ impl Workspace {
             .enumerate()
             .map(|(i, p)| {
                 let on = i == self.active_project;
+                let group = gpui_kit::SharedString::from(format!("project-tab-{i}"));
                 let tone = match p.activity {
                     Activity::Idle => None,
                     Activity::Running => Some(Tone::Running),
@@ -54,6 +56,7 @@ impl Workspace {
                     .font_weight(FontWeight::MEDIUM)
                     .line_height(relative(1.))
                     .cursor_pointer()
+                    .group(group.clone())
                     .map(|d| {
                         if on {
                             d.bg(theme::bg_hover())
@@ -65,13 +68,30 @@ impl Workspace {
                                 .hover(|s| s.text_color(theme::text_primary()))
                         }
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.active_project = i;
-                        cx.notify();
-                    }))
+                    .on_click(cx.listener(move |this, _, w, cx| this.switch_project(i, w, cx)))
                     .child(ui::dot(tone, true))
                     .child(p.name.clone())
                     .when(p.waiting > 0, |d| d.child(ui::badge(p.waiting)))
+                    // Fermer l'onglet : ses agents s'arrêtent ; le dernier reste.
+                    .when(closable, |d| {
+                        d.child(
+                            div()
+                                .id(("project-close", i))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(u(16.))
+                                .rounded(u(4.))
+                                .invisible()
+                                .group_hover(group.clone(), |s| s.visible())
+                                .hover(|s| s.bg(theme::bg_raised()))
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    cx.stop_propagation();
+                                    this.close_project(i, w, cx);
+                                }))
+                                .child(ui::icon(IconName::Close, 10., theme::text_tertiary())),
+                        )
+                    })
                     .into_any_element()
             })
             .collect();

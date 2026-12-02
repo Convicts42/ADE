@@ -141,8 +141,9 @@ impl Drop for McpServer {
     }
 }
 
-/// 128 bits tirés des graines aléatoires du système (sans dépendance de plus).
-fn random_token() -> String {
+/// Un jeton imprévisible : 128 bits tirés des graines aléatoires du système
+/// (sans dépendance de plus).
+pub fn random_token() -> String {
     let part = || {
         let mut h = RandomState::new().build_hasher();
         h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));

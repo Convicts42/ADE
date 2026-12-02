@@ -1,0 +1,131 @@
+//! Plusieurs projets ouverts à la fois. Chacun garde son moteur, son serveur
+//! MCP et ses agents, qui continuent de travailler quand il n'est pas à
+//! l'écran ; un onglet de la barre de titre par projet. La liste des projets
+//! ouverts est retenue d'un lancement à l'autre (`%APPDATA%\Zyvro\projects.json`).
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use zyvro_engine::{AgentsConfig, Engine, McpServer, Orchestrator};
+
+use crate::workspace::View;
+
+/// Projets ouverts en même temps, au plus : chacun a son serveur et ses agents.
+pub(crate) const MAX_OPEN: usize = 8;
+
+/// Un projet ouvert : son moteur, son serveur MCP, ses agents.
+pub(crate) struct Opened {
+    pub(crate) engine: Arc<Engine>,
+    pub(crate) mcp: McpServer,
+    pub(crate) agents: Orchestrator,
+    /// Ce qu'il montrait quand on l'a quitté.
+    pub(crate) view: Option<View>,
+}
+
+/// Un onglet : le projet actif a ses parties dans le Workspace (`held` vide),
+/// les autres les gardent ici.
+pub(crate) struct Slot {
+    pub(crate) root: PathBuf,
+    pub(crate) name: String,
+    pub(crate) held: Option<Opened>,
+}
+
+/// Ouvre un projet : son journal, son serveur MCP, ses agents.
+pub(crate) fn open(root: &Path) -> Result<Opened, String> {
+    let engine = Engine::open(root).map_err(|e| e.to_string())?;
+    let mcp = McpServer::start(engine.clone()).map_err(|e| format!("serveur MCP : {e}"))?;
+    let agents = Orchestrator::start(engine.clone(), &mcp, AgentsConfig::default());
+    if cfg!(debug_assertions) {
+        println!("projet   {}", engine.root().display());
+        println!("url      {}", mcp.url());
+        println!("humain   {}", mcp.grant(zyvro_core::Actor::Human));
+    }
+    Ok(Opened { engine, mcp, agents, view: None })
+}
+
+/// Le même dossier, quelle que soit la façon de l'écrire.
+pub(crate) fn same(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    norm(a) == norm(b)
+}
+
+/// Ce qui est retenu d'un lancement à l'autre.
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+pub(crate) struct Remembered {
+    #[serde(default)]
+    pub(crate) open: Vec<PathBuf>,
+    #[serde(default)]
+    pub(crate) active: Option<PathBuf>,
+}
+
+fn file() -> Option<PathBuf> {
+    let base = std::env::var_os("APPDATA").or_else(|| std::env::var_os("XDG_CONFIG_HOME")).map(PathBuf::from)?;
+    // Les versions de développement ne touchent pas à la liste de la version installée.
+    let name = if cfg!(debug_assertions) { "projects-dev.json" } else { "projects.json" };
+    Some(base.join("Zyvro").join(name))
+}
+
+pub(crate) fn remembered() -> Remembered {
+    file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+pub(crate) fn remember(slots: &[Slot], active: usize) {
+    let Some(path) = file() else { return };
+    let data = Remembered { open: slots.iter().map(|s| s.root.clone()).collect(), active: slots.get(active).map(|s| s.root.clone()) };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&data) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
+/// Les projets à ouvrir au lancement, dans l'ordre des onglets, et lequel
+/// montrer : ceux de la dernière fois (s'ils existent encore), plus celui de
+/// la ligne de commande, qui passe devant les yeux.
+pub(crate) fn at_launch(argument: Option<PathBuf>, last: Remembered) -> (Vec<PathBuf>, usize) {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for root in last.open.into_iter().filter(|p| p.join(".zyvro").exists() || p.join(".git").exists()) {
+        if !roots.iter().any(|r| same(r, &root)) {
+            roots.push(root);
+        }
+    }
+    roots.truncate(MAX_OPEN);
+    let shown = match argument {
+        Some(arg) => match roots.iter().position(|r| same(r, &arg)) {
+            Some(i) => i,
+            None => {
+                roots.push(arg);
+                roots.len() - 1
+            }
+        },
+        None => last.active.and_then(|a| roots.iter().position(|r| same(r, &a))).unwrap_or(0),
+    };
+    if roots.is_empty() {
+        roots.push(PathBuf::from("."));
+    }
+    (roots, shown)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_projects_of_last_time_come_back() {
+        let dir = std::env::temp_dir().join(format!("zyvro-projets-{}", std::process::id()));
+        let (a, b, gone) = (dir.join("a"), dir.join("b"), dir.join("parti"));
+        for p in [&a, &b] {
+            std::fs::create_dir_all(p.join(".git")).unwrap();
+        }
+        let last = || Remembered { open: vec![a.clone(), gone.clone(), b.clone(), a.clone()], active: Some(b.clone()) };
+        assert_eq!(at_launch(None, last()), (vec![a.clone(), b.clone()], 1), "le dossier disparu et le doublon partent ; b reste à l'écran");
+        let c = dir.join("c");
+        std::fs::create_dir_all(c.join(".git")).unwrap();
+        assert_eq!(at_launch(Some(c.clone()), last()), (vec![a.clone(), b.clone(), c.clone()], 2), "la ligne de commande s'ajoute et passe devant");
+        assert_eq!(at_launch(Some(a.clone()), last()).1, 0, "déjà ouvert : on le montre");
+        assert_eq!(at_launch(None, Remembered::default()), (vec![PathBuf::from(".")], 0), "première fois : le dossier courant");
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

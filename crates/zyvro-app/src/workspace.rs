@@ -4,6 +4,7 @@
 //! les mêmes outils que les agents, en tant qu'humain.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -85,10 +86,14 @@ pub struct Workspace {
     toast_seq: u64,
     /// La fenêtre a le clavier : pas de notification Windows pour ce qu'on voit déjà.
     window_active: bool,
-    /// Ce qui a déjà été signalé (décisions, réponses du manager) ; `None` avant le premier relevé.
-    attention: Option<Attention>,
-    /// Où mène un clic sur la dernière notification.
-    last_notified: Option<View>,
+    /// Ce qui a déjà été signalé (décisions, réponses du manager), par projet ;
+    /// absent avant son premier relevé.
+    attention: HashMap<PathBuf, Attention>,
+    /// Où mène un clic sur la dernière notification : un projet, une vue.
+    last_notified: Option<(PathBuf, View)>,
+    /// Les projets ouverts, un onglet chacun, dans l'ordre ; celui de
+    /// `active_project` a ses parties dans `engine`, `mcp` et `agents`.
+    pub(crate) slots: Vec<crate::projects::Slot>,
     /// Le retour sur cette intention attend ta confirmation.
     pub(crate) confirm_revert: Option<IntentId>,
     /// Une intention qui a quitté la mémoire, relue depuis le journal pour
@@ -96,22 +101,23 @@ pub struct Workspace {
     pub(crate) archived: Option<(IntentId, Option<Arc<zyvro_core::ProjectState>>)>,
     /// Alt pressé seul, sans autre touche : au relâchement, le menu s'ouvre.
     alt_armed: bool,
+    /// Zyvro vient de se ramener au premier plan : Windows simule pour cela
+    /// un Alt, qui ne doit pas ouvrir le menu.
+    raised_at: Option<std::time::Instant>,
     me: Human,
 }
 
 impl Workspace {
-    pub fn new(engine: Arc<Engine>, mcp: McpServer, agents: Orchestrator, cx: &mut Context<Self>) -> Self {
-        // Chaque changement du moteur (y compris venu d'un agent par MCP)
-        // redessine la fenêtre.
-        let mut changes = engine.changes();
-        cx.spawn(async move |this, cx| {
-            while changes.next().await.is_some() {
-                if this.update(cx, |ws, cx| ws.refresh(cx)).is_err() {
-                    break;
-                }
+    /// `slots` : les projets ouverts, chacun avec ses parties ; `active` : celui qu'on montre.
+    pub fn new(mut slots: Vec<crate::projects::Slot>, active: usize, cx: &mut Context<Self>) -> Self {
+        // Chaque changement d'un moteur (y compris venu d'un agent par MCP)
+        // redessine la fenêtre : badges des onglets, notifications.
+        for slot in &slots {
+            if let Some(opened) = &slot.held {
+                Self::listen(&opened.engine, cx);
             }
-        })
-        .detach();
+        }
+        let crate::projects::Opened { engine, mcp, agents, .. } = slots[active].held.take().expect("le projet montré est ouvert");
 
         let me = Human::from_env();
         let mut ws = Self {
@@ -131,7 +137,8 @@ impl Workspace {
             engine,
             mcp,
             agents,
-            active_project: 0,
+            active_project: active,
+            slots,
             dnd: false,
             zoom: Zoom::default(),
             menu_open: false,
@@ -146,11 +153,12 @@ impl Workspace {
             knowledge_view: None,
             toast_seq: 0,
             window_active: true,
-            attention: None,
+            attention: HashMap::new(),
             last_notified: None,
             confirm_revert: None,
             archived: None,
             alt_armed: false,
+            raised_at: None,
             me,
         };
         ws.snapshot = ws.build_snapshot();
@@ -261,9 +269,31 @@ impl Workspace {
         } else {
             Activity::Idle
         };
-        let name = self.engine.name();
+        // Un onglet par projet ouvert, avec ce qui l'attend ; les autres continuent.
+        let projects = self
+            .slots
+            .iter()
+            .enumerate()
+            .map(|(i, slot)| {
+                if i == self.active_project {
+                    return Project { id: slot.root.display().to_string(), name: slot.name.clone(), activity, waiting };
+                }
+                let Some(opened) = slot.held.as_ref() else {
+                    return Project { id: slot.root.display().to_string(), name: slot.name.clone(), activity: Activity::Idle, waiting: 0 };
+                };
+                let (waiting, running) = opened.engine.read(|s| (s.waiting_count(), s.tasks.values().any(|t| t.stage == zyvro_core::work::Stage::Running)));
+                let activity = if waiting > 0 {
+                    Activity::Waiting
+                } else if running || !opened.agents.agents().is_empty() {
+                    Activity::Running
+                } else {
+                    Activity::Idle
+                };
+                Project { id: slot.root.display().to_string(), name: slot.name.clone(), activity, waiting }
+            })
+            .collect();
         ShellSnapshot {
-            projects: vec![Project { id: name.clone(), name, activity, waiting }],
+            projects,
             branch: git_branch(self.engine.root()),
             ahead: None,
             build: None,
@@ -281,41 +311,61 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Relève ce qui vient d'arriver pour l'humain — une décision ouverte, une
-    /// réponse du manager — et le signale par une notification Windows quand
-    /// la fenêtre n'est pas sous ses yeux. Une décision que Zyvro tranche seul
-    /// dans la foulée n'est pas signalée. « Ne pas déranger » les tait toutes.
+    /// Les moteurs ouverts, celui à l'écran d'abord, avec leur dossier.
+    fn engines(&self) -> Vec<(PathBuf, Arc<Engine>)> {
+        let mut all = vec![(self.engine.root().to_path_buf(), self.engine.clone())];
+        all.extend(self.slots.iter().filter_map(|s| s.held.as_ref().map(|o| (s.root.clone(), o.engine.clone()))));
+        all
+    }
+
+    /// Relève, dans chaque projet ouvert, ce qui vient d'arriver pour l'humain
+    /// — une décision ouverte, une réponse du manager — et le signale par une
+    /// notification Windows quand ce n'est pas sous ses yeux (fenêtre cachée,
+    /// ou un autre projet à l'écran). Une décision que Zyvro tranche seul dans
+    /// la foulée n'est pas signalée. « Ne pas déranger » les tait toutes.
     fn watch_attention(&mut self, cx: &mut Context<Self>) {
-        let (open, replies) = self.engine.read(|s| {
-            let open: Vec<DecisionId> = s.open_decisions().map(|d| d.id).collect();
-            let replies: Vec<(IntentId, usize)> =
-                s.intents.values().map(|i| (i.id, i.messages.iter().filter(|m| m.from == Actor::Manager).count())).collect();
-            (open, replies)
-        });
+        let shown = self.engine.root().to_path_buf();
+        let mut waiting_total = 0usize;
+        let mut waiting_where: Vec<String> = Vec::new();
+        let mut fresh: Vec<(PathBuf, Signal)> = Vec::new();
+        for (root, engine) in self.engines() {
+            let (open, replies) = engine.read(|s| {
+                let open: Vec<DecisionId> = s.open_decisions().map(|d| d.id).collect();
+                let replies: Vec<(IntentId, usize)> =
+                    s.intents.values().map(|i| (i.id, i.messages.iter().filter(|m| m.from == Actor::Manager).count())).collect();
+                (open, replies)
+            });
+            if !open.is_empty() {
+                waiting_total += open.len();
+                waiting_where.push(engine.name());
+            }
+            let first = !self.attention.contains_key(&root);
+            let seen = self.attention.entry(root.clone()).or_default();
+            for id in open {
+                if seen.decisions.insert(id) && !first {
+                    fresh.push((root.clone(), Signal::Decision(id)));
+                }
+            }
+            for (intent, count) in replies {
+                let before = seen.replies.insert(intent, count).unwrap_or(0);
+                if count > before && !first {
+                    fresh.push((root.clone(), Signal::Reply(intent)));
+                }
+            }
+        }
         let agents = self.snapshot.agents_active;
-        let tooltip = match (open.len(), agents) {
+        let place = if self.slots.len() > 1 { waiting_where.join(", ") } else { self.engine.name() };
+        let tooltip = match (waiting_total, agents) {
             (0, 0) => format!("Zyvro · {}", self.engine.name()),
             (0, n) => format!("Zyvro · {} · {n} agent{} au travail", self.engine.name(), if n > 1 { "s" } else { "" }),
-            (1, _) => format!("Zyvro · {} · une décision t’attend", self.engine.name()),
-            (n, _) => format!("Zyvro · {} · {n} décisions t’attendent", self.engine.name()),
+            (1, _) => format!("Zyvro · {place} · une décision t’attend"),
+            (n, _) => format!("Zyvro · {place} · {n} décisions t’attendent"),
         };
-        crate::tray::set_status(&tooltip, !open.is_empty());
-
-        let first = self.attention.is_none();
-        let seen = self.attention.get_or_insert_with(Attention::default);
-        let mut fresh = Vec::new();
-        for id in open {
-            if seen.decisions.insert(id) && !first {
-                fresh.push(Signal::Decision(id));
-            }
-        }
-        for (intent, count) in replies {
-            let before = seen.replies.insert(intent, count).unwrap_or(0);
-            if count > before && !first {
-                fresh.push(Signal::Reply(intent));
-            }
-        }
-        if fresh.is_empty() || self.dnd || self.in_sight() {
+        crate::tray::set_status(&tooltip, waiting_total > 0);
+        // Ce qui arrive dans le projet à l'écran, fenêtre visible, se voit déjà.
+        let in_sight = self.in_sight();
+        fresh.retain(|(root, _)| !(in_sight && *root == shown));
+        if fresh.is_empty() || self.dnd {
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -330,40 +380,50 @@ impl Workspace {
         self.window_active && !crate::tray::hidden()
     }
 
-    fn signal(&mut self, fresh: Vec<Signal>) {
-        if self.dnd || self.in_sight() {
+    fn signal(&mut self, fresh: Vec<(PathBuf, Signal)>) {
+        if self.dnd {
             return;
         }
-        let mut items: Vec<(View, String, String)> = self.engine.read(|s| {
-            fresh
-                .iter()
-                .filter_map(|signal| match signal {
-                    Signal::Decision(id) => {
-                        let d = s.decisions.get(id).filter(|d| d.is_open())?;
-                        let intent = s.intent_of(d);
-                        let place = intent.and_then(|i| s.intents.get(&i)).map_or_else(|| "Atelier".to_owned(), |i| i.title());
-                        let view = intent.map_or(View::Screen(Destination::Atelier), View::Intent);
-                        Some((view, format!("{} · {place}", d.kind.label()), d.title.clone()))
-                    }
-                    Signal::Reply(id) => {
-                        let intent = s.intents.get(id)?;
-                        let said = intent.messages.iter().rev().find(|m| m.from == Actor::Manager)?;
-                        Some((View::Intent(*id), format!("Le manager a répondu · {}", intent.title()), said.text.replace("**", "")))
-                    }
-                })
-                .collect()
-        });
+        let shown = self.engine.root().to_path_buf();
+        let several = self.slots.len() > 1;
+        let mut items: Vec<(PathBuf, View, String, String)> = Vec::new();
+        for (root, engine) in self.engines() {
+            if self.in_sight() && root == shown {
+                continue;
+            }
+            let prefix = if several { format!("{} · ", engine.name()) } else { String::new() };
+            let mine: Vec<&Signal> = fresh.iter().filter(|(r, _)| *r == root).map(|(_, s)| s).collect();
+            items.extend(engine.read(|s| {
+                mine.iter()
+                    .filter_map(|signal| match signal {
+                        Signal::Decision(id) => {
+                            let d = s.decisions.get(id).filter(|d| d.is_open())?;
+                            let intent = s.intent_of(d);
+                            let place = intent.and_then(|i| s.intents.get(&i)).map_or_else(|| "Atelier".to_owned(), |i| i.title());
+                            let view = intent.map_or(View::Screen(Destination::Atelier), View::Intent);
+                            Some((root.clone(), view, format!("{prefix}{} · {place}", d.kind.label()), d.title.clone()))
+                        }
+                        Signal::Reply(id) => {
+                            let intent = s.intents.get(id)?;
+                            let said = intent.messages.iter().rev().find(|m| m.from == Actor::Manager)?;
+                            Some((root.clone(), View::Intent(*id), format!("{prefix}Le manager a répondu · {}", intent.title()), said.text.replace("**", "")))
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            }));
+        }
         // Une décision et une réponse dans le même fil : la décision suffit.
-        let decided: HashSet<View> = items.iter().filter(|(_, title, _)| !title.starts_with("Le manager a répondu")).map(|(v, ..)| *v).collect();
-        items.retain(|(view, title, _)| !(title.starts_with("Le manager a répondu") && decided.contains(view)));
+        let replied = |title: &str| title.contains("Le manager a répondu");
+        let decided: HashSet<(PathBuf, View)> = items.iter().filter(|(.., t, _)| !replied(t)).map(|(r, v, ..)| (r.clone(), *v)).collect();
+        items.retain(|(root, view, title, _)| !(replied(title) && decided.contains(&(root.clone(), *view))));
         let Some(first) = items.first().cloned() else { return };
         let (title, text) = if items.len() == 1 {
-            (first.1, first.2)
+            (first.2, first.3)
         } else {
-            let list: Vec<&str> = items.iter().take(3).map(|(_, t, _)| t.as_str()).collect();
+            let list: Vec<&str> = items.iter().take(3).map(|(_, _, t, _)| t.as_str()).collect();
             (format!("Zyvro · {} choses t’attendent", items.len()), list.join(" · "))
         };
-        self.last_notified = Some(first.0);
+        self.last_notified = Some((first.0, first.1));
         if cfg!(debug_assertions) {
             println!("notification  {title} — {text}");
         }
@@ -371,16 +431,132 @@ impl Workspace {
     }
 
     /// La fenêtre revient (icône ou notification) : après un clic sur une
-    /// notification, elle s'ouvre sur ce qu'elle annonçait.
+    /// notification, elle s'ouvre sur ce qu'elle annonçait, dans son projet.
     pub(crate) fn reopen(&mut self, from_notification: bool, window: &mut Window, cx: &mut Context<Self>) {
         crate::tray::show_main();
-        if from_notification && let Some(view) = self.last_notified.take() {
+        self.raised_at = Some(std::time::Instant::now());
+        if from_notification && let Some((root, view)) = self.last_notified.take() {
+            if let Some(i) = self.slots.iter().position(|s| s.root == root) {
+                self.switch_project(i, window, cx);
+            }
             match view {
                 View::Intent(id) => self.select_intent(id, window, cx),
                 other => self.set_view(other, window, cx),
             }
         }
         cx.notify();
+    }
+
+    /// Suit les changements d'un moteur : chaque événement (y compris venu
+    /// d'un agent par MCP) redessine la fenêtre. S'arrête avec lui.
+    fn listen(engine: &Arc<Engine>, cx: &mut Context<Self>) {
+        let mut changes = engine.changes();
+        cx.spawn(async move |this, cx| {
+            while changes.next().await.is_some() {
+                if this.update(cx, |ws, cx| ws.refresh(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Montre un autre projet ouvert : le projet à l'écran garde ses parties
+    /// (et ses agents) dans son onglet, et y retrouvera sa vue.
+    pub(crate) fn switch_project(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index == self.active_project || index >= self.slots.len() {
+            return;
+        }
+        let Some(target) = self.slots[index].held.take() else { return };
+        let crate::projects::Opened { engine, mcp, agents, view } = target;
+        let previous = crate::projects::Opened {
+            engine: std::mem::replace(&mut self.engine, engine),
+            mcp: std::mem::replace(&mut self.mcp, mcp),
+            agents: std::mem::replace(&mut self.agents, agents),
+            view: Some(self.view),
+        };
+        self.slots[self.active_project].held = Some(previous);
+        self.active_project = index;
+        // Ce qui appartenait à l'autre projet ne suit pas.
+        self.review = None;
+        self.archived = None;
+        self.confirm_revert = None;
+        self.thread_seen = None;
+        self.composer = None;
+        self.knowledge_view = None;
+        self.checks_form = None;
+        let view = view.unwrap_or_else(|| self.default_view());
+        self.set_view(view, window, cx);
+        crate::projects::remember(&self.slots, self.active_project);
+        self.refresh(cx);
+    }
+
+    /// « + » ou Ctrl O : choisir un dossier à ouvrir comme projet.
+    pub(crate) fn choose_project(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Ouvrir comme projet".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(root) = paths.into_iter().next() else { return };
+            let Some(window) = cx.update(|cx| cx.active_window()) else { return };
+            window
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |ws, cx| ws.add_project(root, window, cx)).ok();
+                })
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Ouvre un projet de plus (ou montre celui qui l'est déjà).
+    pub(crate) fn add_project(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(i) = self.slots.iter().position(|s| crate::projects::same(&s.root, &root)) {
+            self.switch_project(i, window, cx);
+            return;
+        }
+        if self.slots.len() >= crate::projects::MAX_OPEN {
+            self.notify("Trop de projets ouverts", &format!("Au plus {} : ferme un onglet d’abord (chacun garde son serveur et ses agents).", crate::projects::MAX_OPEN), cx);
+            return;
+        }
+        match crate::projects::open(&root) {
+            Ok(opened) => {
+                Self::listen(&opened.engine, cx);
+                let name = opened.engine.name();
+                let root = opened.engine.root().to_path_buf();
+                self.slots.push(crate::projects::Slot { root, name: name.clone(), held: Some(opened) });
+                self.switch_project(self.slots.len() - 1, window, cx);
+                self.notify(&format!("{name} ouvert"), "Ses agents travaillent aussi quand un autre projet est à l’écran.", cx);
+            }
+            Err(e) => self.notify("Ce dossier ne s’ouvre pas comme projet", &e, cx),
+        }
+    }
+
+    /// Ferme l'onglet d'un projet : ses agents s'arrêtent, son serveur aussi.
+    /// Le dernier projet reste ouvert.
+    pub(crate) fn close_project(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.slots.len() < 2 || index >= self.slots.len() {
+            return;
+        }
+        if index == self.active_project {
+            let next = if index + 1 < self.slots.len() { index + 1 } else { index - 1 };
+            self.switch_project(next, window, cx);
+        }
+        let slot = self.slots.remove(index);
+        if index < self.active_project {
+            self.active_project -= 1;
+        }
+        if let Some(opened) = slot.held {
+            opened.agents.stop_all();
+            self.attention.remove(&slot.root);
+            drop(opened);
+        }
+        crate::projects::remember(&self.slots, self.active_project);
+        self.notify(&format!("{} fermé", slot.name), "Ses agents sont arrêtés ; son journal garde tout. « + » le rouvre.", cx);
+        self.refresh(cx);
     }
 
     /// Répond à une décision, en tant qu'humain.
@@ -444,11 +620,7 @@ impl Workspace {
                     self.notify("Agents repris", "Le manager et les sessions repartent sur le travail en attente.", cx);
                 }
             }
-            Action::OpenProject => self.notify(
-                "Ouvrir un projet",
-                "Pour l’instant, Zyvro ouvre le dossier où il est lancé (ou celui passé en argument).",
-                cx,
-            ),
+            Action::OpenProject => self.choose_project(cx),
             Action::ToggleDoNotDisturb => self.dnd = !self.dnd,
             Action::ZoomIn => self.set_zoom(self.zoom.zoom_in(), window),
             Action::ZoomOut => self.set_zoom(self.zoom.zoom_out(), window),
@@ -457,7 +629,11 @@ impl Workspace {
             Action::Minimize => window.minimize_window(),
             Action::Quit => {
                 self.agents.stop_all();
+                for opened in self.slots.iter().filter_map(|s| s.held.as_ref()) {
+                    opened.agents.stop_all();
+                }
                 crate::tray::remove();
+                crate::instance::forget();
                 cx.quit();
             }
         }
@@ -520,6 +696,10 @@ impl Workspace {
     fn on_modifiers(&mut self, event: &ModifiersChangedEvent, window: &mut Window, cx: &mut Context<Self>) {
         let m = event.modifiers;
         let alt_only = m.alt && !m.control && !m.shift && !m.platform;
+        if self.raised_at.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+            self.alt_armed = false;
+            return;
+        }
         if alt_only {
             self.alt_armed = true;
         } else if self.alt_armed && !m.alt && !m.control && !m.shift && !m.platform {
