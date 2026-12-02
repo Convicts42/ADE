@@ -41,8 +41,11 @@ pub struct Policy {
     pub chain_plans: bool,
     /// L'agent qui tient le rôle de manager : Codex (forfait ChatGPT) ou
     /// Claude Code (abonnement Claude, le même que les sessions).
-    #[serde(default = "manager")]
+    #[serde(default = "codex")]
     pub manager: Provider,
+    /// L'agent qui fait la relecture croisée : Codex ou Claude Code.
+    #[serde(default = "codex")]
+    pub reviewer: Provider,
 }
 
 /// Sessions en parallèle par défaut.
@@ -58,7 +61,7 @@ fn yes() -> bool {
     true
 }
 
-fn manager() -> Provider {
+fn codex() -> Provider {
     Provider::Codex
 }
 
@@ -68,7 +71,7 @@ fn pause_at() -> u8 {
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true, manager: Provider::Codex }
+        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true, manager: Provider::Codex, reviewer: Provider::Codex }
     }
 }
 

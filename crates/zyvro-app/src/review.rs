@@ -1009,8 +1009,8 @@ fn summary(task: &Task) -> Div {
 /// Ce que fait l'agent sur cette tâche, en direct : ses dernières étapes.
 fn live_card(agent: &AgentInfo, now: u64) -> Div {
     let (who, name) = match agent.kind {
-        AgentKind::Reviewer => (Identity::Gpt, "Relecture Codex"),
-        _ => (Identity::Claude, "Session Claude"),
+        AgentKind::Reviewer => (Identity::of(agent.provider), format!("Relecture {}", agent.provider.label())),
+        _ => (Identity::Claude, "Session Claude".to_owned()),
     };
     let tone = if agent.kind == AgentKind::Reviewer { Tone::Review } else { Tone::Running };
     ui::card()
@@ -1218,13 +1218,13 @@ fn verdict_tone(v: Verdict) -> Tone {
     }
 }
 
-/// La relecture par Codex : chaque tour, le plus récent d'abord.
+/// La relecture croisée : chaque tour, le plus récent d'abord.
 fn reviews_body(reviews: &[AgentReview]) -> Div {
     div()
         .flex()
         .flex_col()
         .gap(u(sp::S7))
-        .when(reviews.is_empty(), |c| c.child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).child("Codex relit les changements de la session.")))
+        .when(reviews.is_empty(), |c| c.child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).child("Le relecteur relit les changements de la session.")))
         .children(reviews.iter().enumerate().rev().map(|(i, r)| {
             div()
                 .flex()

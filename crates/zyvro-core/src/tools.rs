@@ -130,6 +130,9 @@ pub struct PolicySet {
     /// L'agent manager : « codex » ou « claude ».
     #[serde(default)]
     pub manager: Option<crate::cost::Provider>,
+    /// L'agent de la relecture croisée : « codex » ou « claude ».
+    #[serde(default)]
+    pub reviewer: Option<crate::cost::Provider>,
 }
 
 /// Une tâche proposée dans un plan.
@@ -877,6 +880,9 @@ fn policy_set(state: &ProjectState, actor: &Actor, input: PolicySet) -> Result<O
     }
     if let Some(manager) = input.manager {
         policy.manager = manager;
+    }
+    if let Some(reviewer) = input.reviewer {
+        policy.reviewer = reviewer;
     }
     let policy = policy.normalized();
     require(policy != state.policy, "ces réglages sont déjà en place")?;
@@ -1782,6 +1788,9 @@ mod tests {
         assert_eq!(s.policy.manager, crate::cost::Provider::Codex, "Codex reste le manager par défaut");
         run(&mut s, Actor::Human, POLICY_SET, json!({ "manager": "claude" })).unwrap();
         assert_eq!(s.policy.manager, crate::cost::Provider::Claude);
+        assert_eq!(s.policy.reviewer, crate::cost::Provider::Codex, "la relecture ne suit pas le manager");
+        run(&mut s, Actor::Human, POLICY_SET, json!({ "reviewer": "claude" })).unwrap();
+        assert_eq!(s.policy.reviewer, crate::cost::Provider::Claude);
     }
 
     #[test]

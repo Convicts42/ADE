@@ -599,6 +599,7 @@ fn agent_identity(kind: AgentKind, provider: Provider) -> (&'static str, Identit
         AgentKind::Manager if provider == Provider::Claude => ("Manager · Claude", Identity::Claude),
         AgentKind::Manager => ("Manager · Codex", Identity::Gpt),
         AgentKind::Session => ("Session Claude", Identity::Claude),
+        AgentKind::Reviewer if provider == Provider::Claude => ("Relecture Claude", Identity::Claude),
         AgentKind::Reviewer => ("Relecture Codex", Identity::Gpt),
     }
 }

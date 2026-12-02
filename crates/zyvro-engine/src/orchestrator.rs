@@ -55,9 +55,11 @@ pub struct AgentsConfig {
     pub session_model: String,
     /// Modèle du manager quand c'est Claude Code qui tient le rôle.
     pub manager_model: String,
+    /// Modèle du relecteur quand c'est Claude Code qui relit.
+    pub reviewer_model: String,
     /// Lancer des agents ; `ZYVRO_AGENTS=off` les coupe au démarrage.
     pub enabled: bool,
-    /// Relecture croisée par Codex avant l'humain ; `ZYVRO_REVIEW=off` la coupe.
+    /// Relecture croisée par un agent avant l'humain ; `ZYVRO_REVIEW=off` la coupe.
     pub cross_review: bool,
     /// Une commande de vérification au plus (`ZYVRO_CHECK_TIMEOUT`, en minutes).
     pub check_timeout: std::time::Duration,
@@ -78,6 +80,7 @@ impl Default for AgentsConfig {
             slots: env("ZYVRO_SLOTS").and_then(|v| v.parse().ok()).filter(|n: &usize| *n > 0),
             session_model: env("ZYVRO_SESSION_MODEL").unwrap_or_else(|| "sonnet".into()),
             manager_model: env("ZYVRO_MANAGER_MODEL").unwrap_or_else(|| "opus".into()),
+            reviewer_model: env("ZYVRO_REVIEWER_MODEL").unwrap_or_else(|| "opus".into()),
             enabled: env("ZYVRO_AGENTS").is_none_or(|v| v != "off"),
             cross_review: env("ZYVRO_REVIEW").is_none_or(|v| v != "off"),
             check_timeout: env("ZYVRO_CHECK_TIMEOUT")
@@ -1184,7 +1187,8 @@ impl Inner {
                 .collect()
         });
         let mut free = MAX_REVIEWERS.saturating_sub(reviewers);
-        let mut codex: Option<QuotaGate> = None;
+        let reviewer = self.reviewer_provider();
+        let mut gate: Option<QuotaGate> = None;
         for (task, step) in steps {
             match step {
                 ReviewStep::Wait => {}
@@ -1218,18 +1222,18 @@ impl Inner {
                     if paused || free == 0 || self.book().reviewers.contains_key(&task.id) {
                         continue;
                     }
-                    // Le relecteur tourne sur le forfait Codex.
-                    let gate = codex.get_or_insert_with(|| self.quota(Provider::Codex));
+                    // Le relecteur tourne sur l'abonnement de son fournisseur.
+                    let gate = gate.get_or_insert_with(|| self.quota(reviewer));
                     match gate {
                         QuotaGate::Open => {
                             free -= 1;
                             self.start_reviewer(task);
                         }
                         QuotaGate::Hold => {
-                            // Codex en pause : tu relis sans le relecteur.
+                            // Son abonnement en pause : tu relis sans le relecteur.
                             self.book().review_skipped.insert(
                                 task.id,
-                                "Codex est en pause (limite atteinte ou seuil de tes réglages)".to_owned(),
+                                format!("{} est en pause (limite atteinte ou seuil de tes réglages)", reviewer.label()),
                             );
                             self.engine.poke();
                         }
@@ -1404,7 +1408,7 @@ impl Inner {
             Running {
                 info: AgentInfo {
                     kind: AgentKind::Reviewer,
-                    provider: Provider::Codex,
+                    provider: self.reviewer_provider(),
                     name: reviewer_name(task.id),
                     target: task.id.to_string(),
                     title: task.title.clone(),
@@ -1424,8 +1428,8 @@ impl Inner {
         tokio::spawn(async move { this.run_reviewer(task, stop_rx).await });
     }
 
-    /// Un relecteur Codex, en lecture seule dans le worktree de la tâche, qui
-    /// rend son verdict par `zyvro_review_submit`.
+    /// Un relecteur (Codex ou Claude Code, selon les réglages), en lecture seule
+    /// dans le worktree de la tâche, qui rend son verdict par `zyvro_review_submit`.
     async fn run_reviewer(self: Arc<Self>, task: Task, stop: oneshot::Receiver<()>) {
         let started_at = now_ms();
         let name = reviewer_name(task.id);
@@ -1450,43 +1454,15 @@ impl Inner {
                 let knowledge = self.engine.read(|s| knowledge_section(s, &format!("{} {}", task.title, task.brief), 4));
                 let prompt = reviewer_prompt(&task, &diff, previous.as_ref(), checked.as_ref(), &knowledge);
                 let token = self.mcp.grant(Actor::Agent(name.clone()));
-                let mut cmd = Command::new(&self.config.codex);
-                cmd.args(["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C"])
-                    .arg(&workdir)
-                    .arg("-c")
-                    .arg(format!("mcp_servers.zyvro.url=\"{}\"", self.mcp.url()))
-                    .arg("-c")
-                    .arg("mcp_servers.zyvro.bearer_token_env_var=\"ZYVRO_TOKEN\"")
-                    .arg("-c")
-                    .arg("mcp_servers.zyvro.default_tools_approval_mode=\"approve\"")
-                    .arg("-")
-                    .env("ZYVRO_TOKEN", &token)
-                    .current_dir(&workdir);
-                if let Some(limit) = git::ceiling(&workdir) {
-                    cmd.env("GIT_CEILING_DIRECTORIES", limit);
-                }
                 let log = log_path(&root, &format!("review-{}", task.id));
-                let task_id = task.id;
-                let outcome = run_agent(cmd, prompt, &log, stop, |line| {
-                    let Ok(event) = serde_json::from_str::<Value>(line) else { return LineEffect::None };
-                    match event["type"].as_str() {
-                        Some("turn.completed") => LineEffect::Turn(Tokens::from_codex(&event["usage"])),
-                        Some("item.completed") if event["item"]["type"] == "agent_message" => {
-                            LineEffect::Message(event["item"]["text"].as_str().unwrap_or("").to_owned())
-                        }
-                        _ => steps::codex_step(&event).map_or(LineEffect::None, LineEffect::Step),
-                    }
-                }, |effect| match effect {
-                    LineEffect::Turn(t) => self.add_tokens(AgentKind::Reviewer, Some(task_id), t.billable()),
-                    LineEffect::Step(step) => self.note_steps(AgentKind::Reviewer, Some(task_id), vec![step.clone()]),
-                    LineEffect::Message(text) => self.note_steps(AgentKind::Reviewer, Some(task_id), steps::said(text).into_iter().collect()),
-                    _ => {}
-                })
-                .await;
+                let provider = self.reviewer_provider();
+                let outcome = self
+                    .run_reader(provider, AgentKind::Reviewer, Some(task.id), &workdir, &token, &format!("review-{}", task.id), prompt, &log, stop)
+                    .await;
                 self.mcp.revoke(&token);
                 if outcome.error.is_none() {
                     self.record_run(Run {
-                        provider: Provider::Codex,
+                        provider,
                         role: RunRole::Reviewer,
                         agent: name.clone(),
                         task: Some(task.id.to_string()),
@@ -1495,8 +1471,8 @@ impl Inner {
                         started_at,
                         ended_at: now_ms(),
                         tokens: outcome.usage.unwrap_or_default(),
-                        cost_cents: None,
-                        turns: None,
+                        cost_cents: outcome.cost_usd.map(|usd| (usd * 100.0).round() as u64),
+                        turns: outcome.turns,
                         outcome: outcome.run_outcome(),
                     });
                 }
@@ -1516,7 +1492,9 @@ impl Inner {
         }
         self.book().reviewers.remove(&task.id);
         self.engine.poke();
-        tokio::spawn(self.clone().read_codex_limits());
+        if self.reviewer_provider() == Provider::Codex {
+            tokio::spawn(self.clone().read_codex_limits());
+        }
     }
 
     fn start_merge(self: &Arc<Self>, task: TaskId) {
@@ -1778,6 +1756,11 @@ impl Inner {
         self.engine.read(|s| s.policy.manager)
     }
 
+    /// L'agent qui fait la relecture croisée, d'après les réglages du projet.
+    fn reviewer_provider(&self) -> Provider {
+        self.engine.read(|s| s.policy.reviewer)
+    }
+
     fn maybe_start_manager(self: &Arc<Self>) {
         if self.book().manager.is_some() {
             return;
@@ -1958,94 +1941,7 @@ impl Inner {
             prompt.push_str("\n\n");
             prompt.push_str(NO_GIT_NOTE);
         }
-        let mcp_file = root.join(DATA_DIR).join("sessions").join(format!("manager-{}.mcp.json", intent.id));
-        let outcome = match provider {
-            Provider::Codex => {
-                let mut cmd = Command::new(&self.config.codex);
-                cmd.args(["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C"])
-                    .arg(&at)
-                    .arg("-c")
-                    .arg(format!("mcp_servers.zyvro.url=\"{}\"", self.mcp.url()))
-                    .arg("-c")
-                    .arg("mcp_servers.zyvro.bearer_token_env_var=\"ZYVRO_TOKEN\"")
-                    .arg("-c")
-                    .arg("mcp_servers.zyvro.default_tools_approval_mode=\"approve\"")
-                    .arg("-")
-                    .env("ZYVRO_TOKEN", &token)
-                    .current_dir(&at);
-                if let Some(limit) = git::ceiling(&at) {
-                    cmd.env("GIT_CEILING_DIRECTORIES", limit);
-                }
-                run_agent(cmd, prompt, &log, stop, |line| {
-                    let Ok(event) = serde_json::from_str::<Value>(line) else { return LineEffect::None };
-                    match event["type"].as_str() {
-                        Some("turn.completed") => LineEffect::Turn(Tokens::from_codex(&event["usage"])),
-                        Some("item.completed") if event["item"]["type"] == "agent_message" => {
-                            LineEffect::Message(event["item"]["text"].as_str().unwrap_or("").to_owned())
-                        }
-                        _ => steps::codex_step(&event).map_or(LineEffect::None, LineEffect::Step),
-                    }
-                }, |effect| match effect {
-                    LineEffect::Turn(t) => self.add_tokens(AgentKind::Manager, None, t.billable()),
-                    LineEffect::Step(step) => self.note_steps(AgentKind::Manager, None, vec![step.clone()]),
-                    LineEffect::Message(text) => self.note_steps(AgentKind::Manager, None, steps::said(text).into_iter().collect()),
-                    _ => {}
-                })
-                .await
-            }
-            Provider::Claude => {
-                // Claude Code en lecture seule : outils de lecture, commandes qui ne
-                // font que lire, et ceux de Zyvro ; tout le reste lui est refusé
-                // (en mode -p, sans outil de permission, rien n'est demandé à l'humain).
-                let mcp_config = json!({
-                    "mcpServers": { "zyvro": { "type": "http", "url": self.mcp.url(), "headers": { "Authorization": format!("Bearer {token}") } } }
-                });
-                let written = async {
-                    tokio::fs::create_dir_all(mcp_file.parent().unwrap_or(&root)).await?;
-                    tokio::fs::write(&mcp_file, mcp_config.to_string()).await
-                }
-                .await;
-                match written {
-                    Err(e) => Outcome { error: Some(format!("la configuration MCP n’a pas pu être écrite : {e}")), ..Outcome::default() },
-                    Ok(()) => {
-                        let mut cmd = Command::new(&self.config.claude);
-                        cmd.args(["-p", "--output-format", "stream-json", "--verbose", "--model"])
-                            .arg(&self.config.manager_model)
-                            .arg("--strict-mcp-config")
-                            .arg("--mcp-config")
-                            .arg(&mcp_file)
-                            .args(["-n", &format!("Zyvro · manager {}", intent.id)])
-                            .arg("--disallowedTools")
-                            .args(MANAGER_DENIED_TOOLS)
-                            .arg("--allowedTools")
-                            .args(manager_allowed_tools())
-                            .current_dir(&at);
-                        if let Some(limit) = git::ceiling(&at) {
-                            cmd.env("GIT_CEILING_DIRECTORIES", limit);
-                        }
-                        let mut meter = UsageMeter::default();
-                        let mut outcome = run_agent(cmd, prompt, &log, stop, claude_effect, |effect| match effect {
-                            LineEffect::Limits(limits) => self.observe_limits(limits),
-                            LineEffect::Usage { message, tokens, steps } => {
-                                self.note_steps(AgentKind::Manager, None, steps.clone());
-                                let t = meter.add(message, *tokens);
-                                if t > 0 {
-                                    self.add_tokens(AgentKind::Manager, None, t);
-                                }
-                            }
-                            _ => {}
-                        })
-                        .await;
-                        // Le résultat final fait foi ; à défaut, ce que le flux a compté.
-                        if outcome.usage.is_none() && meter.total != Tokens::default() {
-                            outcome.usage = Some(meter.total);
-                        }
-                        let _ = tokio::fs::remove_file(&mcp_file).await;
-                        outcome
-                    }
-                }
-            }
-        };
+        let outcome = self.run_reader(provider, AgentKind::Manager, None, &at, &token, &format!("manager-{}", intent.id), prompt, &log, stop).await;
         self.mcp.revoke(&token);
         if outcome.error.is_none() {
             self.record_run(Run {
@@ -2097,6 +1993,110 @@ impl Inner {
         // Claude rapporte ses limites dans son flux ; celles de Codex se relisent.
         if provider == Provider::Codex {
             tokio::spawn(self.clone().read_codex_limits());
+        }
+    }
+
+    /// Un agent en lecture seule (manager, relecteur) : Codex dans son bac à
+    /// sable read-only, ou Claude Code avec ses seuls outils de lecture (tout
+    /// le reste lui est refusé ; en mode -p, sans outil de permission, rien
+    /// n'est demandé à l'humain). `stem` nomme son fichier de configuration MCP.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_reader(
+        self: &Arc<Self>,
+        provider: Provider,
+        kind: AgentKind,
+        task: Option<TaskId>,
+        at: &Path,
+        token: &str,
+        stem: &str,
+        prompt: String,
+        log: &Path,
+        stop: oneshot::Receiver<()>,
+    ) -> Outcome {
+        match provider {
+            Provider::Codex => {
+                let mut cmd = Command::new(&self.config.codex);
+                cmd.args(["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C"])
+                    .arg(at)
+                    .arg("-c")
+                    .arg(format!("mcp_servers.zyvro.url=\"{}\"", self.mcp.url()))
+                    .arg("-c")
+                    .arg("mcp_servers.zyvro.bearer_token_env_var=\"ZYVRO_TOKEN\"")
+                    .arg("-c")
+                    .arg("mcp_servers.zyvro.default_tools_approval_mode=\"approve\"")
+                    .arg("-")
+                    .env("ZYVRO_TOKEN", token)
+                    .current_dir(at);
+                if let Some(limit) = git::ceiling(at) {
+                    cmd.env("GIT_CEILING_DIRECTORIES", limit);
+                }
+                run_agent(cmd, prompt, log, stop, |line| {
+                    let Ok(event) = serde_json::from_str::<Value>(line) else { return LineEffect::None };
+                    match event["type"].as_str() {
+                        Some("turn.completed") => LineEffect::Turn(Tokens::from_codex(&event["usage"])),
+                        Some("item.completed") if event["item"]["type"] == "agent_message" => {
+                            LineEffect::Message(event["item"]["text"].as_str().unwrap_or("").to_owned())
+                        }
+                        _ => steps::codex_step(&event).map_or(LineEffect::None, LineEffect::Step),
+                    }
+                }, |effect| match effect {
+                    LineEffect::Turn(t) => self.add_tokens(kind, task, t.billable()),
+                    LineEffect::Step(step) => self.note_steps(kind, task, vec![step.clone()]),
+                    LineEffect::Message(text) => self.note_steps(kind, task, steps::said(text).into_iter().collect()),
+                    _ => {}
+                })
+                .await
+            }
+            Provider::Claude => {
+                let root = self.engine.root().to_path_buf();
+                let mcp_file = root.join(DATA_DIR).join("sessions").join(format!("{stem}.mcp.json"));
+                let mcp_config = json!({
+                    "mcpServers": { "zyvro": { "type": "http", "url": self.mcp.url(), "headers": { "Authorization": format!("Bearer {token}") } } }
+                });
+                let written = async {
+                    tokio::fs::create_dir_all(mcp_file.parent().unwrap_or(&root)).await?;
+                    tokio::fs::write(&mcp_file, mcp_config.to_string()).await
+                }
+                .await;
+                if let Err(e) = written {
+                    return Outcome { error: Some(format!("la configuration MCP n’a pas pu être écrite : {e}")), ..Outcome::default() };
+                }
+                let model = if kind == AgentKind::Reviewer { &self.config.reviewer_model } else { &self.config.manager_model };
+                let mut cmd = Command::new(&self.config.claude);
+                cmd.args(["-p", "--output-format", "stream-json", "--verbose", "--model"])
+                    .arg(model)
+                    .arg("--strict-mcp-config")
+                    .arg("--mcp-config")
+                    .arg(&mcp_file)
+                    .args(["-n", &format!("Zyvro · {stem}")])
+                    .arg("--disallowedTools")
+                    .args(READER_DENIED_TOOLS)
+                    .arg("--allowedTools")
+                    .args(reader_allowed_tools())
+                    .current_dir(at);
+                if let Some(limit) = git::ceiling(at) {
+                    cmd.env("GIT_CEILING_DIRECTORIES", limit);
+                }
+                let mut meter = UsageMeter::default();
+                let mut outcome = run_agent(cmd, prompt, log, stop, claude_effect, |effect| match effect {
+                    LineEffect::Limits(limits) => self.observe_limits(limits),
+                    LineEffect::Usage { message, tokens, steps } => {
+                        self.note_steps(kind, task, steps.clone());
+                        let t = meter.add(message, *tokens);
+                        if t > 0 {
+                            self.add_tokens(kind, task, t);
+                        }
+                    }
+                    _ => {}
+                })
+                .await;
+                // Le résultat final fait foi ; à défaut, ce que le flux a compté.
+                if outcome.usage.is_none() && meter.total != Tokens::default() {
+                    outcome.usage = Some(meter.total);
+                }
+                let _ = tokio::fs::remove_file(&mcp_file).await;
+                outcome
+            }
         }
     }
 
@@ -2658,12 +2658,13 @@ const SESSION_ALLOWED_TOOLS: &[&str] = &[
     "PowerShell(git merge:*)",
 ];
 
-/// Ce que le manager Claude ne peut jamais faire : il ne modifie aucun fichier.
-const MANAGER_DENIED_TOOLS: &[&str] = &["Edit", "MultiEdit", "Write", "NotebookEdit"];
+/// Ce qu'un agent Claude en lecture seule (manager, relecteur) ne peut jamais
+/// faire : il ne modifie aucun fichier.
+const READER_DENIED_TOOLS: &[&str] = &["Edit", "MultiEdit", "Write", "NotebookEdit"];
 
-/// Ce que le manager Claude lance sans demander : lire le dépôt et ses
+/// Ce qu'un agent Claude en lecture seule lance sans demander : lire le dépôt et ses
 /// commandes qui ne font que lire, Git en lecture, et les outils de Zyvro.
-fn manager_allowed_tools() -> Vec<String> {
+fn reader_allowed_tools() -> Vec<String> {
     let mut tools: Vec<String> = ["mcp__zyvro", "Read", "Grep", "Glob"].iter().map(|t| (*t).to_owned()).collect();
     for prefix in READ_ONLY_COMMANDS.iter().chain(&["git status", "git diff", "git log"]) {
         for shell in ["Bash", "PowerShell"] {
@@ -3939,11 +3940,11 @@ Trois lacunes, feuille de route en 2 incréments." }));
     }
 
     #[test]
-    fn a_claude_manager_reads_but_never_writes() {
-        let allowed = manager_allowed_tools();
+    fn claude_readers_read_but_never_write() {
+        let allowed = reader_allowed_tools();
         assert!(allowed.iter().any(|t| t == "mcp__zyvro"), "ses outils Zyvro");
         assert!(allowed.iter().any(|t| t == "Bash(git log:*)") && allowed.iter().any(|t| t == "PowerShell(Get-Content:*)"));
-        for write in MANAGER_DENIED_TOOLS {
+        for write in READER_DENIED_TOOLS {
             assert!(!allowed.iter().any(|t| t == write), "{write} lui est refusé");
         }
         assert!(!allowed.iter().any(|t| t.contains("git commit") || t.contains("git merge") || t.contains("git add")), "Git en lecture seulement");

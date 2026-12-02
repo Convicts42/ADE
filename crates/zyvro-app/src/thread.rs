@@ -2072,7 +2072,7 @@ fn task_state(row: &PlanRow, session: Option<&AgentInfo>) -> (String, Option<Ton
         (Stage::Running, _) => ("En cours".to_owned(), Some(Tone::Running), PillLead::Dot),
         (Stage::Verifying, _) => ("Vérifications".to_owned(), Some(Tone::Running), PillLead::Dot),
         (Stage::Review, _) => match session {
-            Some(s) if s.kind == AgentKind::Reviewer => ("Relecture · Codex".to_owned(), Some(Tone::Review), PillLead::Icon(IconName::Eye)),
+            Some(s) if s.kind == AgentKind::Reviewer => (format!("Relecture · {}", s.provider.label()), Some(Tone::Review), PillLead::Icon(IconName::Eye)),
             _ => ("Relecture".to_owned(), Some(Tone::Review), PillLead::Icon(IconName::Eye)),
         },
         (Stage::Approved, _) => ("Fusion en cours".to_owned(), Some(Tone::Review), PillLead::Icon(IconName::Merge)),
@@ -2089,9 +2089,9 @@ fn task_row(row: &PlanRow, rule: bool, session: Option<&AgentInfo>, selected: bo
     let live: Option<AnyElement> = match session {
         Some(s) if matches!(task.stage, Stage::Running | Stage::Verifying | Stage::Review) => {
             let (who, mark, color) = if s.kind == AgentKind::Reviewer {
-                ("Relecture Codex", Identity::Gpt, Tone::Review)
+                (format!("Relecture {}", s.provider.label()), Identity::of(s.provider), Tone::Review)
             } else {
-                ("Session Claude", Identity::Claude, Tone::Running)
+                ("Session Claude".to_owned(), Identity::Claude, Tone::Running)
             };
             let doing = s.step().map(|st| st.text.clone()).unwrap_or_else(|| "démarre…".to_owned());
             Some(

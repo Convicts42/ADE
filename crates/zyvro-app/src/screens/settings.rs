@@ -126,10 +126,22 @@ impl Workspace {
             ui::segment(SharedString::from(format!("policy-pause-{p}")), if p == 100 { "À la limite".to_owned() } else { format!("{p} %") }, policy.pause_at == p)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "pause_at": p }), cx)))
         }));
-        let manager = ui::segmented([Provider::Codex, Provider::Claude].map(|p| {
-            ui::segment(SharedString::from(format!("policy-manager-{}", p.label())), p.label(), policy.manager == p)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "manager": p }), cx)))
-        }));
+        // Codex | Claude, pour un rôle (« manager », « reviewer »).
+        let provider_choice = |role: &'static str, current: Provider| {
+            ui::segmented([Provider::Codex, Provider::Claude].map(|p| {
+                ui::segment(SharedString::from(format!("policy-{role}-{}", p.label())), p.label(), current == p)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ role: p }), cx)))
+            }))
+        };
+        let manager = provider_choice("manager", policy.manager);
+        let reviewer = provider_choice("reviewer", policy.reviewer);
+        let reviewer_hint = match policy.reviewer {
+            Provider::Codex => "Codex, sur ton forfait ChatGPT, relit chaque tâche avant sa fusion, en lecture seule.".to_owned(),
+            Provider::Claude => format!(
+                "Claude Code ({}), sur ton abonnement Claude, relit chaque tâche avant sa fusion, en lecture seule. Un autre modèle que celui des sessions croise mieux les regards.",
+                self.agents.config().reviewer_model
+            ),
+        };
         let manager_hint = match policy.manager {
             Provider::Codex => "Codex, sur ton forfait ChatGPT : il discute avec toi et découpe le travail. Le changement vaut dès son prochain tour.".to_owned(),
             Provider::Claude => format!(
@@ -189,9 +201,10 @@ impl Workspace {
             None,
             rows_card([
                 setting("Manager", Some(manager_hint.into()), manager),
+                setting("Relecture", Some(reviewer_hint.into()), reviewer),
                 setting("Sessions autonomes", Some("Seules les actions à risque te reviennent : publier, installer, sortir de leur dossier.".into()), free),
                 setting("Enchaîner les plans", Some("Tu lances le premier plan d’une intention ; les suivants du manager partent seuls. Tu valides le résultat à la livraison.".into()), chain),
-                setting("Fusionner les tâches vertes", Some("Vérifications passées et relecture de Codex approuvée ; sinon tu relis chaque tâche.".into()), merge),
+                setting("Fusionner les tâches vertes", Some("Vérifications passées et relecture croisée approuvée ; sinon tu relis chaque tâche.".into()), merge),
                 setting("Sessions en même temps", Some(sessions_hint.into()), sessions),
                 setting("Mettre les agents en pause", Some("Quand un abonnement atteint ce seuil, jusqu’à sa réinitialisation.".into()), pause),
                 setting("Commandes autorisées", Some("Lancées sans te demander ; « Toujours dans ce projet » en ajoute une.".into()), allowed),
@@ -308,9 +321,13 @@ impl Workspace {
             plain("Désactivées : ce dossier n’est pas un dépôt Git, et chaque session travaille dans son propre dossier de travail.")
         };
         let review = if config.cross_review {
-            "Codex relit chaque tâche avant sa fusion, en lecture seule ; ses remarques repartent à la session (2 tours au plus), puis tu tranches."
+            let who = match self.engine.read(|s| s.policy.reviewer) {
+                Provider::Codex => "Codex".to_owned(),
+                Provider::Claude => format!("Claude Code (modèle {})", config.reviewer_model),
+            };
+            format!("{who} relit chaque tâche avant sa fusion, en lecture seule ; ses remarques repartent à la session (2 tours au plus), puis tu tranches.")
         } else {
-            "Désactivée (ZYVRO_REVIEW=off) : tu relis seul."
+            "Désactivée (ZYVRO_REVIEW=off) : tu relis seul.".to_owned()
         };
         let permissions = if self.engine.read(|s| s.policy.autonomous) {
             "Sessions autonomes : seules les actions à risque te reviennent, dans le fil de l’intention."
@@ -344,7 +361,7 @@ impl Workspace {
                 format!("{} -p --model {}", config.claude, config.manager_model),
             ),
         };
-        let env = "ZYVRO_MAX_SESSIONS, ZYVRO_SLOTS, ZYVRO_SESSION_MODEL, ZYVRO_MANAGER_MODEL, ZYVRO_AGENTS=off, ZYVRO_REVIEW=off, ZYVRO_CHECK_TIMEOUT, ZYVRO_CODEX, ZYVRO_CLAUDE";
+        let env = "ZYVRO_MAX_SESSIONS, ZYVRO_SLOTS, ZYVRO_SESSION_MODEL, ZYVRO_MANAGER_MODEL, ZYVRO_REVIEWER_MODEL, ZYVRO_AGENTS=off, ZYVRO_REVIEW=off, ZYVRO_CHECK_TIMEOUT, ZYVRO_CODEX, ZYVRO_CLAUDE";
         let rows: Vec<AnyElement> = vec![
             setting("Lancements", Some("Suspendus : ceux qui travaillent finissent, aucun autre ne part.".into()), launches),
             info(

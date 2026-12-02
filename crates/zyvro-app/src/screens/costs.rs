@@ -573,6 +573,7 @@ fn run_row(i: usize, r: &Run, now: u64, offset: i32) -> Div {
         (Provider::Codex, RunRole::Reviewer) => "Codex · relecture",
         (Provider::Codex, _) => "Codex",
         (Provider::Claude, RunRole::Session) => "Claude Code",
+        (Provider::Claude, RunRole::Reviewer) => "Claude · relecture",
         (Provider::Claude, _) => "Claude",
     };
     let outcome = match r.outcome {

@@ -87,8 +87,9 @@ tu tranches ; le reste suit les **réglages du projet** au lieu de te poser des 
    chacune. Si l'emplacement a des modifications non commitées ou si une vérification échoue, la
    session reprend avec la fin de la sortie ; au second échec, c'est à toi de trancher. La sortie
    complète est dans `.zyvro/logs/checks-T-n-….log`.
-6. **Un second agent relit** : un relecteur Codex (un autre modèle que la session, sur ton forfait
-   ChatGPT, en lecture seule dans l'emplacement de la tâche) reçoit le brief, le compte rendu et le diff, puis
+6. **Un second agent relit** : un relecteur, au choix dans les Réglages (Codex sur ton forfait
+   ChatGPT par défaut, ou Claude Code sur ton abonnement Claude, avec un autre modèle que la
+   session ; en lecture seule dans l'emplacement de la tâche), reçoit le brief, le compte rendu et le diff, puis
    rend son verdict avec `zyvro_review_submit`. S'il trouve de vrais problèmes, la session reprend
    avec ses remarques (fichier, ligne, gravité) sans te déranger. Après deux tours sans accord,
    c'est à toi de trancher.
@@ -417,8 +418,8 @@ La RAM se joue donc sur les sessions. Ce qui la tient :
 ## Réglages
 
 Variables d'environnement : `ZYVRO_MAX_SESSIONS` (2), `ZYVRO_SLOTS` (emplacements de travail,
-une de plus que de sessions), `ZYVRO_SESSION_MODEL` (`sonnet`), `ZYVRO_MANAGER_MODEL` (`opus`,
-quand le manager est Claude Code),
+une de plus que de sessions), `ZYVRO_SESSION_MODEL` (`sonnet`), `ZYVRO_MANAGER_MODEL` et
+`ZYVRO_REVIEWER_MODEL` (`opus`, quand le manager ou la relecture est Claude Code),
 `ZYVRO_AGENTS=off` (aucun lancement au démarrage), `ZYVRO_REVIEW=off` (pas de relecture croisée :
 tu relis seul), `ZYVRO_CHECK_TIMEOUT` (minutes par commande de vérification, 30),
 `ZYVRO_CODEX`, `ZYVRO_CLAUDE` (chemins des CLI). La palette propose aussi « Suspendre ou reprendre les agents ». Sans dépôt Git, les

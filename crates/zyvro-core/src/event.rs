@@ -144,8 +144,9 @@ impl EventKind {
             EventKind::IntentRead { intent, upto } => format!("Le manager lit {intent} ({upto} messages)"),
             EventKind::IntentRenamed { intent, name } => format!("{intent} s’appelle « {name} »"),
             EventKind::PolicyChanged { policy } => format!(
-                "Réglages : manager {}, fusion {}, pause à {} %, {} commandes autorisées",
+                "Réglages : manager {}, relecture {}, fusion {}, pause à {} %, {} commandes autorisées",
                 policy.manager.label(),
+                policy.reviewer.label(),
                 if policy.auto_merge { "automatique" } else { "approuvée par l’humain" },
                 policy.pause_at,
                 policy.allowed_commands.len()

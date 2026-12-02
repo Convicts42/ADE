@@ -152,7 +152,7 @@ fn agent_on(agents: &[AgentInfo], task: TaskId) -> Option<&AgentInfo> {
 pub(crate) fn worker_mark(task: &Task, agent: Option<&AgentInfo>) -> Option<Div> {
     let checks = [GateKind::Build, GateKind::Tests, GateKind::Format].into_iter().any(|g| task.gates.get(g) == GateState::Running);
     match agent.map(|a| a.kind) {
-        Some(AgentKind::Reviewer) => Some(ui::identity_mark(Identity::Gpt, "Codex · relecture")),
+        Some(AgentKind::Reviewer) => agent.map(|a| ui::identity_mark(Identity::of(a.provider), format!("{} · relecture", a.provider.label()))),
         Some(_) => Some(ui::identity_mark(Identity::Claude, "Claude · session")),
         None if checks => Some(ui::identity_mark(Identity::Zyvro, "Zyvro · vérifications")),
         None if task.gates.get(GateKind::Merge) == GateState::Running => Some(ui::identity_mark(Identity::Zyvro, "Zyvro · fusion")),
@@ -339,18 +339,19 @@ pub(crate) fn next_steps(s: &ProjectState, intent: IntentId, agents: &[AgentInfo
     // La plus avancée d'abord (à étape égale, dans l'ordre du plan).
     tasks.sort_by_key(|t| std::cmp::Reverse(effective_stage(t, agent_on(agents, t.id))));
     let any_draft = tasks.iter().any(|t| t.stage == Stage::Draft);
+    let by_reviewer = format!(" par {}", s.policy.reviewer.label());
     for t in tasks {
         let id = t.id.to_string();
         match effective_stage(t, agent_on(agents, t.id)) {
             Stage::Merged | Stage::Draft => {}
             Stage::Approved => out.push(phrase(&[("Fusion de ", false), (&id, true), (" par Zyvro", false)])),
             Stage::Review => out.push(phrase(&[("Fusion de ", false), (&id, true), (" si la relecture passe", false)])),
-            Stage::Verifying => out.push(phrase(&[("Relecture croisée de ", false), (&id, true), (" par Codex", false)])),
+            Stage::Verifying => out.push(phrase(&[("Relecture croisée de ", false), (&id, true), (&by_reviewer, false)])),
             Stage::Running => {
                 if !checks_text.is_empty() {
                     out.push(phrase(&[("Vérifs de ", false), (&id, true), (&format!(" : {checks_text}, par Zyvro"), false)]));
                 }
-                out.push(phrase(&[("Relecture croisée de ", false), (&id, true), (" par Codex", false)]));
+                out.push(phrase(&[("Relecture croisée de ", false), (&id, true), (&by_reviewer, false)]));
             }
             Stage::Ready => {
                 let deps: Vec<String> = t.depends_on.iter().filter(|d| !s.task_done(**d)).map(ToString::to_string).collect();
@@ -1065,7 +1066,7 @@ fn review_card(i: usize, a: &AgentInfo, task: Option<&Task>, now: u64, cx: &mut 
     };
     agent_frame("agent", i, task_id, cx)
         .py(u(sp::S6))
-        .child(agent_head(Identity::Gpt, "Relecture Codex", task_line(a, task), now.saturating_sub(a.started_at)))
+        .child(agent_head(Identity::of(a.provider), &format!("Relecture {}", a.provider.label()), task_line(a, task), now.saturating_sub(a.started_at)))
         .child(
             div()
                 .flex()
