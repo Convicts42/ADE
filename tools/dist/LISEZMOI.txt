@@ -1,0 +1,37 @@
+Zyvro {version} (commit {commit}) — Windows x64
+
+Zyvro est l'atelier où des agents écrivent le code et où tu diriges : tu donnes
+une intention, un manager (Codex) la découpe en tâches, des sessions Claude Code
+les réalisent en parallèle, Zyvro vérifie, fait relire et fusionne ; tu valides
+le plan avant et le résultat après.
+
+INSTALLER
+  powershell -ExecutionPolicy Bypass -File installer.ps1
+  (option -Desktop : un raccourci sur le Bureau ; -Uninstall : désinstaller)
+  Zyvro s'installe pour toi seul dans %LOCALAPPDATA%\Programs\Zyvro, sans droits
+  d'administrateur, avec « Zyvro » dans le menu Démarrer.
+
+  Sans installer : lance zyvro.exe directement depuis ce dossier.
+
+PRÉREQUIS
+  - Git, et les CLI « codex » (le manager) et « claude » (les sessions) dans le
+    PATH, connectées à leurs comptes.
+  - Chaque projet est un dépôt Git ; Zyvro range son journal dans
+    <projet>\.zyvro\ (exclu de Git localement).
+
+PREMIER LANCEMENT
+  zyvro.exe D:\chemin\du\projet
+  Ensuite, Zyvro rouvre les projets de la dernière fois ; « + » ou Ctrl O en
+  ouvre d'autres, un onglet chacun. Relancer zyvro.exe <dossier> pendant qu'il
+  tourne ouvre ce dossier dans la fenêtre existante.
+
+  Fermer la fenêtre la cache : les agents continuent, l'icône Z de la zone de
+  notification la rouvre ; son clic droit propose « Quitter Zyvro ».
+
+SANS INTERFACE
+  zyvro-serve.exe <projet> [--agents] : le moteur et son serveur MCP, et avec
+  --agents l'orchestrateur (manager, sessions, relectures), sans fenêtre.
+
+CE QUI EST GARDÉ OÙ
+  <projet>\.zyvro\        journal, emplacements de travail, journaux d'agents
+  %APPDATA%\Zyvro\        la liste des projets ouverts

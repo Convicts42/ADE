@@ -47,6 +47,15 @@ $env:ZYVRO_MAX_SESSIONS = "1"; $env:ZYVRO_CHECK_TIMEOUT = "45"; .\target\release
 cargo test --workspace
 ```
 
+**Build de production.** `powershell -ExecutionPolicy Bypass -File tools\dist.ps1` compile avec
+le profil `dist` (celui de release, avec la LTO complète) et assemble
+`dist\Zyvro-<version>-windows-x64\` et son `.zip` : `zyvro.exe` (sans console, avec son icône et
+ses informations de version), `zyvro-serve.exe`, `installer.ps1` et `LISEZMOI.txt`.
+`installer.ps1` installe pour toi seul, sans droits d'administrateur, dans
+`%LOCALAPPDATA%\Programs\Zyvro`, avec « Zyvro » dans le menu Démarrer (`-Desktop` : un raccourci
+sur le Bureau ; `-Uninstall` : tout retirer, sauf les journaux des projets et leur liste).
+L'icône est dessinée d'après le logo par `crates/zyvro-app/resources/make_icon.py` (Pillow).
+
 ## Comment le travail circule
 
 Le travail se mène intention par intention, chacune dans son **fil** : une conversation entre toi
