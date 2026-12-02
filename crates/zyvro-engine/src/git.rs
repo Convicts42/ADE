@@ -199,6 +199,11 @@ pub fn task_dir(root: &Path, task: TaskId) -> Option<PathBuf> {
 /// propre — fichiers suivis et non suivis — mais garde ce que Git ignore.
 /// `Ok(None)` : tous les emplacements sont pris.
 pub fn take_slot(root: &Path, task: TaskId, count: usize, alive: &dyn Fn(TaskId) -> bool) -> Result<Option<PathBuf>, String> {
+    // Deux sessions qui démarrent ensemble verraient le même emplacement libre
+    // et s'y installeraient toutes les deux (« index.lock: File exists ») : un
+    // emplacement se choisit et se prépare un à la fois.
+    static CHOOSING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = CHOOSING.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(dir) = task_dir(root, task) {
         return Ok(Some(dir));
     }
@@ -668,6 +673,22 @@ mod tests {
         run(&["rm", "-q", "C.md"]);
         run(&["commit", "-qm", "Retire C"]);
         assert_eq!(git_text(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap(), start, "main revient à son état d’avant");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn sessions_starting_together_get_different_slots() {
+        let dir = repo("ensemble");
+        let everyone = |_: TaskId| true;
+        let picked: Vec<PathBuf> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (1..=3).map(|n| scope.spawn({ let dir = &dir; move || take_slot(dir, TaskId(n), 3, &everyone) })).collect();
+            handles.into_iter().map(|h| h.join().unwrap().expect("préparé").expect("un emplacement")).collect()
+        });
+        let distinct: std::collections::HashSet<&PathBuf> = picked.iter().collect();
+        assert_eq!(distinct.len(), 3, "chacune le sien : {picked:?}");
+        for n in 1..=3 {
+            assert!(task_dir(&dir, TaskId(n)).is_some(), "T-{n} a sa branche dans un emplacement");
+        }
         std::fs::remove_dir_all(dir).ok();
     }
 
