@@ -38,6 +38,10 @@ pub enum Action {
     RenameIntent,
     /// Copier le chemin du projet à l'écran.
     CopyProjectPath,
+    /// Montrer ou cacher les shells du projet, en bas de la fenêtre.
+    ToggleShells,
+    /// Ouvrir un nouveau shell dans le dossier du projet.
+    NewShell,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,6 +149,15 @@ pub fn registry() -> Vec<Command> {
             CopyProjectPath,
         ),
         Command::new(
+            "zyvro_shell_new",
+            Work,
+            "Nouveau shell",
+            "un terminal dans le dossier du projet",
+            IconName::Terminal,
+            &["Ctrl", "Maj", "`"],
+            NewShell,
+        ),
+        Command::new(
             "zyvro_decision_next",
             Navigation,
             "Ton tour",
@@ -186,6 +199,15 @@ pub fn registry() -> Vec<Command> {
     }));
 
     all.extend([
+        Command::new(
+            "zyvro_shells_toggle",
+            View,
+            "Shells",
+            "montrer ou cacher les terminaux du projet",
+            IconName::Terminal,
+            &["Ctrl", "`"],
+            ToggleShells,
+        ),
         Command::new(
             "zyvro_palette",
             View,

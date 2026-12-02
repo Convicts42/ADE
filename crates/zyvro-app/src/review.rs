@@ -895,6 +895,11 @@ fn header(task: &Task, flag: Option<Flag>, live: Option<&AgentInfo>, panel: bool
                         .child(div().text_color(theme::text_disabled()).child("·"))
                         .child("Revue de la tâche")
                         .child(div().flex_1())
+                        .child({
+                            let id = task.id;
+                            ui::icon_button("review-shell", IconName::Terminal, "Un shell sur sa branche, dans son emplacement de travail")
+                                .on_click(cx.listener(move |this, _, w, cx| this.open_task_shell(id, w, cx)))
+                        })
                         .child(close),
                 )
                 .child(

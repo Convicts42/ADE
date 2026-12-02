@@ -1191,6 +1191,19 @@ pub fn resize_handle(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
         .when(!active, |d| d.hover(|s| s.bg(theme::border_strong())))
 }
 
+/// La poignée d'un bord horizontal (le haut d'un panneau du bas) : la tirer change sa hauteur.
+pub fn resize_handle_h(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .absolute()
+        .left_0()
+        .right_0()
+        .h(u(sp::S2))
+        .cursor_row_resize()
+        .when(active, |d| d.bg(theme::focus_ring()))
+        .when(!active, |d| d.hover(|s| s.bg(theme::border_strong())))
+}
+
 /// Bouton icône (24 px) dont l'infobulle montre aussi le raccourci.
 pub fn icon_button_keys(id: impl Into<ElementId>, name: IconName, hint: impl Into<SharedString>, keys: &[&str]) -> Stateful<Div> {
     div()

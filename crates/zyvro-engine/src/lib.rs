@@ -8,7 +8,7 @@ pub mod checks;
 pub mod codex_limits;
 pub mod engine;
 pub mod git;
-mod job;
+pub mod job;
 pub mod log;
 pub mod mcp;
 pub mod memory;

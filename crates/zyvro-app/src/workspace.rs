@@ -88,6 +88,8 @@ pub(crate) enum Edge {
     Sidebar,
     Progress,
     Review,
+    /// Le haut du panneau des shells.
+    Shells,
 }
 
 /// Ce qu'on tire pendant un redimensionnement.
@@ -113,6 +115,11 @@ pub(crate) mod widths {
     pub const REVIEW_MIN: f32 = 420.0;
     /// Ce qui reste au moins au fil à côté d'un panneau.
     pub const THREAD_MIN: f32 = 420.0;
+    /// La hauteur du panneau des shells.
+    pub const SHELLS: f32 = 300.0;
+    pub const SHELLS_MIN: f32 = 120.0;
+    /// Ce qui reste au moins au-dessus des shells.
+    pub const ABOVE_SHELLS: f32 = 200.0;
 }
 
 /// Ce qui a déjà été signalé à l'humain.
@@ -230,6 +237,13 @@ pub struct Workspace {
     /// La place de la fenêtre change : seul le dernier changement est retenu.
     window_seq: u64,
     window_watch: Option<Subscription>,
+    /// Les shells de tous les projets ouverts ; le panneau montre ceux du projet affiché.
+    pub(crate) shells: Entity<crate::terminal::Shells>,
+    pub(crate) shells_open: bool,
+    /// Hauteur du panneau des shells (px à 100 %).
+    pub(crate) shells_h: f32,
+    /// Un shell a le clavier : les lettres lui reviennent.
+    shell_focused: bool,
 }
 
 impl Workspace {
@@ -246,6 +260,8 @@ impl Workspace {
 
         let me = Human::from_env();
         let saved = crate::projects::remembered().widths;
+        let root = engine.root().to_path_buf();
+        let shells = cx.new(|cx| crate::terminal::Shells::new(root, cx));
         let mut ws = Self {
             focus: cx.focus_handle(),
             view: View::NewIntent,
@@ -302,6 +318,10 @@ impl Workspace {
             bell_open: false,
             window_seq: 0,
             window_watch: None,
+            shells,
+            shells_open: false,
+            shells_h: widths::SHELLS,
+            shell_focused: false,
         };
         ws.snapshot = ws.build_snapshot();
         ws.view = ws.default_view();
@@ -634,6 +654,8 @@ impl Workspace {
         self.show_all_done = false;
         self.sidebar_rename = None;
         self.confirm_abandon = None;
+        let root = self.engine.root().to_path_buf();
+        self.shells.update(cx, |s, _| s.show_project(&root));
         let view = view.unwrap_or_else(|| self.default_view());
         self.set_view(view, window, cx);
         crate::projects::remember(&self.slots, self.active_project);
@@ -776,6 +798,7 @@ impl Workspace {
         if index < self.active_project {
             self.active_project -= 1;
         }
+        self.shells.update(cx, |s, cx| s.forget_project(&slot.root, cx));
         if let Some(opened) = slot.held {
             opened.agents.stop_all();
             self.attention.remove(&slot.root);
@@ -870,6 +893,13 @@ impl Workspace {
                 View::Intent(id) => self.rename_in_sidebar(id, window, cx),
                 _ => self.notify("Aucune intention ouverte", "Ouvre le fil d’une intention pour la renommer.", cx),
             },
+            Action::ToggleShells => self.toggle_shells(window, cx),
+            Action::NewShell => {
+                self.shells_open = true;
+                let root = self.engine.root().to_path_buf();
+                let label = crate::terminal::project_label(&root);
+                self.shells.update(cx, |s, cx| s.open(root, label, window, cx));
+            }
             Action::CopyProjectPath => {
                 let root = self.engine.root().display().to_string();
                 cx.write_to_clipboard(ClipboardItem::new_string(root.clone()));
@@ -1110,6 +1140,13 @@ impl Workspace {
                 self.progress_w = (total - x).clamp(widths::PROGRESS_MIN, widths::PROGRESS_MAX.min(room).max(widths::PROGRESS_MIN));
             }
             Edge::Review => self.review_w = Some((total - x).clamp(widths::REVIEW_MIN, room.max(widths::REVIEW_MIN))),
+            Edge::Shells => {
+                let y = event.event.position.y / rem * REM_PX;
+                let height = window.viewport_size().height / rem * REM_PX;
+                // La barre d'état sous le panneau (environ 28 px), le reste au-dessus.
+                let max = (height - widths::ABOVE_SHELLS).max(widths::SHELLS_MIN);
+                self.shells_h = (height - 28. - y).clamp(widths::SHELLS_MIN, max);
+            }
         }
         self.resizing = Some(edge);
         cx.notify();
@@ -1133,6 +1170,38 @@ impl Workspace {
             || self.composer.as_ref().is_some_and(|c| c.focused)
             || self.checks_form.as_ref().is_some_and(|f| f.typing())
             || self.knowledge_view.as_ref().is_some_and(|v| v.typing())
+            || self.shell_focused
+    }
+
+    /// Montre les shells (un premier s'ouvre dans le dossier du projet) et leur
+    /// donne le clavier ; les cache s'ils ont déjà le clavier.
+    pub(crate) fn toggle_shells(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.shells.read(cx).focus.contains_focused(window, cx);
+        if self.shells_open && focused {
+            self.shells_open = false;
+            window.focus(&self.focus, cx);
+        } else {
+            self.shells_open = true;
+            let label = crate::terminal::project_label(self.engine.root());
+            self.shells.update(cx, |s, cx| s.ensure_one(&label, window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Un shell dans l'emplacement de travail d'une tâche (sa branche), sinon
+    /// sur la branche de Zyvro.
+    pub(crate) fn open_task_shell(&mut self, task: zyvro_core::ids::TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        let root = self.engine.root().to_path_buf();
+        let held = zyvro_engine::git::slots(&root).into_iter().find(|(_, _, t)| *t == Some(task)).map(|(_, dir, _)| dir);
+        let integration = zyvro_engine::git::integration_dir(&root);
+        let (cwd, label) = match held {
+            Some(dir) => (dir, task.to_string()),
+            None if zyvro_engine::git::is_worktree(&integration) => (integration, "zyvro/integration".to_owned()),
+            None => (root, crate::terminal::project_label(self.engine.root())),
+        };
+        self.shells_open = true;
+        self.shells.update(cx, |s, cx| s.open(cwd, label, window, cx));
+        cx.notify();
     }
 
     /// Flèches haut et bas : l'intention précédente ou suivante de la barre latérale.
@@ -1264,6 +1333,7 @@ impl Render for Workspace {
         // Pendant qu'on écrit un retour, « g » puis « n » sont des lettres, pas
         // un raccourci : « page » ne doit pas ouvrir « Maintenant ».
         self.ensure_composer(window, cx);
+        self.shell_focused = self.shells_open && self.shells.read(cx).focus.contains_focused(window, cx);
         let typing = self.typing();
         let key_context = if self.has_overlay() || typing { "Workspace overlay" } else { act::WORKSPACE };
         let resizing = self.resizing;
@@ -1302,6 +1372,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &act::NextIntent, w, cx| this.run(Action::NextIntent, w, cx)))
             .on_action(cx.listener(|this, _: &act::RenameIntent, w, cx| this.run(Action::RenameIntent, w, cx)))
             .on_action(cx.listener(|this, _: &act::CopyProjectPath, w, cx| this.run(Action::CopyProjectPath, w, cx)))
+            .on_action(cx.listener(|this, _: &act::ToggleShells, w, cx| this.run(Action::ToggleShells, w, cx)))
+            .on_action(cx.listener(|this, _: &act::NewShell, w, cx| this.run(Action::NewShell, w, cx)))
             .on_action(cx.listener(|this, _: &act::FindInThread, w, cx| {
                 // Ctrl+F cherche là où l'on est : dans le fil, ou dans la Mémoire.
                 if this.view == View::Screen(Destination::Knowledge) {
@@ -1320,7 +1392,8 @@ impl Render for Workspace {
             }))
             // Un dossier déposé sur la fenêtre s'ouvre comme projet.
             .on_drop(cx.listener(|this, paths: &ExternalPaths, w, cx| this.drop_paths(paths, w, cx)))
-            .when(resizing.is_some(), |d| d.cursor_col_resize())
+            .when(resizing == Some(Edge::Shells), |d| d.cursor_row_resize())
+            .when(resizing.is_some_and(|e| e != Edge::Shells), |d| d.cursor_col_resize())
             .relative()
             .size_full()
             .flex()
@@ -1344,8 +1417,32 @@ impl Render for Workspace {
                             .flex_1()
                             .min_w_0()
                             .flex()
-                            .child(self.render_main(window, cx))
-                            .child(self.render_toasts(cx)),
+                            .flex_col()
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .flex()
+                                    .child(self.render_main(window, cx))
+                                    .child(self.render_toasts(cx)),
+                            )
+                            .when(self.shells_open, |col| {
+                                col.child(
+                                    div()
+                                        .relative()
+                                        .flex_none()
+                                        .h(u(self.shells_h))
+                                        .border_t_1()
+                                        .border_color(theme::border_subtle())
+                                        .child(self.shells.clone())
+                                        .child(
+                                            ui::resize_handle_h("shells-resize", resizing == Some(Edge::Shells))
+                                                .top_0()
+                                                .on_drag(PanelDrag(Edge::Shells), |_, _, _, cx| cx.new(|_| DragGhost)),
+                                        ),
+                                )
+                            }),
                     )
                     // La palette s'ouvre au centre de la fenêtre, sous la recherche.
                     .when_some(self.palette.as_ref(), |body, (palette, _)| body.child(scrim("palette-scrim", cx).child(palette.clone()))),

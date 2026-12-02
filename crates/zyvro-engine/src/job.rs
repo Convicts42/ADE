@@ -52,6 +52,13 @@ mod imp {
     }
 }
 
+/// Rattache au job de Zyvro un processus lancé hors de tokio (un shell
+/// intégré), par sa poignée Windows.
+#[cfg(windows)]
+pub fn adopt_handle(process: std::os::windows::io::RawHandle) {
+    imp::adopt(process);
+}
+
 /// Rattache le processus `child` au job de Zyvro.
 pub fn adopt(child: &tokio::process::Child) {
     #[cfg(windows)]

@@ -42,6 +42,11 @@ actions!(
         CopyProjectPath,
         // Le fil d'intention : chercher (Ctrl+F).
         FindInThread,
+        // Les shells, en bas de la fenêtre.
+        ToggleShells,
+        NewShell,
+        ShellCopy,
+        ShellPaste,
     ]
 );
 
@@ -52,8 +57,20 @@ actions!(palette, [SelectPrev, SelectNext, Confirm, Close]);
 pub const WORKSPACE: &str = "Workspace";
 const CHORDS: &str = "Workspace && !overlay";
 const PALETTE_INPUT: &str = "Palette > Input";
+/// Dans un shell, ces touches sont au shell (Ctrl+K efface la ligne, Échap
+/// annule…) : les raccourcis de Zyvro sur les mêmes touches s'y taisent.
+const SHELL_KEYS: [&str; 12] = ["ctrl-k", "ctrl-n", "ctrl-o", "ctrl-j", "ctrl-f", "ctrl-,", "f2", "alt-up", "alt-down", "escape", "ctrl-tab", "ctrl-shift-tab"];
 
 pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(SHELL_KEYS.map(|k| KeyBinding::new(k, gpui_kit::NoAction, Some(crate::terminal::CONTEXT))));
+    cx.bind_keys([
+        // Ctrl+` (Ctrl+ù sur un clavier français) : les shells du projet.
+        KeyBinding::new("ctrl-`", ToggleShells, None),
+        KeyBinding::new("ctrl-ù", ToggleShells, None),
+        KeyBinding::new("ctrl-shift-`", NewShell, None),
+        KeyBinding::new("ctrl-shift-c", ShellCopy, Some(crate::terminal::CONTEXT)),
+        KeyBinding::new("ctrl-shift-v", ShellPaste, Some(crate::terminal::CONTEXT)),
+    ]);
     cx.bind_keys([
         KeyBinding::new("ctrl-k", TogglePalette, None),
         KeyBinding::new("ctrl-,", GoSettings, None),

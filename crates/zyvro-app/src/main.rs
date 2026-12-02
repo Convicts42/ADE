@@ -25,6 +25,7 @@ mod projects;
 mod review;
 mod screens;
 mod sidebar;
+mod terminal;
 mod status_bar;
 mod theme;
 mod thread;

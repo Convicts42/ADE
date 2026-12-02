@@ -13,6 +13,11 @@ gpui-kit.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 raw-window-handle = "0.6"
+# Les shells intégrés : l'émulateur de terminal de Zed et d'Alacritty (VT, grille,
+# défilement, ConPTY sous Windows), sans son rendu : Zyvro dessine avec GPUI.
+alacritty_terminal = "0.26"
+# Les nouvelles des fils de lecture des shells vers l'interface (déjà tiré par gpui).
+async-channel = "2"
 
 [build-dependencies]
 # L'icône et les informations de version de l'exécutable (déjà utilisé par gpui).
