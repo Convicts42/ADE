@@ -2838,6 +2838,16 @@ fn tasks_section(state: &ProjectState, intent: &Intent) -> String {
 /// Ajouté au manager quand le dossier n'est pas un dépôt Git.
 const NO_GIT_NOTE: &str = "Important : ce dossier n’est pas un dépôt Git (aucun dossier .git). Aucune session ne peut démarrer tant qu’il ne l’est pas, même si le plan est lancé ; Zyvro l’affiche à l’humain avec un bouton « Initialiser Git ici ». Si l’humain dit que c’est un dépôt Git ou demande pourquoi rien ne démarre, ne le confirme pas : dis-lui qu’il n’y a pas de .git dans ce dossier, qu’il peut cliquer sur « Initialiser Git ici » ou ouvrir dans Zyvro le dossier où le dépôt est cloné. Ne repropose pas un plan pour autant : celui qui est lancé partira dès que Git sera là.";
 
+/// Demandé au manager tant que l'intention n'a pas de nom : la liste et
+/// l'en-tête du fil affichent ce titre.
+fn naming_rule(id: IntentId) -> String {
+    format!(
+        "\n7. Cette intention n’a pas encore de titre : donne-lui-en un avec zyvro_intent_update (intent \"{id}\", title), en plus de ta réponse. \
+3 à 6 mots, en français, à l’infinitif ou nominal, sans point final, comme « Système de fichiers virtuel production », « Corriger le menu Hollowfield » ou « Tests des règles de pluriel ». \
+L’humain le voit dans la liste de ses intentions et en tête du fil."
+    )
+}
+
 fn manager_prompt(intent: &Intent, tasks: &str, note: Option<&str>, map: Option<&ProjectMap>, knowledge: &str) -> String {
     let skipped = intent.messages.len().saturating_sub(THREAD_GIVEN);
     let mut thread: Vec<String> = intent
@@ -2857,7 +2867,7 @@ fn manager_prompt(intent: &Intent, tasks: &str, note: Option<&str>, map: Option<
         thread.insert(0, format!("[… {skipped} messages plus anciens]"));
     }
     let mut prompt = format!(
-        "Tu es le manager de Zyvro, l’agent chef d’un atelier où des agents IA écrivent le code et où un humain dirige. \
+        "Tu es le manager de Zyvro, dans un atelier où des agents IA écrivent le code et où un humain dirige. \
 Tu discutes avec l’humain dans le fil de son intention, et tu découpes le travail en tâches que des sessions Claude Code exécutent en parallèle, chacune dans son worktree Git. \
 Tu ne codes pas et tu ne modifies aucun fichier. Pour lire le dépôt, sers-toi de tes commandes en lecture seule (lister, lire un fichier, chercher) ; pour agir (plan, questions, savoir, carte du projet), uniquement des outils MCP du serveur « zyvro ».
 
@@ -2870,9 +2880,9 @@ Budget en jetons entiers : une session coûte déjà environ 50000 jetons au dé
 Une tâche d’exploration (rôle explorer : audit, analyse) ne livre rien par elle-même : quand tout est fusionné, Zyvro te relance avec les comptes rendus complets pour que tu planifies la suite ; ne fais donc pas d’un audit tout le plan quand l’humain demande un résultat. Une intention livrée ou terminée se rouvre d’elle-même quand tu proposes une suite : ne demande pas à l’humain de la rouvrir. Pour chaque tâche, touches : les dossiers ou fichiers qu’elle modifiera, au plus juste (« crates/kage_i18n », « Cargo.lock » si elle ajoute une dépendance). Zyvro ne fait pas travailler en même temps deux tâches qui touchent les mêmes chemins, pour éviter les conflits de fusion : des tâches vraiment parallèles ont des touches disjointes. \
 L’humain lance le plan lui-même. Tant qu’il ne l’a pas lancé, un nouveau plan remplace toutes les tâches proposées : redonne alors toutes celles que tu veux garder. Sur une intention déjà lancée, ne propose que les tâches à ajouter ; pour changer une tâche lancée qu’aucune session n’a encore prise (« Prête » plus bas), redonne-la modifiée et nomme-la dans replaces, plutôt que d’en ajouter une deuxième qui ferait le même travail.
 5. Si un choix revient vraiment à l’humain et bloque, pose-lui la question avec zyvro_ask_human (intent \"{id}\", au moins deux réponses, une recommandée ; chaque réponse se suffit à elle-même, avec des valeurs concrètes : jamais « indique les valeurs dans ta réponse », l’humain répond d’un clic). Pour un détail technique que tu peux trancher avec une valeur raisonnable, tranche et dis-le plutôt que de demander. Puis termine ton tour sans attendre : sa réponse arrivera dans le fil et tu seras relancé. Tes questions restées sans réponse sont closes quand l’humain écrit : s’il n’y a pas répondu dans le fil et qu’elles bloquent encore, repose-les. Une simple précision se demande dans ton message final.
-6. N’appelle ni zyvro_task_update ni zyvro_intent_message. Ton dernier message est ta réponse dans le fil : court, en français, au tutoiement ; dis ce que tu proposes ou réponds, sans recopier le plan (l’humain le voit).
+6. N’appelle ni zyvro_task_update ni zyvro_intent_message. Ton dernier message est ta réponse dans le fil : court, en français, au tutoiement ; dis ce que tu proposes ou réponds, sans recopier le plan (l’humain le voit).{naming}
 
-Intention {id} ({status}).
+Intention {id}{name} ({status}).
 
 Fil, du plus ancien au plus récent :
 {thread}
@@ -2880,6 +2890,8 @@ Fil, du plus ancien au plus récent :
 Tâches de l’intention :
 {tasks}",
         id = intent.id,
+        name = intent.name.as_ref().map_or_else(String::new, |n| format!(" « {n} »")),
+        naming = if intent.name.is_none() { naming_rule(intent.id) } else { String::new() },
         status = intent.status.label(),
         thread = thread.join("\n\n"),
     );
@@ -3717,12 +3729,20 @@ Trois lacunes, feuille de route en 2 incréments." }));
             messages: vec![said("Ajoute HELLO.md", Actor::Human), said("Une tâche suffit.", Actor::Manager), said("En anglais.", Actor::Human)],
             manager_read: 3,
             finished_at: None,
+            name: None,
+            named_by: None,
         };
         let prompt = manager_prompt(&intent, "- T-7 · Proposée · Ajouter HELLO.md", None, None, "");
         assert!(prompt.ends_with("Pas encore de carte du projet."));
         assert!(prompt.contains("[Humain] Ajoute HELLO.md\n\n[Toi (manager)] Une tâche suffit.\n\n[Humain] En anglais."), "{prompt}");
         assert!(prompt.contains("Intention I-1 (plan proposé)."));
         assert!(prompt.contains("intent \"I-1\""));
+        assert!(prompt.starts_with("Tu es le manager de Zyvro, dans un atelier où"));
+        // Sans nom, il en donne un ; nommée, on ne le lui redemande pas.
+        assert!(prompt.contains("7. Cette intention n’a pas encore de titre : donne-lui-en un avec zyvro_intent_update (intent \"I-1\", title)"), "{prompt}");
+        let named = Intent { name: Some("Fichier HELLO".into()), named_by: Some(Actor::Human), ..intent.clone() };
+        let prompt = manager_prompt(&named, "", None, None, "");
+        assert!(prompt.contains("Intention I-1 « Fichier HELLO » (plan proposé).") && !prompt.contains("pas encore de titre"), "{prompt}");
         assert!(manager_prompt(&intent, "", None, Some(&map), "").contains("Pars de la carte du projet"));
         let checks = Checks { build: None, tests: Some("npm test".into()), format: None, after_merge: None };
         assert!(session_rules(&task, &checks, None, "").contains("pas les barrières tests : Zyvro lance lui-même"));

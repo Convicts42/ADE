@@ -49,7 +49,19 @@ pub struct Intent {
     /// Quand elle a été livrée, ou abandonnée : sa place dans l'histoire du projet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<u64>,
+    /// Son nom court, donné par l'humain ou par le manager. Sans nom, le titre
+    /// se tire du texte.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Qui l'a nommée : le manager ne remplace jamais un nom donné par l'humain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named_by: Option<Actor>,
 }
+
+/// Longueur d'un titre d'intention, au plus.
+pub const NAME_MAX_CHARS: usize = 60;
+/// Une phrase plus courte ne fait pas un titre : on la garde avec la suite.
+const TITLE_MIN_WORDS: usize = 3;
 
 impl Intent {
     /// L'humain a écrit dans le fil depuis la dernière lecture du manager.
@@ -57,16 +69,127 @@ impl Intent {
         self.status != IntentStatus::Dropped && self.messages.iter().skip(self.manager_read).any(|m| m.from == Actor::Human)
     }
 
-    /// Un titre court pour les listes : la première ligne de l'intention.
+    /// Un titre court pour les listes : son nom, sinon la première phrase de
+    /// l'intention.
     pub fn title(&self) -> String {
-        let line = self.text.lines().next().unwrap_or("").trim();
-        if line.chars().count() > 80 { line.chars().take(79).collect::<String>() + "…" } else { line.to_owned() }
+        self.name.clone().unwrap_or_else(|| title_from_text(&self.text))
+    }
+
+    /// `actor` peut (re)nommer l'intention : l'humain toujours, le manager
+    /// tant que l'humain ne l'a pas nommée lui-même.
+    pub fn may_rename(&self, actor: &Actor) -> bool {
+        match actor {
+            Actor::Human => true,
+            Actor::Manager => self.named_by != Some(Actor::Human),
+            _ => false,
+        }
     }
 
     /// Où reprend le fil après la dernière réponse du manager.
     pub fn after_last_reply(&self) -> usize {
         self.messages.iter().rposition(|m| m.from == Actor::Manager).map_or(0, |i| i + 1)
     }
+}
+
+/// Un nom d'intention tel qu'on le donne, ramené à une forme propre : espaces
+/// normalisés, sans guillemets ni point final, 60 caractères au plus. `None`
+/// s'il ne reste rien.
+pub fn clean_name(raw: &str) -> Option<String> {
+    let name = squash(raw);
+    let name = name.trim_matches(|c: char| matches!(c, '«' | '»' | '"' | '\'' | '“' | '”' | ' '));
+    let name = trim_end_punct(name);
+    if name.is_empty() { None } else { Some(clip_words(name, NAME_MAX_CHARS)) }
+}
+
+/// Le titre d'une intention sans nom : la première phrase de sa première
+/// ligne (ou, si elle est trop longue, sa première proposition), avec une
+/// capitale, coupée au mot.
+pub fn title_from_text(text: &str) -> String {
+    let line = squash(text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""));
+    let mut title = first_sentence(&line);
+    if title.chars().count() > NAME_MAX_CHARS {
+        title = first_clause(title);
+    }
+    let title = capitalize(trim_end_punct(title));
+    if title.is_empty() { "Sans titre".to_owned() } else { clip_words(&title, NAME_MAX_CHARS) }
+}
+
+fn squash(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn word_count(s: &str) -> usize {
+    s.split_whitespace().count()
+}
+
+fn trim_end_punct(s: &str) -> &str {
+    s.trim_end_matches(['.', ',', ';', ':', '…', '-', '–', '—', '(', ' '])
+}
+
+/// Jusqu'à la première fin de phrase (« . », « ? », « ! », « : » suivis d'un
+/// espace) qui laisse au moins trois mots ; la ligne entière sinon.
+fn first_sentence(line: &str) -> &str {
+    for (i, c) in line.char_indices() {
+        if !matches!(c, '.' | '?' | '!' | ':' | '…') {
+            continue;
+        }
+        let after = i + c.len_utf8();
+        if !(line[after..].is_empty() || line[after..].starts_with(' ')) {
+            continue;
+        }
+        let cut = &line[..if matches!(c, '?' | '!') { after } else { i }];
+        if word_count(cut) >= TITLE_MIN_WORDS {
+            return cut;
+        }
+    }
+    line
+}
+
+/// Jusqu'à la première virgule (ou point-virgule, parenthèse, tiret long)
+/// qui laisse au moins trois mots.
+fn first_clause(s: &str) -> &str {
+    for (i, c) in s.char_indices() {
+        if matches!(c, ',' | ';' | '(' | '—' | '–') {
+            let cut = s[..i].trim_end();
+            if word_count(cut) >= TITLE_MIN_WORDS {
+                return cut;
+            }
+        }
+    }
+    s
+}
+
+fn capitalize(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// Coupé au mot, « … » compris, sans finir sur un petit mot (« le », « de »).
+fn clip_words(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_owned();
+    }
+    const SMALL: [&str; 22] = [
+        "le", "la", "les", "l'", "de", "des", "du", "d'", "un", "une", "et", "ou", "à", "au", "aux", "en", "sur", "pour", "par", "avec", "the", "of",
+    ];
+    let mut words: Vec<&str> = Vec::new();
+    let mut len = 0;
+    for word in s.split(' ') {
+        let next = len + usize::from(!words.is_empty()) + word.chars().count();
+        if next > max - 1 {
+            break;
+        }
+        len = next;
+        words.push(word);
+    }
+    while words.len() > 1 && words.last().is_some_and(|w| SMALL.contains(&w.to_lowercase().as_str())) {
+        words.pop();
+    }
+    let kept = if words.is_empty() { s.chars().take(max - 1).collect() } else { words.join(" ") };
+    format!("{}…", trim_end_punct(&kept))
 }
 
 impl IntentStatus {
@@ -449,6 +572,69 @@ mod tests {
         assert!(paths_overlap("Cargo.lock", "Cargo.lock"));
         assert!(!paths_overlap("crates/a", "crates/ab"));
         assert!(!paths_overlap("crates/a/src", "crates/b/src"));
+    }
+
+    #[test]
+    fn an_unnamed_intent_gets_a_clean_title() {
+        // Vus dans la barre latérale.
+        assert_eq!(
+            title_from_text("j'aimerais qu'on travaille sur le vfs, l'objectif est d'avoir un filesystem complet et rapide, utilisable en production…"),
+            "J'aimerais qu'on travaille sur le vfs"
+        );
+        assert_eq!(
+            title_from_text("les recentes modifications on casser le menu de hollowfield"),
+            "Les recentes modifications on casser le menu de hollowfield"
+        );
+        // Multi-ligne : la première ligne non vide, puis sa première phrase.
+        assert_eq!(title_from_text("\n  Corrige le menu   pause. Il plante au lancement.\nDétails : …"), "Corrige le menu pause");
+        assert_eq!(title_from_text("Pourquoi le build casse ? Je ne comprends pas."), "Pourquoi le build casse ?");
+        // Une phrase trop courte ne fait pas un titre.
+        assert_eq!(title_from_text("Fix: le build casse sous Windows"), "Fix: le build casse sous Windows");
+        // Très court.
+        assert_eq!(title_from_text("vfs"), "Vfs");
+        assert_eq!(title_from_text("ok."), "Ok");
+        assert_eq!(title_from_text("  \n "), "Sans titre");
+        // Long, sans ponctuation : coupé au mot, pas sur un petit mot.
+        let long = title_from_text("ajoute un système de cache pour les textures qui soit partagé entre toutes les scènes du jeu");
+        assert_eq!(long, "Ajoute un système de cache pour les textures qui soit…");
+        assert!(long.chars().count() <= NAME_MAX_CHARS);
+    }
+
+    #[test]
+    fn a_name_wins_over_the_text() {
+        let mut intent = Intent {
+            id: IntentId(1),
+            text: "les recentes modifications on casser le menu de hollowfield".into(),
+            author: Actor::Human,
+            status: IntentStatus::Open,
+            created_at: 0,
+            tasks: Vec::new(),
+            messages: Vec::new(),
+            manager_read: 0,
+            finished_at: None,
+            name: None,
+            named_by: None,
+        };
+        assert!(intent.may_rename(&Actor::Manager));
+        intent.name = Some("Corriger le menu Hollowfield".into());
+        intent.named_by = Some(Actor::Human);
+        assert_eq!(intent.title(), "Corriger le menu Hollowfield");
+        assert!(!intent.may_rename(&Actor::Manager), "le nom de l’humain reste");
+        assert!(intent.may_rename(&Actor::Human));
+        assert!(!intent.may_rename(&Actor::System));
+        // Les journaux d'avant les noms se relisent sans.
+        let json = serde_json::to_value(&intent).unwrap();
+        assert_eq!(json["named_by"], "human");
+        let old: Intent = serde_json::from_str(r#"{"id":"I-2","text":"x","author":"human","status":"open","created_at":0}"#).unwrap();
+        assert_eq!((old.name, old.named_by), (None, None));
+    }
+
+    #[test]
+    fn names_are_cleaned() {
+        assert_eq!(clean_name("  « Système de fichiers   virtuel »  ").as_deref(), Some("Système de fichiers virtuel"));
+        assert_eq!(clean_name("Tests des règles de pluriel.").as_deref(), Some("Tests des règles de pluriel"));
+        assert_eq!(clean_name("  \" \" "), None);
+        assert!(clean_name(&"mot ".repeat(40)).is_some_and(|n| n.chars().count() <= NAME_MAX_CHARS && n.ends_with('…')));
     }
 
     #[test]

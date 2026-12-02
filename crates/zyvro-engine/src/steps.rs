@@ -99,6 +99,7 @@ fn zyvro_step(tool: &str, args: &Value) -> Option<String> {
         "zyvro_project_map" => "Lit la carte du projet".to_owned(),
         "zyvro_project_map_update" => "Met à jour la carte du projet".to_owned(),
         "zyvro_plan_commit" => "Écrit le plan".to_owned(),
+        "zyvro_intent_update" if !field("title").is_empty() => format!("Nomme l’intention « {} »", field("title").trim()),
         "zyvro_ask_human" => format!("Te pose une question : {}", field("title")),
         "zyvro_review_submit" => format!("Rend sa relecture : {}", field("verdict")),
         "zyvro_tasks_list" | "zyvro_task_get" | "zyvro_intents_list" | "zyvro_intent_get" => "Relit l’état des tâches".to_owned(),

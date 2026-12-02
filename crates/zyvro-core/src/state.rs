@@ -130,6 +130,12 @@ impl ProjectState {
                     i.manager_read = (*upto).min(i.messages.len());
                 }
             }
+            EventKind::IntentRenamed { intent, name } => {
+                if let Some(i) = self.intents.get_mut(intent) {
+                    i.name = Some(name.clone());
+                    i.named_by = Some(event.actor.clone());
+                }
+            }
             EventKind::PolicyChanged { policy } => self.policy = policy.clone(),
             EventKind::Notice { text } => {
                 self.notices.push_back(Notice { at: event.at, text: text.clone() });
