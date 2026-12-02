@@ -33,6 +33,12 @@ actions!(
         Project6,
         Project7,
         Project8,
+        Project9,
+        NextDecision,
+        PrevIntent,
+        NextIntent,
+        RenameIntent,
+        CopyProjectPath,
     ]
 );
 
@@ -65,6 +71,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-6", Project6, None),
         KeyBinding::new("ctrl-7", Project7, None),
         KeyBinding::new("ctrl-8", Project8, None),
+        // Ctrl 9 : le dernier onglet, comme dans un navigateur.
+        KeyBinding::new("ctrl-9", Project9, None),
+        // « Ton tour » : la prochaine décision qui t'attend.
+        KeyBinding::new("ctrl-j", NextDecision, None),
+        KeyBinding::new("alt-up", PrevIntent, None),
+        KeyBinding::new("alt-down", NextIntent, None),
+        KeyBinding::new("f2", RenameIntent, None),
+        KeyBinding::new("ctrl-shift-c", CopyProjectPath, None),
         KeyBinding::new("escape", Dismiss, Some(WORKSPACE)),
         KeyBinding::new("g n", GoAtelier, Some(CHORDS)),
         KeyBinding::new("g m", GoKnowledge, Some(CHORDS)),
@@ -79,6 +93,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Close, Some("ReviewNote > Input")),
         KeyBinding::new("escape", Close, Some("ChecksForm > Input")),
         KeyBinding::new("escape", Close, Some("KnowledgeView > Input")),
+        KeyBinding::new("escape", Close, Some("SidebarRename > Input")),
     ]);
 }
 

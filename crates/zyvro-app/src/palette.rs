@@ -3,21 +3,25 @@
 
 use gpui_kit::base::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, EventEmitter, ScrollHandle, SharedString, Subscription, Window, div};
+use gpui_kit::{AnyElement, Context, EventEmitter, FontWeight, ScrollHandle, SharedString, Subscription, Window, div};
 use zyvro_core::command::{self, Command, Group};
 use zyvro_core::ids::IntentId;
 use zyvro_core::text::fold;
 use zyvro_core::{Action, IconName};
 
 use crate::actions as act;
-use crate::theme::{self, Tone, size, sp, text, u};
-use crate::ui::{self, Lead};
+use crate::theme::{self, Tone, radius, size, sp, text, u};
+use crate::ui;
 
 /// Hauteur maximale de la liste ; au-delà, elle défile.
 const LIST_MAX_H: f32 = 360.0;
 /// Intentions montrées sans recherche (les plus pressantes), puis en cherchant.
 const INTENTS_IDLE: usize = 5;
 const INTENTS_FOUND: usize = 8;
+/// Le retrait de la liste : le liseré de sélection se pose sur le bord de la palette.
+const ROW_INSET: f32 = sp::S4;
+/// Hauteur du champ de recherche, en tête de palette.
+const SEARCH_H: f32 = 52.0;
 
 pub enum PaletteEvent {
     Run(Action),
@@ -147,24 +151,66 @@ impl Palette {
             Entry::Intent(i) => {
                 let intent = &self.intents[i];
                 let target = intent.id;
-                ui::list_row(id, Lead::Dot(intent.tone), intent.title.clone(), on)
+                let lead = match intent.tone {
+                    Some(Tone::Success) => ui::icon(IconName::Check, 14., Tone::Success.solid()).into_any_element(),
+                    tone => div().flex().items_center().justify_center().size(u(16.)).child(ui::dot(tone, false)).into_any_element(),
+                };
+                palette_row(id, on)
                     .on_mouse_move(hover)
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(PaletteEvent::OpenIntent(target))))
+                    .child(lead)
+                    .child(title(intent.title.clone(), on))
                     .child(secondary(intent.note.clone()))
                     .into_any_element()
             }
             Entry::Command(i) => {
                 let cmd = &self.commands[i];
                 let action = cmd.action;
-                ui::list_row(id, Lead::Icon(cmd.icon), cmd.title.clone(), on)
+                palette_row(id, on)
                     .on_mouse_move(hover)
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(PaletteEvent::Run(action))))
+                    .child(ui::icon(cmd.icon, 16., if on { Tone::Accent.text() } else { theme::text_tertiary() }))
+                    .child(title(cmd.title.clone(), on))
                     .child(secondary(ui::capitalize(&cmd.hint)))
-                    .when(!cmd.keys.is_empty(), |d| d.child(ui::kbd_group(&cmd.keys)))
+                    .when(!cmd.keys.is_empty(), |d| d.child(ui::kbd(cmd.keys.join(" "))))
                     .into_any_element()
             }
         }
     }
+}
+
+/// Une ligne de la palette : la sélection (clavier ou pointeur) prend le fond
+/// en relief et le liseré cuivre, posé sur le bord de la palette.
+fn palette_row(id: impl Into<gpui_kit::ElementId>, on: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(u(sp::S5))
+        .h(u(size::ROW))
+        .px(u(sp::S5))
+        .rounded(u(radius::MD))
+        .cursor_pointer()
+        .text_size(u(text::CONTROL))
+        .when(on, |d| {
+            d.bg(theme::bg_hover()).child(
+                div().absolute().left(u(-ROW_INSET)).top(u(sp::S4)).bottom(u(sp::S4)).w(u(3.)).rounded_r(u(3.)).bg(theme::action_primary()),
+            )
+        })
+        .active(|s| s.bg(theme::bg_active()))
+}
+
+/// Le titre d'une ligne : il prend la place, se coupe s'il le faut.
+fn title(t: impl Into<SharedString>, on: bool) -> impl IntoElement {
+    div()
+        .flex_shrink(1.)
+        .min_w_0()
+        .truncate()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if on { theme::text_primary() } else { theme::text_secondary() })
+        .child(t.into())
 }
 
 /// Index de la ligne dans la liste, en-têtes de groupe compris.
@@ -184,7 +230,7 @@ fn row_index(shown: &[(Section, Entry)], item: usize) -> usize {
 
 /// Le détail d'une ligne, à droite du titre, discret.
 fn secondary(t: impl Into<SharedString>) -> impl IntoElement {
-    div().flex_shrink(1.).min_w_0().max_w(u(220.)).truncate().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(t.into())
+    div().flex_1().min_w_0().truncate().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(t.into())
 }
 
 impl Render for Palette {
@@ -194,7 +240,7 @@ impl Render for Palette {
         let active = self.selected.min(count.saturating_sub(1));
 
         let mut rows: Vec<AnyElement> = Vec::with_capacity(count + 3);
-        let mut height = 2. * sp::S3;
+        let mut height = 2. * ROW_INSET;
         for (idx, (section, entry)) in shown.iter().enumerate() {
             if idx == 0 || shown[idx - 1].0 != *section {
                 rows.push(
@@ -203,8 +249,8 @@ impl Render for Palette {
                         .flex_none()
                         .items_end()
                         .h(u(size::ROW_COMPACT))
-                        .px(u(sp::S4))
-                        .pb(u(sp::S2))
+                        .px(u(sp::S5))
+                        .pb(u(sp::S3))
                         .child(ui::label(section.label()))
                         .into_any_element(),
                 );
@@ -224,7 +270,7 @@ impl Render for Palette {
 
         ui::fade_in(
             "palette-fade",
-            ui::floating(3)
+            div()
                 .id("palette")
                 .key_context("Palette")
                 .occlude()
@@ -234,22 +280,25 @@ impl Render for Palette {
                 .on_action(cx.listener(|_, _: &act::Close, _, cx| cx.emit(PaletteEvent::Close)))
                 // Un clic dans la palette ne doit pas atteindre le voile, qui la fermerait.
                 .on_click(|_, _, cx| cx.stop_propagation())
-                .w(u(600.))
+                .w(u(620.))
                 .max_w_full()
                 .flex()
                 .flex_col()
                 .overflow_hidden()
+                .bg(theme::bg_raised())
+                .rounded(u(radius::XL))
+                .shadow(theme::shadow(3))
+                // Le champ, posé sur un ton plus clair que la liste.
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(u(sp::S5))
-                        .h(u(48.))
-                        .pl(u(sp::S7))
+                        .h(u(SEARCH_H))
+                        .pl(u(sp::S7 + 2.))
                         .pr(u(sp::S6))
-                        .border_b_1()
-                        .border_color(theme::border_subtle())
-                        .child(ui::icon(IconName::Search, 16., theme::text_tertiary()))
+                        .bg(theme::bg_hover())
+                        .child(ui::icon(IconName::Search, 18., theme::text_tertiary()))
                         .child(div().flex_1().min_w_0().text_size(u(text::MD)).child(Input::new(&self.input)))
                         .child(ui::kbd("Échap")),
                 )
@@ -261,7 +310,7 @@ impl Render for Palette {
                             .id("palette-list")
                             .flex()
                             .flex_col()
-                            .p(u(sp::S3))
+                            .p(u(ROW_INSET))
                             .children(rows)
                             .when(count == 0, |d| {
                                 d.child(
@@ -279,6 +328,7 @@ impl Render for Palette {
                             }),
                     )),
                 )
+                // Le pied, en creux : ce que font les touches.
                 .child(
                     div()
                         .flex()
@@ -286,11 +336,9 @@ impl Render for Palette {
                         .gap(u(sp::S7))
                         .h(u(size::CONTROL_LG))
                         .px(u(sp::S7))
-                        .border_t_1()
-                        .border_color(theme::border_subtle())
                         .bg(theme::bg_panel())
                         .child(ui::key_hint(&["↑", "↓"], "parcourir"))
-                        .child(ui::key_hint(&["⏎"], verb))
+                        .child(ui::key_hint(&["Entrée"], verb))
                         .child(ui::key_hint(&["Échap"], "fermer"))
                         .when(!keys.is_empty(), |d| {
                             d.child(

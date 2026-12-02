@@ -29,6 +29,15 @@ pub enum Action {
     ToggleMaximize,
     Minimize,
     Quit,
+    /// « Ton tour » : la prochaine décision qui t'attend, tous fils confondus.
+    NextDecision,
+    /// L'intention précédente ou suivante de la barre latérale.
+    PrevIntent,
+    NextIntent,
+    /// Renommer l'intention ouverte.
+    RenameIntent,
+    /// Copier le chemin du projet à l'écran.
+    CopyProjectPath,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +125,51 @@ pub fn registry() -> Vec<Command> {
             IconName::Folder,
             &["Ctrl", "O"],
             OpenProject,
+        ),
+        Command::new(
+            "zyvro_intent_rename",
+            Work,
+            "Renommer l’intention",
+            "celle qui est ouverte",
+            IconName::Edit,
+            &["F2"],
+            RenameIntent,
+        ),
+        Command::new(
+            "zyvro_project_copy_path",
+            Work,
+            "Copier le chemin du projet",
+            "le dossier du projet à l’écran",
+            IconName::Copy,
+            &["Ctrl", "Maj", "C"],
+            CopyProjectPath,
+        ),
+        Command::new(
+            "zyvro_decision_next",
+            Navigation,
+            "Ton tour",
+            "la prochaine décision qui t’attend",
+            IconName::Bell,
+            &["Ctrl", "J"],
+            NextDecision,
+        ),
+        Command::new(
+            "zyvro_intent_prev",
+            Navigation,
+            "Intention précédente",
+            "dans la barre latérale",
+            IconName::Message,
+            &["Alt", "↑"],
+            PrevIntent,
+        ),
+        Command::new(
+            "zyvro_intent_next",
+            Navigation,
+            "Intention suivante",
+            "dans la barre latérale",
+            IconName::Message,
+            &["Alt", "↓"],
+            NextIntent,
         ),
     ];
 

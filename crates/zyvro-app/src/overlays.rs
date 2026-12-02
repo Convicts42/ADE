@@ -1,21 +1,31 @@
-//! Ce qui passe au-dessus : le menu de l'app (derrière le logo), les messages
-//! éphémères et la confirmation de fermeture d'un projet.
+//! Ce qui passe au-dessus : le menu de l'app (derrière la tuile Z), la cloche
+//! (ce qui t'attend, partout), les menus contextuels, les messages éphémères,
+//! les confirmations et l'indice de dépôt d'un dossier.
+//!
+//! Tous suivent l'Atelier : surfaces en relief (`bg_raised`) sans bordure,
+//! ombres 2 (menus, toasts) ou 3 (dialogues), coins doux, petites capitales
+//! pour les groupes.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FontWeight, MouseButton, SharedString, div, relative};
+use gpui_kit::{
+    Anchor, AnyElement, ClickEvent, ClipboardItem, Context, Div, ExternalPaths, FontWeight, MouseButton, SharedString, Stateful, Window, anchored, div,
+    px, relative,
+};
 use zyvro_core::command;
-use zyvro_core::{Action, IconName};
+use zyvro_core::work::{IntentStatus, Stage};
+use zyvro_core::{Action, Actor, Destination, IconName};
 
-use crate::theme::{self, Tone, leading, sp, text, u};
+use crate::theme::{self, Tone, leading, radius, size, sp, text, u};
 use crate::title_bar::TITLE_BAR_H;
-use crate::ui::{self, ButtonKind, Lead};
-use crate::workspace::Workspace;
+use crate::ui::{self, ButtonKind};
+use crate::workspace::{MenuTarget, View, Workspace};
 
 /// Commandes du menu de l'app (identifiants du registre), `None` pour un séparateur.
 const MENU: &[Option<&str>] = &[
     Some("zyvro_intent_new"),
     Some("zyvro_project_open"),
     Some("zyvro_palette"),
+    Some("zyvro_decision_next"),
     None,
     Some("zyvro_zoom_in"),
     Some("zyvro_zoom_out"),
@@ -27,55 +37,325 @@ const MENU: &[Option<&str>] = &[
     Some("zyvro_quit"),
 ];
 
+/// Décisions listées sous la cloche, au plus.
+const BELL_MAX: usize = 8;
+/// Largeur du menu de la cloche.
+const BELL_W: f32 = 360.0;
+/// Le menu de la cloche s’aligne sur elle : profil et boutons de fenêtre à sa droite.
+const BELL_RIGHT: f32 = 3. * 46. + 28. + 10. + 6.;
+/// Largeur d'un dialogue de confirmation.
+const DIALOG_W: f32 = 440.0;
+
+/// La surface d'un menu flottant : relief, ombre 2, coins doux, pas de bordure.
+fn menu_surface() -> Div {
+    div().flex().flex_col().p(u(sp::S3)).rounded(u(radius::XL)).bg(theme::bg_raised()).shadow(theme::shadow(2))
+}
+
+/// Une entrée de menu : icône, libellé, raccourci à droite ; `danger` pour ce
+/// qui détruit. Le clic est à attacher.
+fn entry(id: impl Into<gpui_kit::ElementId>, icon: IconName, label: impl Into<SharedString>, keys: &[&str], danger: bool) -> Stateful<Div> {
+    let fg = if danger { Tone::Danger.text() } else { theme::text_primary() };
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(u(sp::S5))
+        .h(u(size::ROW_COMPACT + sp::S1))
+        .px(u(sp::S4))
+        .rounded(u(radius::MD))
+        .cursor_pointer()
+        .text_size(u(text::CONTROL))
+        .text_color(fg)
+        .whitespace_nowrap()
+        .group(ui::HOVER)
+        .hover(move |s| s.bg(if danger { Tone::Danger.subtle() } else { theme::bg_hover() }))
+        .active(|s| s.bg(theme::bg_active()))
+        .child(ui::icon_hover(icon, 15., if danger { Tone::Danger.text() } else { theme::text_tertiary() }, fg))
+        .child(div().flex_1().min_w_0().truncate().child(label.into()))
+        .when(!keys.is_empty(), |d| d.child(ui::kbd(keys.join(" "))))
+}
+
+/// Un séparateur de menu : un espace et un filet à peine marqué.
+fn separator() -> Div {
+    div().h(u(1.)).mx(u(sp::S4)).my(u(sp::S3)).bg(theme::bg_hover())
+}
+
+/// Le voile transparent sous un menu : un clic (gauche ou droit) ailleurs le ferme.
+fn backdrop(id: &'static str, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+    let close = |this: &mut Workspace, _: &gpui_kit::MouseDownEvent, _: &mut Window, cx: &mut Context<Workspace>| {
+        this.menu_open = false;
+        this.bell_open = false;
+        this.context_menu = None;
+        cx.notify();
+    };
+    div()
+        .id(id)
+        .absolute()
+        .inset_0()
+        .occlude()
+        .on_mouse_down(MouseButton::Left, cx.listener(close))
+        .on_mouse_down(MouseButton::Right, cx.listener(close))
+}
+
 impl Workspace {
     pub(crate) fn render_app_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let items: Vec<AnyElement> = MENU
             .iter()
             .enumerate()
-            .filter_map(|(i, entry)| match entry {
-                None => Some(ui::hdivider().my(u(sp::S2)).into_any_element()),
+            .filter_map(|(i, item)| match item {
+                None => Some(separator().into_any_element()),
                 Some(id) => command::by_id(&self.commands, id).map(|cmd| {
                     let action = cmd.action;
                     let checked = action == Action::ToggleDoNotDisturb && self.dnd;
-                    ui::list_row(("menu", i), Lead::Icon(cmd.icon), cmd.title.clone(), false)
-                        .h(u(theme::size::ROW_COMPACT))
+                    entry(("menu", i), cmd.icon, cmd.title.clone(), &cmd.keys, false)
                         .on_click(cx.listener(move |this, _, w, cx| this.run(action, w, cx)))
                         .when(checked, |d| d.child(ui::icon(IconName::Check, 14., Tone::Accent.text())))
-                        .when(!cmd.keys.is_empty(), |d| d.child(ui::kbd_group(&cmd.keys)))
                         .into_any_element()
                 }),
             })
             .collect();
 
+        div().absolute().inset_0().child(backdrop("menu-backdrop", cx)).child(ui::fade_in(
+            "app-menu-fade",
+            menu_surface()
+                .id("app-menu")
+                .occlude()
+                .absolute()
+                .top(u(TITLE_BAR_H - sp::S2))
+                .left(u(sp::S4))
+                .w(u(300.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(sp::S4))
+                        .px(u(sp::S4))
+                        .pt(u(sp::S3))
+                        .pb(u(sp::S4))
+                        .child(ui::serif("Zyvro", text::LG))
+                        .child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(format!("version {}", env!("CARGO_PKG_VERSION")))),
+                )
+                .children(items),
+        ))
+    }
+
+    /// La cloche : les décisions qui t'attendent, dans tous les projets
+    /// ouverts ; un clic t'y emmène. En bas, « Ne pas déranger ».
+    pub(crate) fn render_bell_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let several = self.slots.len() > 1;
+        let mut items: Vec<(usize, View, IconName, Tone, String, String)> = Vec::new();
+        for index in 0..self.slots.len() {
+            let Some(engine) = self.engine_of(index) else { continue };
+            let project = self.slots[index].name.clone();
+            engine.read(|s| {
+                for d in s.open_decisions() {
+                    let intent = s.intent_of(d);
+                    let place = intent.and_then(|i| s.intents.get(&i)).map_or_else(|| Destination::Atelier.label().to_owned(), |i| i.title());
+                    let place = if several { format!("{project} · {place}") } else { place };
+                    let (icon, tone) = ui::decision_style(d.kind);
+                    let view = intent.map_or(View::Screen(Destination::Atelier), View::Intent);
+                    items.push((index, view, icon, tone, d.title.clone(), format!("{} · {place}", d.kind.label())));
+                }
+            });
+        }
+        let total = items.len();
+        let rows: Vec<AnyElement> = items
+            .into_iter()
+            .take(BELL_MAX)
+            .enumerate()
+            .map(|(i, (project, view, icon, tone, title, detail))| {
+                div()
+                    .id(("bell-item", i))
+                    .flex()
+                    .items_start()
+                    .gap(u(sp::S5))
+                    .px(u(sp::S4))
+                    .py(u(sp::S4))
+                    .rounded(u(radius::MD))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::bg_hover()))
+                    .active(|s| s.bg(theme::bg_active()))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.bell_open = false;
+                        if project != this.active_project {
+                            this.switch_project(project, w, cx);
+                        }
+                        match view {
+                            View::Intent(id) => this.select_intent(id, w, cx),
+                            other => this.set_view(other, w, cx),
+                        }
+                    }))
+                    .child(ui::tile(icon, 28., 14., Some(tone)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(u(sp::S1))
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().text_size(u(text::CONTROL)).font_weight(FontWeight::MEDIUM).child(title))
+                            .child(div().truncate().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(detail)),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let dnd = self.dnd;
+
+        div().absolute().inset_0().child(backdrop("bell-backdrop", cx)).child(ui::fade_in(
+            "bell-fade",
+            menu_surface()
+                .id("bell-menu")
+                .occlude()
+                .absolute()
+                .top(u(TITLE_BAR_H - sp::S2))
+                .right(u(BELL_RIGHT))
+                .w(u(BELL_W))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(u(sp::S4))
+                        .pt(u(sp::S3))
+                        .pb(u(sp::S3))
+                        .child(ui::label("T’attend").text_color(Tone::Attention.solid()))
+                        .when(total > 0, |d| d.child(ui::key_hint(&["Ctrl", "J"], "ton tour"))),
+                )
+                .when(total == 0, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(u(sp::S4))
+                            .px(u(sp::S4))
+                            .py(u(sp::S6))
+                            .text_size(u(text::SM))
+                            .text_color(theme::text_secondary())
+                            .child(ui::icon(IconName::Check, 16., Tone::Success.solid()))
+                            .child("Rien ne t’attend : les agents avancent seuls."),
+                    )
+                })
+                .children(rows)
+                .when(total > BELL_MAX, |d| {
+                    d.child(div().px(u(sp::S4)).py(u(sp::S3)).text_size(u(text::XS)).text_color(theme::text_tertiary()).child(format!("Et {} de plus.", total - BELL_MAX)))
+                })
+                .child(separator())
+                .child(
+                    entry("bell-dnd", if dnd { IconName::Bell } else { IconName::BellOff }, if dnd { "Réactiver les notifications" } else { "Ne pas déranger" }, &[], false)
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.bell_open = false;
+                            this.run(Action::ToggleDoNotDisturb, w, cx);
+                        }))
+                        .when(dnd, |d| d.child(ui::icon(IconName::Check, 14., Tone::Accent.text()))),
+                ),
+        ))
+    }
+
+    /// Le menu d'un clic droit : sur une intention (ouvrir, renommer, copier,
+    /// abandonner) ou sur un onglet de projet (fermer, dossier, chemin).
+    pub(crate) fn render_context_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let Some(menu) = self.context_menu.as_ref() else { return div().into_any_element() };
+        let (target, at) = (menu.target, menu.at);
+        let items: Vec<AnyElement> = match target {
+            MenuTarget::Intent(id) => {
+                let info = self.engine.read(|s| {
+                    s.intents.get(&id).map(|i| {
+                        let merged = i.tasks.iter().filter_map(|t| s.tasks.get(t)).any(|t| t.stage == Stage::Merged) || i.tasks.iter().any(|t| !s.tasks.contains_key(t));
+                        (i.title(), i.may_rename(&Actor::Human), !i.status.is_closed() && i.status != IntentStatus::Dropped && !merged)
+                    })
+                });
+                let Some((title, renamable, droppable)) = info else { return div().into_any_element() };
+                let mut v = vec![
+                    entry("ctx-open", IconName::Message, "Ouvrir le fil", &[], false)
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.context_menu = None;
+                            this.select_intent(id, w, cx);
+                        }))
+                        .into_any_element(),
+                ];
+                if renamable {
+                    v.push(
+                        entry("ctx-rename", IconName::Edit, "Renommer", &["F2"], false)
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.context_menu = None;
+                                this.rename_in_sidebar(id, w, cx);
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                v.push(
+                    entry("ctx-copy-title", IconName::Copy, "Copier le titre", &[], false)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.context_menu = None;
+                            cx.write_to_clipboard(ClipboardItem::new_string(title.clone()));
+                            this.notify_success("Titre copié", &title, cx);
+                        }))
+                        .into_any_element(),
+                );
+                if droppable {
+                    v.push(separator().into_any_element());
+                    v.push(
+                        entry("ctx-drop", IconName::Close, "Abandonner…", &[], true)
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.context_menu = None;
+                                this.confirm_abandon = Some(id);
+                                // Échap et Entrée vont au dialogue, pas à un champ.
+                                w.focus(&this.focus, cx);
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                v
+            }
+            MenuTarget::Project(index) => {
+                let Some(slot) = self.slots.get(index) else { return div().into_any_element() };
+                let root = slot.root.clone();
+                let path = root.display().to_string();
+                let closable = self.slots.len() > 1;
+                let mut v = vec![
+                    entry("ctx-reveal", IconName::Folder, "Ouvrir le dossier dans l’Explorateur", &[], false)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.context_menu = None;
+                            cx.open_with_system(&root);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                    entry("ctx-copy-path", IconName::Copy, "Copier le chemin", if index == self.active_project { &["Ctrl", "Maj", "C"] } else { &[] }, false)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.context_menu = None;
+                            cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                            this.notify_success("Chemin copié", &path, cx);
+                        }))
+                        .into_any_element(),
+                ];
+                if closable {
+                    v.push(separator().into_any_element());
+                    v.push(
+                        entry("ctx-close", IconName::Close, "Fermer le projet", &[], true)
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.context_menu = None;
+                                this.request_close_project(index, w, cx);
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                v
+            }
+        };
+
         div()
             .absolute()
             .inset_0()
+            .child(backdrop("context-backdrop", cx))
             .child(
-                div()
-                    .id("menu-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                        this.menu_open = false;
-                        cx.notify();
-                    })),
+                anchored().position(at).anchor(Anchor::TopLeft).snap_to_window_with_margin(px(sp::S4)).child(ui::fade_in(
+                    "context-fade",
+                    menu_surface().id("context-menu").occlude().min_w(u(220.)).mt(u(sp::S1)).children(items),
+                )),
             )
-            .child(ui::fade_in(
-                "app-menu-fade",
-                ui::floating(2)
-                    .id("app-menu")
-                    .occlude()
-                    .absolute()
-                    .top(u(TITLE_BAR_H))
-                    .left(u(sp::S4))
-                    .w(u(288.))
-                    .flex()
-                    .flex_col()
-                    .p(u(sp::S2))
-                    .child(div().px(u(sp::S4)).pt(u(sp::S3)).pb(u(sp::S2)).child(ui::label("Zyvro")))
-                    .children(items),
-            ))
+            .into_any_element()
     }
 
     /// Les messages éphémères, empilés en bas à droite (trois au plus, le plus
@@ -92,22 +372,24 @@ impl Workspace {
                     div()
                         .id(SharedString::from(format!("toast-{id}")))
                         .occlude()
+                        .relative()
                         .w_full()
                         .flex()
-                        .gap(u(sp::S6))
+                        .gap(u(sp::S5))
                         .items_start()
-                        .p(u(sp::S6))
-                        .rounded(u(theme::radius::LG))
+                        .py(u(sp::S6))
+                        .pl(u(sp::S6))
+                        .pr(u(sp::S4))
+                        .rounded(u(radius::XL))
+                        .overflow_hidden()
                         .bg(theme::bg_raised())
-                        .border_1()
-                        .border_color(tone.border())
                         .shadow(theme::shadow(2))
                         .cursor_pointer()
                         .hover(|s| s.bg(theme::bg_hover()))
                         .active(|s| s.bg(theme::bg_active()))
                         .on_click(cx.listener(move |this, _, _, cx| this.close_toast(id, cx)))
-                        // 1 px : l'icône se cale sur la première ligne du titre.
-                        .child(div().pt(u(1.)).child(ui::icon(toast.tone.icon(), 16., tone.text())))
+                        // Le ton, en tuile : une teinte, une icône.
+                        .child(ui::tile(toast.tone.icon(), 28., 14., Some(tone)))
                         .child(
                             div()
                                 .flex_1()
@@ -115,7 +397,8 @@ impl Workspace {
                                 .flex()
                                 .flex_col()
                                 .gap(u(sp::S1))
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child(toast.title.clone()))
+                                .pt(u(sp::S1))
+                                .child(div().font_weight(FontWeight::SEMIBOLD).line_height(relative(leading::TIGHT)).child(toast.title.clone()))
                                 .when(!toast.text.is_empty(), |d| {
                                     d.child(
                                         div()
@@ -150,7 +433,7 @@ impl Workspace {
 
     /// Fermer un projet où des agents travaillent : ils s'arrêtent avec lui,
     /// donc on demande. Échap annule, Entrée confirme.
-    pub(crate) fn render_confirm_close(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(crate) fn render_confirm_close(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let index = self.confirm_close.as_ref().and_then(|root| self.slots.iter().position(|s| &s.root == root));
         let name = index.map_or_else(String::new, |i| self.slots[i].name.clone());
         let agents = index.map_or(0, |i| self.agents_in(i));
@@ -159,63 +442,131 @@ impl Workspace {
             if agents > 1 { format!("{agents} agents y travaillent") } else { "Un agent y travaille".to_owned() },
             if agents > 1 { "ils s’arrêtent" } else { "il s’arrête" },
         );
-
-        div()
-            .id("confirm-close-scrim")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(theme::bg_overlay())
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(cx.listener(|this, _, _, cx| {
+        confirm_dialog(
+            "confirm-close",
+            format!("Fermer {name} ?"),
+            body,
+            "Fermer et arrêter les agents",
+            cx.listener(|this, _, _, cx| {
                 this.confirm_close = None;
                 cx.notify();
-            }))
-            .child(ui::fade_in(
-                "confirm-close-fade",
-                ui::card()
-                    .id("confirm-close")
-                    .shadow(theme::shadow(3))
-                    .w(u(420.))
-                    .flex()
-                    .flex_col()
-                    .gap(u(sp::S7))
-                    .p(u(sp::S9))
-                    // Un clic dans le dialogue n'atteint pas le voile, qui l'annulerait.
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap(u(sp::S6))
-                            .child(ui::tile(IconName::Alert, 32., 16., Some(Tone::Attention)))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(u(sp::S2))
-                                    .child(div().text_size(u(text::MD)).font_weight(FontWeight::SEMIBOLD).child(format!("Fermer {name} ?")))
-                                    .child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).child(body)),
-                            ),
-                    )
-                    .child(
-                        ui::actions([
-                            ui::button("confirm-close-cancel", "Annuler", ButtonKind::Secondary, Some("Échap"), false)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.confirm_close = None;
-                                    cx.notify();
-                                }))
-                                .into_any_element(),
-                            ui::button("confirm-close-ok", "Fermer et arrêter les agents", ButtonKind::Danger, Some("⏎"), false)
-                                .on_click(cx.listener(|this, _, w, cx| this.confirm_close_project(w, cx)))
-                                .into_any_element(),
-                        ])
-                        .justify_end(),
-                    ),
-            ))
+            }),
+            cx.listener(|this, _, w, cx| this.confirm_close_project(w, cx)),
+        )
     }
+
+    /// Abandonner une intention depuis la barre latérale : on demande.
+    pub(crate) fn render_confirm_abandon(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let id = self.confirm_abandon;
+        let title = id.and_then(|id| self.engine.read(|s| s.intents.get(&id).map(|i| i.title()))).unwrap_or_default();
+        confirm_dialog(
+            "confirm-abandon",
+            "Abandonner cette intention ?".to_owned(),
+            format!("« {title} » : ses tâches ne seront pas lancées. Son fil reste lisible."),
+            "Abandonner",
+            cx.listener(|this, _, _, cx| {
+                this.confirm_abandon = None;
+                cx.notify();
+            }),
+            cx.listener(move |this, _, _, cx| {
+                if let Some(id) = id {
+                    this.abandon_intent(id, cx);
+                }
+            }),
+        )
+    }
+}
+
+type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static>;
+
+/// Un dialogue de confirmation : voile, carte en relief (ombre 3), titre en
+/// serif, une phrase, « Annuler » (Échap) et l'action qui détruit (Entrée).
+fn confirm_dialog(
+    id: &'static str,
+    title: String,
+    body: String,
+    confirm: &'static str,
+    on_cancel: impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+    on_confirm: impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+) -> AnyElement {
+    let on_cancel: std::rc::Rc<OnClick> = std::rc::Rc::new(Box::new(on_cancel));
+    let scrim_cancel = on_cancel.clone();
+    div()
+        .id(SharedString::from(format!("{id}-scrim")))
+        .absolute()
+        .inset_0()
+        .occlude()
+        .bg(theme::bg_overlay())
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(move |e, w, cx| scrim_cancel(e, w, cx))
+        .child(ui::fade_in(
+            SharedString::from(format!("{id}-fade")),
+            div()
+                .id(id)
+                .w(u(DIALOG_W))
+                .flex()
+                .flex_col()
+                .gap(u(sp::S7))
+                .p(u(sp::S9))
+                .rounded(u(radius::XL))
+                .bg(theme::bg_raised())
+                .shadow(theme::shadow(3))
+                // Un clic dans le dialogue n'atteint pas le voile, qui l'annulerait.
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(u(sp::S4))
+                        .child(ui::serif(title, text::LG))
+                        .child(div().text_size(u(text::SM)).line_height(relative(leading::NORMAL)).text_color(theme::text_secondary()).child(body)),
+                )
+                .child(
+                    ui::actions([
+                        ui::button(SharedString::from(format!("{id}-cancel")), "Annuler", ButtonKind::Secondary, Some("Échap"), false)
+                            .on_click(move |e, w, cx| on_cancel(e, w, cx))
+                            .into_any_element(),
+                        ui::button(SharedString::from(format!("{id}-ok")), confirm, ButtonKind::Danger, Some("Entrée"), false)
+                            .on_click(on_confirm)
+                            .into_any_element(),
+                    ])
+                    .justify_end(),
+                ),
+        ))
+        .into_any_element()
+}
+
+/// Pendant qu'un dossier est glissé au-dessus de la fenêtre : un voile cuivre
+/// et une phrase qui dit ce qui va se passer. Invisible le reste du temps, et
+/// transparent aux clics.
+pub(crate) fn file_drop_hint() -> impl IntoElement {
+    div()
+        .id("file-drop-hint")
+        .absolute()
+        .inset_0()
+        .group("file-drop")
+        .flex()
+        .items_center()
+        .justify_center()
+        .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(theme::bg_overlay()))
+        .child(
+            div()
+                .invisible()
+                .group_drag_over::<ExternalPaths>("file-drop", |s| s.visible())
+                .flex()
+                .items_center()
+                .gap(u(sp::S5))
+                .px(u(sp::S8))
+                .py(u(sp::S6))
+                .rounded(u(radius::XL))
+                .bg(theme::bg_raised())
+                .shadow(theme::shadow(3))
+                .border_2()
+                .border_dashed()
+                .border_color(theme::action_primary())
+                .child(ui::icon(IconName::Folder, 20., Tone::Accent.text()))
+                .child(div().text_size(u(text::MD)).font_weight(FontWeight::MEDIUM).child("Dépose le dossier pour l’ouvrir comme projet")),
+        )
 }

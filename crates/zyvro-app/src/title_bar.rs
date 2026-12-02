@@ -1,5 +1,6 @@
-//! ZTitleBar : sans cadre ni menus d'OS. Logo (menu de l'app), projets dans
-//! une piste, recherche au centre, contrôles de fenêtre.
+//! ZTitleBar : sans cadre ni menus d'OS. La tuile cuivre « Z » (menu de
+//! l'app), les onglets de projets, la recherche au centre, la cloche, le
+//! profil et les contrôles de fenêtre.
 //!
 //! Le fond est une zone de déplacement native (double-clic pour agrandir,
 //! accrochage Windows) ; les boutons de fenêtre sont des zones natives aussi,
@@ -8,31 +9,39 @@
 //! (`occlude`), sinon Windows le prendrait pour la barre elle-même.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FontWeight, SharedString, Window, WindowControlArea, div, relative, svg};
+use gpui_kit::{AnyElement, Context, FontWeight, MouseButton, SharedString, Window, WindowControlArea, div, relative, svg};
 use zyvro_core::model::Activity;
 use zyvro_core::{Action, IconName};
 
 use crate::assets::{WindowGlyph, window_glyph_path};
-use crate::theme::{self, Tone, leading, radius, size, sp, text, u};
+use crate::theme::{self, Tone, radius, size, sp, text, u};
 use crate::ui;
-use crate::workspace::Workspace;
+use crate::workspace::{MenuTarget, Workspace};
 
 /// Hauteur de la barre de titre : les calques qui en partent s'ouvrent dessous.
 pub(crate) const TITLE_BAR_H: f32 = 44.0;
 
 /// Largeur maximale d'un onglet de projet : au-delà, le nom se coupe.
 const TAB_MAX_W: f32 = 200.0;
+/// Hauteur d'un onglet, du « + », du champ de recherche (maquette : 30 px).
+const TAB_H: f32 = 30.0;
+/// Le champ de recherche, au centre (maquette : 420 px).
+const SEARCH_W: f32 = 420.0;
+/// Le badge d'un onglet (maquette : 18 px).
+const TAB_BADGE: f32 = 18.0;
+/// Un bouton de fenêtre : toute la hauteur de la barre, 46 px de large (comme Windows).
+const WIN_BUTTON_W: f32 = 46.0;
 
-/// Les touches des huit premiers onglets.
+/// Les touches des neuf premiers onglets (Ctrl 9 : le dernier).
 const TAB_KEYS: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
 
 impl Workspace {
     pub(crate) fn render_title_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let maximized = window.is_maximized();
-        let (bell, bell_hint) = if self.dnd {
-            (IconName::BellOff, "Réactiver les notifications")
-        } else {
-            (IconName::Bell, "Ne pas déranger")
+        let waiting_all = self.waiting_everywhere();
+        let menu_tab = match self.context_menu.as_ref().map(|m| m.target) {
+            Some(MenuTarget::Project(i)) => Some(i),
+            _ => None,
         };
 
         let closable = self.snapshot.projects.len() > 1;
@@ -44,34 +53,42 @@ impl Workspace {
             .map(|(i, p)| {
                 let on = i == self.active_project;
                 let group = SharedString::from(format!("project-tab-{i}"));
+                // L'attente se dit par le badge ; un projet en arrière-plan qui
+                // travaille ou échoue garde un point.
                 let tone = match p.activity {
-                    Activity::Idle => None,
-                    Activity::Running => Some(Tone::Running),
-                    Activity::Waiting => Some(Tone::Attention),
+                    Activity::Running if !on => Some(Tone::Running),
                     Activity::Failing => Some(Tone::Danger),
+                    _ => None,
                 };
-                let hint = format!("{} · {}", p.id, p.activity.label());
+                let hint = match p.waiting {
+                    0 => format!("{} · {}", p.id, p.activity.label()),
+                    1 => format!("{} · une décision t’attend", p.id),
+                    n => format!("{} · {n} décisions t’attendent", p.id),
+                };
                 div()
                     .id(("project", i))
+                    .occlude()
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(u(sp::S3))
+                    .gap(u(sp::S4))
                     .max_w(u(TAB_MAX_W))
-                    .h(u(size::CONTROL_SM + sp::S1))
-                    .pl(u(sp::S5))
-                    .pr(u(if closable { sp::S2 } else { sp::S5 }))
+                    .h(u(TAB_H))
+                    .pl(u(sp::S6))
+                    .pr(u(if closable { sp::S2 } else { sp::S6 }))
                     .rounded(u(radius::MD))
-                    .text_size(u(text::CONTROL))
+                    .text_size(u(text::SM))
                     .font_weight(FontWeight::MEDIUM)
-                    .line_height(relative(leading::TIGHT))
+                    .line_height(relative(1.))
                     .cursor_pointer()
                     .group(group.clone())
                     .map(|d| {
                         if on {
-                            d.bg(theme::bg_selected()).text_color(theme::text_primary())
+                            d.bg(theme::bg_app()).text_color(theme::text_primary()).shadow(theme::shadow(1))
                         } else {
-                            d.text_color(theme::text_secondary()).hover(|s| s.bg(theme::bg_hover()).text_color(theme::text_primary()))
+                            d.text_color(theme::text_tertiary())
+                                .when(menu_tab == Some(i), |d| d.bg(theme::bg_hover()))
+                                .hover(|s| s.bg(theme::bg_hover()).text_color(theme::text_secondary()))
                         }
                     })
                     .active(|s| s.bg(theme::bg_active()))
@@ -80,14 +97,24 @@ impl Workspace {
                         None => d.tooltip(ui::tooltip(hint.clone())),
                     })
                     .on_click(cx.listener(move |this, _, w, cx| this.switch_project(i, w, cx)))
-                    .child(ui::dot(tone, true))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, e: &gpui_kit::MouseDownEvent, w, cx| {
+                            cx.stop_propagation();
+                            this.open_context_menu(MenuTarget::Project(i), e.position, w, cx);
+                        }),
+                    )
+                    .when_some(tone, |d, t| d.child(ui::dot(Some(t), true)))
                     .child(div().min_w_0().truncate().child(p.name.clone()))
-                    .when(p.waiting > 0, |d| d.child(ui::badge(p.waiting)))
-                    // Fermer l'onglet : ses agents s'arrêtent ; le dernier reste.
+                    .when(p.waiting > 0, |d| {
+                        d.child(ui::badge(p.waiting).h(u(TAB_BADGE)).min_w(u(TAB_BADGE)).px(u(5.)).text_size(u(text::XS)))
+                    })
+                    // Fermer l'onglet (au survol) : ses agents s'arrêtent ; le dernier reste.
                     .when(closable, |d| {
                         d.child(
-                            ui::icon_button_sized(("project-close", i), IconName::Close, "Fermer ce projet", sp::S7, 10.)
-                                .when(!on, |b| b.invisible().group_hover(group.clone(), |s| s.visible()))
+                            ui::icon_button_sized(("project-close", i), IconName::Close, "Fermer ce projet", 20., 10.)
+                                .invisible()
+                                .group_hover(group.clone(), |s| s.visible())
                                 .on_click(cx.listener(move |this, _, w, cx| {
                                     cx.stop_propagation();
                                     this.request_close_project(i, w, cx);
@@ -102,16 +129,16 @@ impl Workspace {
             projects.push(
                 div()
                     .id("project-opening")
+                    .occlude()
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(u(sp::S3))
+                    .gap(u(sp::S4))
                     .max_w(u(TAB_MAX_W))
-                    .h(u(size::CONTROL_SM + sp::S1))
-                    .px(u(sp::S5))
-                    .text_size(u(text::CONTROL))
+                    .h(u(TAB_H))
+                    .px(u(sp::S6))
+                    .text_size(u(text::SM))
                     .font_weight(FontWeight::MEDIUM)
-                    .line_height(relative(leading::TIGHT))
                     .text_color(theme::text_tertiary())
                     .tooltip(ui::tooltip(format!("Ouverture de {}", root.display())))
                     .child(ui::running_dot("project-opening-dot", true))
@@ -119,6 +146,13 @@ impl Workspace {
                     .into_any_element(),
             );
         }
+
+        let (bell_icon, bell_hint) = match (self.dnd, waiting_all) {
+            (true, _) => (IconName::BellOff, "Ne pas déranger : notifications coupées".to_owned()),
+            (false, 0) => (IconName::Bell, "Rien ne t’attend".to_owned()),
+            (false, 1) => (IconName::Bell, "Une décision t’attend".to_owned()),
+            (false, n) => (IconName::Bell, format!("{n} décisions t’attendent")),
+        };
 
         div()
             .id("title-bar")
@@ -128,11 +162,9 @@ impl Workspace {
             .items_center()
             .gap(u(sp::S7))
             .h(u(TITLE_BAR_H))
-            .pl(u(sp::S4))
+            .pl(u(sp::S6))
             .bg(theme::bg_chrome())
-            .border_b_1()
-            .border_color(theme::border_subtle())
-            // Début : menu de l'app, piste des projets, ouvrir un projet.
+            // Début : la tuile Z (menu de l'app), les onglets, ouvrir un projet.
             .child(
                 div()
                     .flex()
@@ -140,50 +172,34 @@ impl Workspace {
                     .flex_basis(u(0.))
                     .min_w_0()
                     .items_center()
-                    .gap(u(sp::S3))
+                    .child(logo_tile(self.menu_open, cx))
                     .child(
                         div()
-                            .id("app-menu-button")
-                            .occlude()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(u(sp::S1))
-                            .h(u(size::ROW))
-                            .pl(u(sp::S2))
-                            .pr(u(sp::S3))
-                            .rounded(u(radius::LG))
-                            .text_color(theme::text_tertiary())
-                            .cursor_pointer()
-                            .group(ui::HOVER)
-                            .when(self.menu_open, |d| d.bg(theme::bg_active()))
-                            .hover(|s| s.bg(theme::bg_hover()).text_color(theme::text_secondary()))
-                            .active(|s| s.bg(theme::bg_active()))
-                            .tooltip(ui::tooltip_keys("Menu de Zyvro", &["Alt"]))
-                            .on_click(cx.listener(|this, _, w, cx| this.run(Action::ToggleAppMenu, w, cx)))
-                            .child(ui::logo(22.))
-                            .child(ui::icon_hover(IconName::ChevronDown, 12., theme::text_tertiary(), theme::text_secondary())),
-                    )
-                    .child(
-                        div()
-                            .id("projects")
-                            .occlude()
                             .flex()
                             .min_w_0()
                             .overflow_hidden()
                             .items_center()
                             .gap(u(sp::S1))
-                            .p(u(sp::S1))
-                            .rounded(u(radius::LG))
-                            .bg(theme::bg_panel())
-                            .border_1()
-                            .border_color(theme::border_subtle())
-                            .children(projects),
-                    )
-                    .child(
-                        ui::icon_button_keys("open-project", IconName::Plus, "Ouvrir un projet", &["Ctrl", "O"])
-                            .occlude()
-                            .on_click(cx.listener(|this, _, w, cx| this.run(Action::OpenProject, w, cx))),
+                            .ml(u(14.))
+                            .children(projects)
+                            .child(
+                                div()
+                                    .id("open-project")
+                                    .occlude()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(u(TAB_H))
+                                    .rounded(u(radius::MD))
+                                    .cursor_pointer()
+                                    .group(ui::HOVER)
+                                    .hover(|s| s.bg(theme::bg_hover()))
+                                    .active(|s| s.bg(theme::bg_active()))
+                                    .tooltip(ui::tooltip_keys("Ouvrir un projet (ou dépose son dossier sur la fenêtre)", &["Ctrl", "O"]))
+                                    .on_click(cx.listener(|this, _, w, cx| this.run(Action::OpenProject, w, cx)))
+                                    .child(ui::icon_hover(IconName::Plus, 16., theme::text_tertiary(), theme::text_primary())),
+                            ),
                     ),
             )
             // Centre : la recherche ouvre la palette.
@@ -194,41 +210,70 @@ impl Workspace {
                     .flex()
                     .flex_shrink(1.)
                     .items_center()
-                    .gap(u(sp::S4))
-                    .w(u(480.))
-                    .min_w(u(240.))
-                    .h(u(size::ROW))
+                    .gap(u(sp::S5))
+                    .w(u(SEARCH_W))
+                    .min_w(u(220.))
+                    .h(u(TAB_H))
                     .pl(u(sp::S6))
                     .pr(u(sp::S3))
-                    .rounded(u(radius::LG))
-                    .border_1()
-                    .border_color(theme::border_subtle())
-                    .bg(theme::bg_panel())
+                    .rounded(u(radius::MD))
+                    .bg(theme::bg_app())
                     .text_color(theme::text_tertiary())
-                    .text_size(u(text::CONTROL))
+                    .text_size(u(text::SM))
+                    .line_height(relative(1.))
                     .cursor_pointer()
                     .group(ui::HOVER)
-                    .hover(|s| s.border_color(theme::border_default()).bg(theme::bg_raised()).text_color(theme::text_secondary()))
+                    .hover(|s| s.bg(theme::bg_raised()).text_color(theme::text_secondary()))
                     .active(|s| s.bg(theme::bg_hover()))
+                    .tooltip(ui::tooltip_keys("Rechercher une intention, une commande", &["Ctrl", "K"]))
                     .on_click(cx.listener(|this, _, w, cx| this.run(Action::TogglePalette, w, cx)))
-                    .child(ui::icon_hover(IconName::Search, 14., theme::text_tertiary(), theme::text_secondary()))
+                    .child(ui::icon_hover(IconName::Search, 16., theme::text_tertiary(), theme::text_secondary()))
                     .child(div().flex_1().min_w_0().truncate().child("Rechercher une intention, une commande…"))
-                    .child(ui::kbd_group(&["Ctrl", "K"])),
+                    .child(ui::kbd("Ctrl K")),
             )
-            // Fin : notifications, profil, contrôles de fenêtre.
+            // Fin : la cloche, le profil, les contrôles de fenêtre.
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .flex_basis(u(0.))
                     .min_w_0()
+                    .h_full()
                     .items_center()
                     .justify_end()
-                    .gap(u(sp::S2))
                     .child(
-                        ui::icon_button("bell", bell, bell_hint)
+                        div()
+                            .id("bell")
                             .occlude()
-                            .on_click(cx.listener(|this, _, w, cx| this.run(Action::ToggleDoNotDisturb, w, cx))),
+                            .relative()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(u(32.))
+                            .rounded(u(radius::MD))
+                            .cursor_pointer()
+                            .group(ui::HOVER)
+                            .when(self.bell_open, |d| d.bg(theme::bg_active()))
+                            .hover(|s| s.bg(theme::bg_hover()))
+                            .active(|s| s.bg(theme::bg_active()))
+                            .tooltip(ui::tooltip_keys(bell_hint, &["Ctrl", "J"]))
+                            .on_click(cx.listener(|this, _, w, cx| this.toggle_bell(w, cx)))
+                            .child(ui::icon_hover(bell_icon, 18., theme::text_secondary(), theme::text_primary()))
+                            // Le point safran : quelque chose t'attend.
+                            .when(waiting_all > 0 && !self.dnd, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .top(u(6.))
+                                        .right(u(7.))
+                                        .size(u(9.))
+                                        .rounded_full()
+                                        .border(u(2.))
+                                        .border_color(theme::bg_chrome())
+                                        .bg(Tone::Attention.solid()),
+                                )
+                            }),
                     )
                     // Le profil n'est qu'une indication : pas de clic, une infobulle.
                     .child(
@@ -236,56 +281,73 @@ impl Workspace {
                             .id("profile")
                             .occlude()
                             .flex()
-                            .p(u(sp::S1))
-                            .rounded_full()
+                            .ml(u(sp::S3))
+                            .mr(u(sp::S5))
                             .tooltip(ui::tooltip(format!("Connecté en tant que {}", self.snapshot.me.name)))
-                            .child(ui::avatar(&self.snapshot.me.initials, 20.)),
+                            .child(ui::avatar(&self.snapshot.me.initials, 28.).text_size(u(text::XS)).text_color(theme::identity_human_fg())),
                     )
-                    .child(div().w(u(1.)).h(u(sp::S7)).mx(u(sp::S3)).bg(theme::border_subtle()))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(u(sp::S1))
-                            .pr(u(sp::S4))
-                            .child(window_button("win-min", WindowControlArea::Min, WindowGlyph::Minimize, "Réduire"))
-                            .child(window_button(
-                                "win-max",
-                                WindowControlArea::Max,
-                                if maximized { WindowGlyph::Restore } else { WindowGlyph::Maximize },
-                                if maximized { "Restaurer" } else { "Agrandir" },
-                            ))
-                            .child(window_button("win-close", WindowControlArea::Close, WindowGlyph::Close, "Fermer : Zyvro continue en arrière-plan")),
-                    ),
+                    .child(window_button("win-min", WindowControlArea::Min, WindowGlyph::Minimize, "Réduire"))
+                    .child(window_button(
+                        "win-max",
+                        WindowControlArea::Max,
+                        if maximized { WindowGlyph::Restore } else { WindowGlyph::Maximize },
+                        if maximized { "Restaurer" } else { "Agrandir" },
+                    ))
+                    .child(window_button("win-close", WindowControlArea::Close, WindowGlyph::Close, "Fermer : Zyvro continue en arrière-plan")),
             )
     }
 }
 
-/// Bouton de fenêtre : zone native (Windows gère le clic et l'accrochage).
-/// Fermer prend la teinte du danger au survol.
+/// La tuile cuivre « Z » : la marque de Zyvro, et la porte de son menu.
+fn logo_tile(open: bool, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+    div()
+        .id("app-menu-button")
+        .occlude()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(u(size::CONTROL_SM))
+        .rounded(u(radius::MD))
+        .bg(theme::copper_gradient())
+        .shadow(theme::copper_glow())
+        .text_color(theme::text_on_solid())
+        .font_weight(FontWeight::BOLD)
+        .text_size(u(text::MD))
+        .line_height(relative(1.))
+        .cursor_pointer()
+        .when(open, |d| d.bg(theme::action_primary_active()))
+        .hover(|s| s.bg(theme::copper_gradient_hover()))
+        .active(|s| s.bg(theme::action_primary_active()))
+        .tooltip(ui::tooltip_keys("Menu de Zyvro", &["Alt"]))
+        .on_click(cx.listener(|this, _, w, cx| this.run(Action::ToggleAppMenu, w, cx)))
+        .child("Z")
+}
+
+/// Bouton de fenêtre : zone native (Windows gère le clic et l'accrochage),
+/// toute la hauteur de la barre. Fermer prend la teinte du danger au survol.
 fn window_button(id: &'static str, area: WindowControlArea, glyph: WindowGlyph, hint: &'static str) -> impl IntoElement {
     let close = glyph == WindowGlyph::Close;
-    let hover_color = if close { Tone::Danger.text() } else { theme::text_primary() };
-    let frame = if close {
-        // Même cadre que `ui::icon_button_frame`, survol teinté du danger.
-        div()
-            .id(id)
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(u(radius::MD))
-            .group(ui::HOVER)
-            .hover(|s| s.bg(Tone::Danger.subtle()))
-            .active(|s| s.bg(Tone::Danger.subtle()))
-            .tooltip(ui::tooltip(hint))
-    } else {
-        ui::icon_button_frame(id, hint).rounded(u(radius::MD))
-    };
-    frame
+    let hover_color = if close { theme::text_on_solid() } else { theme::text_primary() };
+    div()
+        .id(id)
         .window_control_area(area)
         .occlude()
-        .size(u(size::CONTROL))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(u(WIN_BUTTON_W))
+        .h_full()
+        .group(ui::HOVER)
+        .map(|d| {
+            if close {
+                d.hover(|s| s.bg(Tone::Danger.solid())).active(|s| s.bg(Tone::Danger.text()))
+            } else {
+                d.hover(|s| s.bg(theme::bg_hover())).active(|s| s.bg(theme::bg_active()))
+            }
+        })
+        .tooltip(ui::tooltip(hint))
         .child(
             svg()
                 .path(window_glyph_path(glyph))

@@ -98,9 +98,8 @@ fn main() {
             println!("icône    {}", tray::handle().map_or_else(|| "refusée".to_owned(), |h| format!("{h:#x}")));
         }
 
-        let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(window_bounds(cx)),
             titlebar: Some(TitlebarOptions {
                 title: Some("Zyvro".into()),
                 appears_transparent: true,
@@ -139,6 +138,8 @@ fn main() {
                 }
                 ws
             });
+            // La place de la fenêtre est retenue pour le prochain lancement.
+            workspace.update(cx, |ws, cx| ws.watch_window(window, cx));
             let focus = workspace.read(cx).focus.clone();
             window.focus(&focus, cx);
             workspace
@@ -181,6 +182,36 @@ fn main() {
             .detach();
         }
     });
+}
+
+/// La fenêtre reprend la place de la dernière fois, si elle tient encore sur
+/// un écran branché ; sinon 1440 × 900 au centre.
+fn window_bounds(cx: &App) -> WindowBounds {
+    let saved = projects::remembered().window.filter(projects::WindowState::plausible);
+    let fits = |b: &Bounds<gpui_kit::Pixels>| {
+        // Au moins un coin de 120 px visible sur un écran : on peut la rattraper.
+        cx.displays().iter().any(|d| {
+            let screen = d.bounds();
+            b.origin.x + px(120.) < screen.origin.x + screen.size.width
+                && b.origin.x + b.size.width > screen.origin.x + px(120.)
+                && b.origin.y >= screen.origin.y - px(8.)
+                && b.origin.y + px(40.) < screen.origin.y + screen.size.height
+        })
+    };
+    match saved {
+        Some(w) => {
+            let bounds = Bounds::new(gpui_kit::point(px(w.x), px(w.y)), size(px(w.w), px(w.h)));
+            match (fits(&bounds), w.maximized) {
+                (true, true) => WindowBounds::Maximized(bounds),
+                (true, false) => WindowBounds::Windowed(bounds),
+                (false, max) => {
+                    let centered = Bounds::centered(None, size(px(w.w.min(1440.)), px(w.h.min(900.))), cx);
+                    if max { WindowBounds::Maximized(centered) } else { WindowBounds::Windowed(centered) }
+                }
+            }
+        }
+        None => WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(900.)), cx)),
+    }
 }
 
 /// Les comportements de gpui-base (champs de saisie…) lisent quelques tokens :

@@ -236,6 +236,8 @@ pub fn diff_del_strong() -> Rgba { rgba(0xE3675A4D) }
 
 // Identité
 pub fn identity_human() -> Rgba { rgb(0x3A3129) }
+/// Les initiales de l'humain : un cuivre pâle sur l'ardoise.
+pub fn identity_human_fg() -> Rgba { rgb(0xF0C9A8) }
 
 /// Qui fait le travail : chaque fournisseur garde sa marque sur tous les écrans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
