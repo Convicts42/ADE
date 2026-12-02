@@ -2,6 +2,7 @@
 //! alimentés par le moteur.
 
 mod costs;
+mod history;
 mod knowledge;
 mod settings;
 

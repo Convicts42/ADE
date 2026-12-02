@@ -17,6 +17,7 @@ use crate::workspace::Workspace;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Field {
     Query,
+    HistoryQuery,
     Title,
     Body,
     Tags,
@@ -33,14 +34,31 @@ pub(crate) struct Editor {
     _subscriptions: Vec<Subscription>,
 }
 
+/// Les trois faces de l'espace Projet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProjectTab {
+    /// Ce qui a été livré, du plus récent au plus ancien.
+    History,
+    /// Décisions, conventions, faits, leçons.
+    Knowledge,
+    /// La carte du dépôt donnée aux agents.
+    Map,
+}
+
+/// Histoire montrée d'abord ; « Plus » en ajoute autant.
+pub(crate) const HISTORY_PAGE: usize = 40;
+
 pub(crate) struct KnowledgeView {
+    pub(crate) tab: ProjectTab,
+    pub(crate) history_query: Entity<InputState>,
+    pub(crate) history_shown: usize,
     pub(crate) query: Entity<InputState>,
     pub(crate) editor: Option<Editor>,
     /// Retrait en cours : l'entrée et la raison.
     pub(crate) retiring: Option<(KnowledgeId, Entity<InputState>, Subscription)>,
     pub(crate) show_retired: bool,
     pub(crate) focused: Option<Field>,
-    _subscription: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl KnowledgeView {
@@ -79,14 +97,21 @@ impl Workspace {
             return;
         }
         let query = cx.new(|cx| InputState::new(window, cx).placeholder("Chercher dans le savoir : quelques mots ou une phrase"));
-        let subscription = watch(&query, Field::Query, window, cx, |_, _, _, _| {});
+        let history_query = cx.new(|cx| InputState::new(window, cx).placeholder("Chercher dans l’histoire : un mot du titre, d’une tâche, de son résumé, I-12, T-40…"));
+        let subscriptions = vec![
+            watch(&query, Field::Query, window, cx, |_, _, _, _| {}),
+            watch(&history_query, Field::HistoryQuery, window, cx, |_, _, _, _| {}),
+        ];
         self.knowledge_view = Some(KnowledgeView {
+            tab: ProjectTab::History,
+            history_query,
+            history_shown: HISTORY_PAGE,
             query,
             editor: None,
             retiring: None,
             show_retired: false,
             focused: None,
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         });
     }
 
@@ -118,6 +143,24 @@ impl Workspace {
         if let Some(view) = self.knowledge_view.as_mut() {
             view.retiring = None;
             view.editor = Some(Editor { id, kind, title, body, tags, _subscriptions: subscriptions });
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_project_tab(&mut self, tab: ProjectTab, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.knowledge_view.as_mut() {
+            view.tab = tab;
+            view.editor = None;
+            view.retiring = None;
+            view.focused = None;
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn show_more_history(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.knowledge_view.as_mut() {
+            view.history_shown += HISTORY_PAGE;
         }
         cx.notify();
     }

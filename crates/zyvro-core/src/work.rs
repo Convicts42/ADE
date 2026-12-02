@@ -46,6 +46,9 @@ pub struct Intent {
     /// Messages du fil déjà remis au manager.
     #[serde(default)]
     pub manager_read: usize,
+    /// Quand elle a été livrée, ou abandonnée : sa place dans l'histoire du projet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<u64>,
 }
 
 impl Intent {

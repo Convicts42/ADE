@@ -1,6 +1,6 @@
-//! Savoir : tes décisions et ce que les agents ont appris, conservés pour
-//! ceux qui viennent après. La carte du projet en tête ; puis le savoir,
-//! cherché comme les agents le cherchent (les plus pertinents d'abord).
+//! L'espace Projet : ce qui dure au-delà des intentions. Son histoire (ce qui
+//! a été livré), son savoir (tes décisions et ce que les agents ont appris,
+//! cherché comme les agents le cherchent) et sa carte.
 
 use gpui_kit::base::input::{Input, Textarea};
 use gpui_kit::prelude::*;
@@ -11,7 +11,7 @@ use zyvro_engine::engine::now_ms;
 
 use super::{mono, section_title};
 use crate::actions as act;
-use crate::knowledge_view::{Editor, Field};
+use crate::knowledge_view::{Editor, Field, ProjectTab};
 use crate::theme::{self, FONT_MONO, Tone, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
@@ -91,17 +91,72 @@ fn map_card(map: Option<&ProjectMap>, now: u64) -> impl IntoElement {
         })
 }
 
+/// Les onglets de l'espace Projet, avec ce que chacun contient.
+fn tabs(current: ProjectTab, counts: [usize; 2], map_version: Option<u32>, cx: &Context<Workspace>) -> impl IntoElement + use<> {
+    let tab = |id: &'static str, tab: ProjectTab, label: &str, note: Option<String>| {
+        let selected = current == tab;
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(u(6.))
+            .px(u(12.))
+            .py(u(7.))
+            .border_b_2()
+            .border_color(if selected { theme::focus_ring() } else { gpui_kit::rgba(0x00000000) })
+            .cursor_pointer()
+            .text_size(u(13.))
+            .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+            .text_color(if selected { theme::text_primary() } else { theme::text_secondary() })
+            .hover(|h| h.text_color(theme::text_primary()))
+            .child(label.to_owned())
+            .when_some(note, |d, n| d.child(div().text_size(u(11.)).text_color(theme::text_tertiary()).child(n)))
+            .on_click(cx.listener(move |this, _, w, cx| this.set_project_tab(tab, w, cx)))
+    };
+    div()
+        .flex()
+        .gap(u(4.))
+        .border_b_1()
+        .border_color(theme::border_subtle())
+        .child(tab("tab-history", ProjectTab::History, "Histoire", Some(counts[0].to_string())))
+        .child(tab("tab-knowledge", ProjectTab::Knowledge, "Savoir", Some(counts[1].to_string())))
+        .child(tab("tab-map", ProjectTab::Map, "Carte", map_version.map(|v| format!("v{v}"))))
+}
+
 impl Workspace {
     pub(crate) fn render_knowledge(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.knowledge_view.as_ref().map_or(ProjectTab::History, |v| v.tab);
+        let (finished, active, map_version) = self.engine.read(|s| {
+            let finished = zyvro_core::history::entries(s).len();
+            (finished, s.knowledge.iter().filter(|k| k.is_active()).count(), s.project_map.as_ref().map(|m| m.version))
+        });
+        let body = match current {
+            ProjectTab::History => self.render_history(cx),
+            ProjectTab::Knowledge => self.render_knowledge_list(cx),
+            ProjectTab::Map => {
+                let map = self.engine.read(|s| s.project_map.clone());
+                map_card(map.as_ref(), now_ms()).into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(u(16.))
+            .child(tabs(current, [finished, active], map_version, cx))
+            .child(body)
+            .into_any_element()
+    }
+
+    fn render_knowledge_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let now = now_ms();
         let (query, show_retired, focused) = match &self.knowledge_view {
             Some(v) => (v.query.read(cx).value().to_string(), v.show_retired, v.focused),
             None => (String::new(), false, None),
         };
-        let (entries, active, retired, map) = self.engine.read(|s| {
+        let (entries, active, retired) = self.engine.read(|s| {
             let found: Vec<Knowledge> = kn::search(&s.knowledge, &query, 1, SHOWN, show_retired).into_iter().map(|(k, _)| k.clone()).collect();
             let active = s.knowledge.iter().filter(|k| k.is_active()).count();
-            (found, active, s.knowledge.len() - active, s.project_map.clone())
+            (found, active, s.knowledge.len() - active)
         });
         let searching = !query.trim().is_empty();
         let editing = self.knowledge_view.as_ref().and_then(|v| v.editor.as_ref()).map(|e| e.id);
@@ -168,8 +223,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(u(10.))
-            .child(map_card(map.as_ref(), now))
-            .child(div().pt(u(10.)).child(section_title(&title, Some(count))))
+            .child(section_title(&title, Some(count)))
             .children(toolbar)
             .children(new_editor)
             .when(empty, |d| {

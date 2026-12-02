@@ -278,9 +278,16 @@ continuent après elle. Les réponses aux questions de quota restent le temps de
 savoir du projet reste entier. L'archivage se fait aussi pendant le rejeu, tous les 1 000
 événements : la mémoire ne monte jamais au-delà du travail vivant.
 
+**L'histoire du projet.** Ce qu'on veut en relire ne part pas avec l'archivage : chaque intention
+garde un « chapitre » court (titre, statut, livrée quand, ses tâches et le résumé que chaque
+session a rendu, ce qu'elle a coûté, manager et relectures compris). Les 2 000 derniers chapitres
+clos restent en mémoire ; les plus anciens ne sont plus que dans le journal.
+
 Mesuré sur un journal fabriqué de deux ans de travail intensif (15 000 tâches passées chacune par
 session, permission, vérifications, relecture, revue et fusion ; 287 000 événements, 107 Mo) :
-ouverture en 0,46 s, **+4 Mo** de mémoire au lieu de +88 Mo sans archivage. Le banc d'essai :
+ouverture en 0,46 s, **+4 Mo** de mémoire au lieu de +88 Mo sans archivage. Avec l'histoire
+(5 000 intentions livrées, 2 000 chapitres gardés) et 1 667 entrées de savoir : 0,51 s, +7 Mo.
+Le banc d'essai :
 `cargo run --release -p zyvro-engine --example journal_bench -- <dossier> [tâches]`.
 
 **La carte du projet.** Un texte court (6 000 caractères au plus) qui dit où vivent les choses,
@@ -412,9 +419,17 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
 - **L'Atelier** : les agents au travail (manager, sessions, relecteurs ; jetons, depuis quand), les
   décisions qui ne relèvent d'aucune intention, et ce que Zyvro a fait seul (vérifications
   adoptées, pause d'un abonnement, fusion annulée…).
-- **Le Projet** : la carte du projet, puis les décisions de l'humain, conventions, faits, leçons,
-  cherchés comme les agents les cherchent. « Ajouter » écrit une entrée ; chaque entrée se corrige
-  ou se retire avec sa raison, et garde sa provenance et ses corrections.
+- **Le Projet**, ce qui dure au-delà des intentions, en trois onglets :
+  - **Histoire** (d'abord) : quatre chiffres pour tout le projet (intentions livrées, tâches
+    fusionnées, jetons et coût, début), puis les intentions livrées, validées, annulées ou
+    abandonnées, jour par jour (« Aujourd'hui », « Hier », « lun. 30 nov. »). Chacune dit en
+    combien de temps, pour combien, et ce que chaque tâche a fait (la première phrase de son
+    résumé) ; un clic ouvre son fil tant qu'il est en mémoire. La recherche trouve un mot du
+    titre, d'une tâche ou d'un résumé, sans accents (« bug », « corrige », « T-40 »).
+  - **Savoir** : les décisions de l'humain, conventions, faits, leçons, cherchés comme les agents
+    les cherchent. « Ajouter » écrit une entrée ; chaque entrée se corrige ou se retire avec sa
+    raison, et garde sa provenance et ses corrections.
+  - **Carte** : la carte du dépôt donnée au manager et aux sessions, avec sa version.
 - **Les Coûts** : limites des abonnements (jauge grise, orange dès 80 %, rouge dès 90 %, date de
   réinitialisation), consommation du jour, de 7 et 30 jours, histogramme des 14 derniers jours,
   tâches les plus coûteuses, derniers lancements. La barre d'état résume la limite la plus tendue
@@ -440,10 +455,10 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
 
 ## Prochaines étapes
 
-1. L'espace « Projet » au complet : la chronologie des intentions livrées et des décisions, à côté
-   du savoir et de la carte ; et la revue d'une tâche en panneau latéral, à côté du fil.
+1. La revue d'une tâche en panneau latéral, à côté du fil.
 2. Mesurer la RAM d'une session au travail (et pas seulement au repos) pour régler le plafond,
    une fois la limite Claude de la semaine réinitialisée.
 3. Un instantané de l'état quand le journal deviendra vraiment gros : à deux ans de travail
    intensif l'ouverture prend 0,46 s, elle en prendrait environ 2,5 à dix ans.
-4. Montrer l'historique archivé (lu depuis le journal sur disque) à qui veut remonter le temps.
+4. Lire depuis le journal sur disque le fil complet d'une intention archivée, et les chapitres
+   au-delà des 2 000 gardés, pour qui veut remonter très loin.

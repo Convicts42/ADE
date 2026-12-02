@@ -104,9 +104,33 @@ pub fn format_day(day: i64) -> String {
     format!("{date} {}", MONTHS[month - 1])
 }
 
+/// Le titre d'un jour dans une liste qui remonte le temps : « Aujourd’hui »,
+/// « Hier », « lun. 30 nov. », et l'année quand ce n'est pas celle de `today`.
+pub fn day_heading(day: i64, today: i64) -> String {
+    match today - day {
+        0 => "Aujourd’hui".to_owned(),
+        1 => "Hier".to_owned(),
+        _ => {
+            let (year, month, date) = civil(day);
+            let weekday = WEEKDAYS[(day + 4).rem_euclid(7) as usize];
+            if civil(today).0 == year { format!("{weekday} {date} {}", MONTHS[month - 1]) } else { format!("{weekday} {date} {} {year}", MONTHS[month - 1]) }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn day_headings() {
+        // 1796371200 s : vendredi 4 décembre 2026.
+        let friday = local_day(1_796_371_200_000, 60);
+        assert_eq!(day_heading(friday, friday), "Aujourd’hui");
+        assert_eq!(day_heading(friday - 1, friday), "Hier");
+        assert_eq!(day_heading(friday - 4, friday), "lun. 30 nov.");
+        assert_eq!(day_heading(friday - 365, friday), "jeu. 4 déc. 2025");
+    }
 
     #[test]
     fn durations_and_moments() {

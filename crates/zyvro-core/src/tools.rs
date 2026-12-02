@@ -744,6 +744,7 @@ fn intent_submit(state: &ProjectState, actor: &Actor, input: IntentSubmit, now: 
         tasks: Vec::new(),
         messages: vec![first],
         manager_read: 0,
+        finished_at: None,
     };
     Ok(Outcome {
         events: vec![EventKind::IntentSubmitted { intent }],
@@ -1529,6 +1530,7 @@ mod tests {
             tasks: Vec::new(),
             messages: Vec::new(),
             manager_read: 0,
+            finished_at: None,
         };
         s.apply(&legacy(1, EventKind::IntentSubmitted { intent }));
         assert!(s.intents[&IntentId(1)].awaits_manager(), "une intention ouverte attend toujours le manager");
@@ -1686,6 +1688,64 @@ mod tests {
 
         assert!(s.archive(now + 50 * day), "la réponse de quota part après sa fenêtre");
         assert!(!s.decisions.contains_key(&DecisionId(2)));
+    }
+
+    #[test]
+    fn delivered_work_stays_in_the_project_history_after_archiving() {
+        use crate::cost::{Provider, Run, RunOutcome, RunRole, Tokens};
+        use crate::history;
+        let mut s = planned_state();
+        let day = 86_400_000;
+        for (task, summary) in [("T-1", "File d’E/S asynchrone, 12 tests"), ("T-2", "Tests de charge : 3 bugs corrigés")] {
+            run(&mut s, Actor::Agent(task.to_lowercase()), TASK_UPDATE, json!({ "task": task, "stage": "review", "activity": summary })).unwrap();
+            run(&mut s, Actor::System, TASK_UPDATE, json!({ "task": task, "stage": "merged" })).unwrap();
+        }
+        let spent = |role, task: Option<&str>, cents| Run {
+            provider: Provider::Claude,
+            role,
+            agent: "a".into(),
+            task: task.map(str::to_owned),
+            intent: Some("I-1".into()),
+            model: None,
+            started_at: 0,
+            ended_at: 1,
+            tokens: Tokens { input: 100, output: 50, ..Tokens::default() },
+            cost_cents: Some(cents),
+            turns: None,
+            outcome: RunOutcome::Done,
+        };
+        for r in [spent(RunRole::Manager, None, 10), spent(RunRole::Session, Some("T-1"), 40), spent(RunRole::Session, Some("T-2"), 50)] {
+            s.apply(&Event { seq: s.seq + 1, at: 2_000, actor: Actor::System, tool: None, kind: EventKind::RunRecorded { run: r } });
+        }
+        // Encore en cours : pas dans l'histoire.
+        assert!(history::entries(&s).is_empty());
+        run(&mut s, Actor::System, INTENT_UPDATE, json!({ "intent": "I-1", "status": "delivered" })).unwrap();
+        let delivered_at = s.intents[&IntentId(1)].finished_at.expect("livrée à un moment");
+        run(&mut s, Actor::System, INTENT_UPDATE, json!({ "intent": "I-1", "status": "done" })).unwrap();
+        assert_eq!(s.intents[&IntentId(1)].finished_at, Some(delivered_at), "validée garde le moment de la livraison");
+
+        let live = history::entries(&s);
+        assert_eq!(live.len(), 1);
+        assert!(live[0].in_memory);
+        assert_eq!((live[0].merged(), live[0].totals.cost_cents, live[0].totals.runs), (2, 100, 3), "le manager compte aussi");
+
+        // Une semaine plus tard, tout quitte la mémoire… sauf son chapitre.
+        let later = s.tasks.values().map(|t| t.updated_at).max().unwrap() + 8 * day;
+        assert!(s.archive(later));
+        assert!(s.intents.is_empty() && s.tasks.is_empty() && s.costs.intents.is_empty());
+        let kept = history::entries(&s);
+        assert_eq!(kept.len(), 1);
+        let e = &kept[0];
+        assert!(!e.in_memory);
+        assert_eq!((e.title.as_str(), e.status, e.finished_at), ("Streaming de textures", IntentStatus::Done, delivered_at));
+        assert_eq!(e.tasks.iter().map(|t| t.id).collect::<Vec<_>>(), vec![TaskId(1), TaskId(2)]);
+        assert_eq!(e.tasks[1].summary.as_deref(), Some("Tests de charge : 3 bugs corrigés"));
+        assert_eq!((e.totals.cost_cents, e.totals.runs), (100, 3));
+        assert!(!e.reverted());
+        // Cherchée comme un humain la cherche : sans accents, n'importe quel mot.
+        assert!(e.matches("charge corriges") && e.matches("t-2") && e.matches("STREAMING") && !e.matches("audio"));
+        let o = history::overview(&s, &kept);
+        assert_eq!((o.delivered, o.dropped, o.merged_tasks, o.forgotten), (1, 0, 2, 0));
     }
 
     #[test]

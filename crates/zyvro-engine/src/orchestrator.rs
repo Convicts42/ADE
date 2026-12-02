@@ -3403,6 +3403,7 @@ mod tests {
             tasks: vec![TaskId(7)],
             messages: vec![said("Ajoute HELLO.md", Actor::Human), said("Une tâche suffit.", Actor::Manager), said("En anglais.", Actor::Human)],
             manager_read: 3,
+            finished_at: None,
         };
         let prompt = manager_prompt(&intent, "- T-7 · Proposée · Ajouter HELLO.md", None, None, "");
         assert!(prompt.ends_with("Pas encore de carte du projet."));

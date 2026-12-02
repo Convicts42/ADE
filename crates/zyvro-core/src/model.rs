@@ -62,7 +62,7 @@ impl Destination {
                 "Ce que Zyvro a fait seul, les agents au travail, et ce qui ne relève d’aucune intention."
             }
             Self::Knowledge => {
-                "Tes décisions, le savoir et la carte du projet, conservés pour les agents qui viennent après."
+                "Ce qui dure au-delà des intentions : ce qui a été livré, jour après jour ; tes décisions et le savoir des agents ; la carte du dépôt."
             }
             Self::Costs => {
                 "Ce que consomment les agents et où en sont les abonnements : des jauges grises qui ne prennent la couleur qu’au-delà d’un seuil."

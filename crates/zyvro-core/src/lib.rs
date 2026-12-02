@@ -13,6 +13,7 @@ pub mod cost;
 pub mod decision;
 pub mod diff;
 pub mod event;
+pub mod history;
 pub mod icon;
 pub mod ids;
 pub mod knowledge;

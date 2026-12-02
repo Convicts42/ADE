@@ -283,7 +283,7 @@ impl Totals {
         }
     }
 
-    fn merge(&mut self, other: &Totals) {
+    pub fn merge(&mut self, other: &Totals) {
         self.runs += other.runs;
         self.tokens.add(&other.tokens);
         self.cost_cents += other.cost_cents;
@@ -301,6 +301,9 @@ pub struct Ledger {
     /// Par jour local (jours depuis l'epoch Unix).
     pub days: BTreeMap<i64, Totals>,
     pub tasks: BTreeMap<TaskId, Totals>,
+    /// Par intention (manager, sessions et relectures), tant qu'elle est en
+    /// mémoire ; archivée, ses totaux passent dans l'histoire du projet.
+    pub intents: BTreeMap<IntentId, Totals>,
     pub recent: VecDeque<Run>,
     pub limits: BTreeMap<(Provider, String), UsageLimit>,
     pub total: Totals,
@@ -321,6 +324,9 @@ impl Ledger {
         self.days.entry(self.day(run.ended_at)).or_default().add(run);
         if let Some(task) = run.task_id() {
             self.tasks.entry(task).or_default().add(run);
+        }
+        if let Some(intent) = run.intent_id() {
+            self.intents.entry(intent).or_default().add(run);
         }
         self.total.add(run);
         self.recent.push_back(run.clone());

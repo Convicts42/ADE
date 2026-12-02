@@ -12,6 +12,7 @@ use crate::checks::{CheckRun, Checks, MainCheck, RUNS_KEPT};
 use crate::cost::Ledger;
 use crate::decision::Decision;
 use crate::event::{Event, EventKind};
+use crate::history::{CHAPTERS_KEPT, Chapter, ChapterTask};
 use crate::ids::{DecisionId, IntentId, KnowledgeId, TaskId};
 use crate::knowledge::{Knowledge, ProjectMap};
 use crate::policy::Policy;
@@ -74,6 +75,8 @@ pub struct ProjectState {
     /// La dernière vérification de la branche principale après une fusion.
     pub main_check: Option<MainCheck>,
     pub archived: Archived,
+    /// Ce qui reste des intentions et des tâches archivées : l'histoire du projet.
+    pub chapters: BTreeMap<IntentId, Chapter>,
     /// La carte du projet, si un agent l'a écrite.
     pub project_map: Option<ProjectMap>,
     /// Ce que Zyvro fait seul, et jusqu'où.
@@ -137,6 +140,13 @@ impl ProjectState {
             EventKind::IntentStatusChanged { intent, status } => {
                 if let Some(i) = self.intents.get_mut(intent) {
                     i.status = *status;
+                    // Livrée (puis validée), ou abandonnée : c'est là qu'elle prend place
+                    // dans l'histoire. Validée garde le moment de la livraison.
+                    match status {
+                        IntentStatus::Delivered | IntentStatus::Dropped => i.finished_at = Some(event.at),
+                        IntentStatus::Done => i.finished_at = i.finished_at.or(Some(event.at)),
+                        _ => i.finished_at = None,
+                    }
                 }
             }
             EventKind::PlanCommitted { intent, tasks, proposed, replaces } => {
@@ -297,6 +307,11 @@ impl ProjectState {
             .map(|t| t.id)
             .collect();
         for id in &tasks {
+            // Ce qu'elle a fait reste dans l'histoire, au chapitre de son intention.
+            if let Some(task) = self.tasks.get(id) {
+                let chapter = self.chapters.entry(task.intent).or_default();
+                chapter.tasks.push(ChapterTask::of(task));
+            }
             self.tasks.remove(id);
             self.reviews.remove(id);
             self.check_runs.remove(id);
@@ -319,7 +334,26 @@ impl ProjectState {
             .map(|i| i.id)
             .collect();
         for id in &intents {
-            self.intents.remove(id);
+            let Some(intent) = self.intents.remove(id) else { continue };
+            let chapter = self.chapters.entry(*id).or_default();
+            chapter.title = intent.title();
+            chapter.status = Some(intent.status);
+            chapter.created_at = intent.created_at;
+            chapter.finished_at = intent.finished_at;
+            chapter.closed = true;
+            chapter.tasks.sort_by_key(|t| t.id);
+            if let Some(totals) = self.costs.intents.remove(id) {
+                chapter.totals.merge(&totals);
+            }
+        }
+        // Bornée, même au bout d'années : les plus anciens chapitres clos ne
+        // restent que dans le journal.
+        let closed = self.chapters.values().filter(|c| c.closed).count();
+        if closed > CHAPTERS_KEPT {
+            let oldest: Vec<IntentId> = self.chapters.iter().filter(|(_, c)| c.closed).map(|(id, _)| *id).take(closed - CHAPTERS_KEPT).collect();
+            for id in oldest {
+                self.chapters.remove(&id);
+            }
         }
         self.archived.tasks += tasks.len() as u64;
         self.archived.decisions += decisions;

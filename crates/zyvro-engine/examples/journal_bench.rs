@@ -53,6 +53,11 @@ impl Writer {
     }
 }
 
+/// Des mots propres à `seed` : le savoir refuse ce qui ressemble trop à une entrée existante.
+fn unique(words: usize, seed: usize) -> String {
+    (0..words).map(|k| format!("m{}x{k}", seed * 131 + k * 17)).collect::<Vec<_>>().join(" ")
+}
+
 fn text(words: usize, seed: usize) -> String {
     const WORDS: [&str; 12] = ["module", "chargement", "rendu", "cache", "texture", "file", "asynchrone", "vérifier", "erreur", "tests", "interface", "journal"];
     (0..words).map(|i| WORDS[(i * 7 + seed) % WORDS.len()]).collect::<Vec<_>>().join(" ")
@@ -139,7 +144,7 @@ fn generate(dir: &Path, tasks: u32) {
         }
         w.call(Actor::Human, tools::INTENT_UPDATE, json!({ "intent": intent, "status": "done" }));
         if i % 3 == 0 {
-            w.call(Actor::Agent("t-1".into()), tools::KNOWLEDGE_RECORD, json!({ "kind": "convention", "title": text(8, i), "body": text(40, i), "tags": ["code"] }));
+            w.call(Actor::Agent("t-1".into()), tools::KNOWLEDGE_RECORD, json!({ "kind": "convention", "title": unique(8, i), "body": format!("{} {}", unique(12, i + 7_919), text(28, i)), "tags": [format!("m{i}")] }));
         }
         if i % 40 == 0 {
             let limit = UsageLimit { provider: Provider::Claude, window: "seven_day".into(), percent: (i % 100) as u8, resets_at: Some(w.at + 86_400_000), status: "allowed".into(), observed_at: w.at };

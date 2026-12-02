@@ -173,7 +173,12 @@ impl Workspace {
         let data = self.engine.read(|s| {
             let intent = s.intents.get(&id)?.clone();
             let items = thread_items(s, &intent);
-            let tokens: u64 = intent.tasks.iter().filter_map(|t| s.costs.tasks.get(t)).map(|t| t.tokens.billable()).sum();
+            // Tout ce que l'intention a coûté (manager et relectures compris), comme dans l'histoire.
+            let mut totals = s.costs.intents.get(&intent.id).copied().unwrap_or_default();
+            if let Some(c) = s.chapters.get(&intent.id) {
+                totals.merge(&c.totals);
+            }
+            let tokens = totals.tokens.billable();
             let titles: BTreeMap<_, _> = s.tasks.values().map(|t| (t.id, t.title.clone())).collect();
             let merged = intent.tasks.iter().filter(|t| s.tasks.get(t).is_none_or(|t| t.stage == Stage::Merged)).count();
             Some((intent, items, tokens, titles, merged))
