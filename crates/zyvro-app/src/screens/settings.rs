@@ -114,6 +114,10 @@ impl Workspace {
         let free = ui::switch("policy-free", autonomous)
             .tooltip(ui::tooltip(if autonomous { "Activé" } else { "Désactivé" }))
             .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "autonomous": !autonomous }), cx)));
+        let chain_plans = policy.chain_plans;
+        let chain = ui::switch("policy-chain", chain_plans)
+            .tooltip(ui::tooltip(if chain_plans { "Activé" } else { "Désactivé" }))
+            .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "chain_plans": !chain_plans }), cx)));
         let merge = ui::switch("policy-merge", auto_merge)
             .tooltip(ui::tooltip(if auto_merge { "Activé" } else { "Désactivé" }))
             .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "auto_merge": !auto_merge }), cx)));
@@ -173,6 +177,7 @@ impl Workspace {
             None,
             rows_card([
                 setting("Sessions autonomes", Some("Seules les actions à risque te reviennent : publier, installer, sortir de leur dossier.".into()), free),
+                setting("Enchaîner les plans", Some("Tu lances le premier plan d’une intention ; les suivants du manager partent seuls. Tu valides le résultat à la livraison.".into()), chain),
                 setting("Fusionner les tâches vertes", Some("Vérifications passées et relecture de Codex approuvée ; sinon tu relis chaque tâche.".into()), merge),
                 setting("Sessions en même temps", Some(sessions_hint.into()), sessions),
                 setting("Mettre les agents en pause", Some("Quand un abonnement atteint ce seuil, jusqu’à sa réinitialisation.".into()), pause),

@@ -124,6 +124,9 @@ pub struct PolicySet {
     /// Les sessions travaillent sans demander ; seules les actions à risque attendent l'humain.
     #[serde(default)]
     pub autonomous: Option<bool>,
+    /// Une intention déjà lancée : les plans suivants du manager partent seuls.
+    #[serde(default)]
+    pub chain_plans: Option<bool>,
 }
 
 /// Une tâche proposée dans un plan.
@@ -865,6 +868,9 @@ fn policy_set(state: &ProjectState, actor: &Actor, input: PolicySet) -> Result<O
     }
     if let Some(free) = input.autonomous {
         policy.autonomous = free;
+    }
+    if let Some(chain) = input.chain_plans {
+        policy.chain_plans = chain;
     }
     let policy = policy.normalized();
     require(policy != state.policy, "ces réglages sont déjà en place")?;

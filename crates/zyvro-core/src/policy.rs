@@ -33,6 +33,10 @@ pub struct Policy {
     /// risque (publier, installer sur la machine, toucher hors de leur dossier).
     #[serde(default = "yes")]
     pub autonomous: bool,
+    /// Une intention dont tu as lancé le premier plan : les plans suivants du
+    /// manager partent seuls. Tu valides toujours le résultat à la livraison.
+    #[serde(default = "yes")]
+    pub chain_plans: bool,
 }
 
 /// Sessions en parallèle par défaut.
@@ -54,7 +58,7 @@ fn pause_at() -> u8 {
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true }
+        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true }
     }
 }
 
@@ -269,7 +273,7 @@ mod tests {
 
     #[test]
     fn the_policy_is_bounded_and_deduplicated() {
-        let policy = Policy { auto_merge: true, pause_at: 10, allowed_commands: vec!["cargo  clippy".into(), "cargo clippy".into(), " ".into()], max_sessions: 40, autonomous: true }.normalized();
+        let policy = Policy { auto_merge: true, pause_at: 10, allowed_commands: vec!["cargo  clippy".into(), "cargo clippy".into(), " ".into()], max_sessions: 40, autonomous: true, chain_plans: true }.normalized();
         assert_eq!(policy.pause_at, 50);
         assert_eq!(policy.max_sessions, MAX_SESSIONS);
         assert_eq!(Policy { max_sessions: 0, ..Policy::default() }.normalized().max_sessions, 1, "au moins une");
@@ -277,6 +281,7 @@ mod tests {
         let old: Policy = serde_json::from_str(r#"{"auto_merge":true,"pause_at":95,"allowed_commands":[]}"#).unwrap();
         assert_eq!(old.max_sessions, DEFAULT_MAX_SESSIONS);
         assert!(old.autonomous, "autonomes par défaut");
+        assert!(old.chain_plans, "les plans suivants partent seuls par défaut");
         assert_eq!(policy.allowed_commands, vec!["cargo clippy".to_owned()]);
         assert_eq!(policy.allowing("rg").allowed_commands.len(), 2);
     }

@@ -1081,7 +1081,18 @@ impl Inner {
             self.engine.expire(id, why);
         }
         for ask in asks {
-            self.system(tools::ASK_HUMAN, ask);
+            // Tu as déjà lancé un plan de cette intention : la suite part seule
+            // (la décision reste dans le fil, répondue par le réglage).
+            let chained = ask["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok()).filter(|i| self.engine.read(|s| chains(s, *i)));
+            let asked = self.system(tools::ASK_HUMAN, ask);
+            if let Some(intent) = chained {
+                self.answer_now(
+                    asked,
+                    action_id("launch", intent),
+                    "Réglage : tu as lancé le premier plan de cette intention, ses plans suivants partent seuls.",
+                    false,
+                );
+            }
         }
     }
 
@@ -2681,6 +2692,13 @@ pub fn pending_asks(s: &ProjectState) -> Vec<Value> {
 }
 
 /// Les décisions « Plan à lancer » à poser, et celles devenues sans objet.
+/// Les plans de cette intention partent seuls : le réglage le veut, et
+/// l'humain en a déjà lancé un (une de ses tâches a quitté l'état proposé).
+fn chains(s: &ProjectState, intent: IntentId) -> bool {
+    s.policy.chain_plans
+        && s.intents.get(&intent).is_some_and(|i| i.tasks.iter().filter_map(|t| s.tasks.get(t)).any(|t| t.stage != Stage::Draft || t.closed.is_some()))
+}
+
 fn plan_proposals(s: &ProjectState, busy: Option<&str>) -> (Vec<Value>, Vec<(DecisionId, &'static str)>) {
     let open: Vec<&Decision> = s.open_decisions().filter(|d| d.kind == DecisionKind::Plan).collect();
     let shown = |d: &Decision| d.facts.iter().find(|f| f.label == PLAN_TASKS).map(|f| f.text.clone()).unwrap_or_default();
@@ -2984,7 +3002,7 @@ Tu ne codes pas et tu ne modifies aucun fichier. Pour lire le dépôt, sers-toi 
 4. S’il faut du travail, propose le plan avec zyvro_plan_commit : des tâches petites et vérifiables (une session chacune), un brief précis (quoi, où, limites, comment vérifier), un rôle, des dépendances seulement quand elles sont réelles ; mais une tâche qui documente, teste ou utilise ce qu’une autre crée en dépend, même si elles touchent des fichiers différents (chaque session part de la branche principale telle qu’elle est à son lancement). \
 Budget en jetons entiers : une session coûte déjà environ 50000 jetons au démarrage, compte donc 150000 à 400000 pour une petite tâche, jusqu’à 1000000 pour une grosse. \
 Une tâche qui n’a plus d’objet (déjà faite par une autre, session finie sans rien changer, doublon) : clos-la avec zyvro_task_update (task, close : la raison en une phrase) ; elle ne retient plus la livraison de l’intention. Une tâche d’exploration (rôle explorer : audit, analyse) ne livre rien par elle-même : quand tout est fusionné, Zyvro te relance avec les comptes rendus complets pour que tu planifies la suite ; ne fais donc pas d’un audit tout le plan quand l’humain demande un résultat. Une intention livrée ou terminée se rouvre d’elle-même quand tu proposes une suite : ne demande pas à l’humain de la rouvrir. Pour chaque tâche, touches : les dossiers ou fichiers qu’elle modifiera, au plus juste (« crates/kage_i18n », « Cargo.lock » si elle ajoute une dépendance). Zyvro ne fait pas travailler en même temps deux tâches qui touchent les mêmes chemins, pour éviter les conflits de fusion : des tâches vraiment parallèles ont des touches disjointes. \
-L’humain lance le plan lui-même. Tant qu’il ne l’a pas lancé, un nouveau plan remplace toutes les tâches proposées : redonne alors toutes celles que tu veux garder. Sur une intention déjà lancée, ne propose que les tâches à ajouter ; pour changer une tâche lancée qu’aucune session n’a encore prise (« Prête » plus bas), redonne-la modifiée et nomme-la dans replaces, plutôt que d’en ajouter une deuxième qui ferait le même travail.
+L’humain lance le premier plan d’une intention lui-même ; ensuite, sauf s’il a coupé ce réglage, Zyvro lance tes plans suivants de cette intention sans lui demander : ne lui dis donc pas de les lancer, dis ce que tu as lancé. Tant qu’un plan n’est pas lancé, un nouveau plan remplace toutes les tâches proposées : redonne alors toutes celles que tu veux garder. Sur une intention déjà lancée, ne propose que les tâches à ajouter ; pour changer une tâche lancée qu’aucune session n’a encore prise (« Prête » plus bas), redonne-la modifiée et nomme-la dans replaces, plutôt que d’en ajouter une deuxième qui ferait le même travail.
 5. Si un choix revient vraiment à l’humain et bloque, pose-lui la question avec zyvro_ask_human (intent \"{id}\", au moins deux réponses, une recommandée ; chaque réponse se suffit à elle-même, avec des valeurs concrètes : jamais « indique les valeurs dans ta réponse », l’humain répond d’un clic). Pour un détail technique que tu peux trancher avec une valeur raisonnable, tranche et dis-le plutôt que de demander. Puis termine ton tour sans attendre : sa réponse arrivera dans le fil et tu seras relancé. Tes questions restées sans réponse sont closes quand l’humain écrit : s’il n’y a pas répondu dans le fil et qu’elles bloquent encore, repose-les. Une simple précision se demande dans ton message final.
 6. N’appelle ni zyvro_task_update ni zyvro_intent_message. Ton dernier message est ta réponse dans le fil : court, en français, au tutoiement ; dis ce que tu proposes ou réponds, sans recopier le plan (l’humain le voit).{naming}
 
@@ -3483,8 +3501,14 @@ mod tests {
         assert_eq!(asks[0]["facts"][0]["text"], json!("T-3"));
         j.call(&mut s, Actor::System, tools::DECISION_RESOLVE, json!({ "decision": "D-1", "answer": tools::EXPIRED }));
 
+        // Le premier plan d'une intention attend toujours l'humain.
+        assert!(!chains(&s, IntentId(1)), "rien n’est encore lancé : l’humain valide le premier plan");
         // Lancé, fait, fusionné : l'intention est livrée.
         j.call(&mut s, Actor::Human, tools::PLAN_LAUNCH, json!({ "intent": "I-1" }));
+        assert!(chains(&s, IntentId(1)), "lancée une fois, ses plans suivants partent seuls");
+        let mut cut = s.clone();
+        j.call(&mut cut, Actor::Human, tools::POLICY_SET, json!({ "chain_plans": false }));
+        assert!(!chains(&cut, IntentId(1)), "le réglage coupé, chaque plan attend l’humain");
         assert!(startable(&s, &s.tasks[&TaskId(3)]));
         assert_eq!(deliveries(&s, None).0, Vec::<IntentId>::new());
         j.call(&mut s, Actor::Agent("t-3".into()), tools::TASK_UPDATE, json!({ "task": "T-3", "stage": "review", "activity": "Pluriels ajoutés, tests verts." }));
@@ -3514,6 +3538,9 @@ Trois lacunes, feuille de route en 2 incréments." }));
         j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("suite")] }));
         assert_eq!(s.intents[&IntentId(1)].status, IntentStatus::Planned);
         assert_eq!(deliveries(&s, None).1.len(), 1);
+        let (asks, _) = plan_proposals(&s, None);
+        assert_eq!(asks.len(), 1);
+        assert_eq!(asks[0]["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok()), Some(IntentId(1)), "la décision dit son intention : Zyvro y répond seul");
 
         // La suite était déjà faite (bot-bcso, T-12 et T-13) : la session finit
         // sans rien changer, et la tâche close ne retient plus la livraison.
