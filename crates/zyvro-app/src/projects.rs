@@ -57,6 +57,20 @@ pub(crate) struct Remembered {
     pub(crate) open: Vec<PathBuf>,
     #[serde(default)]
     pub(crate) active: Option<PathBuf>,
+    /// Les largeurs des panneaux tirées à la main.
+    #[serde(default)]
+    pub(crate) widths: Widths,
+}
+
+/// Les largeurs des panneaux (px à 100 %) ; `None` : la largeur par défaut.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub(crate) struct Widths {
+    #[serde(default)]
+    pub(crate) sidebar: Option<f32>,
+    #[serde(default)]
+    pub(crate) progress: Option<f32>,
+    #[serde(default)]
+    pub(crate) review: Option<f32>,
 }
 
 fn file() -> Option<PathBuf> {
@@ -71,12 +85,29 @@ pub(crate) fn remembered() -> Remembered {
 }
 
 pub(crate) fn remember(slots: &[Slot], active: usize) {
+    let data = Remembered {
+        open: slots.iter().map(|s| s.root.clone()).collect(),
+        active: slots.get(active).map(|s| s.root.clone()),
+        widths: remembered().widths,
+    };
+    write(&data);
+}
+
+/// Retient les largeurs des panneaux, sans toucher à la liste des projets.
+pub(crate) fn remember_widths(widths: Widths) {
+    let mut data = remembered();
+    if data.widths != widths {
+        data.widths = widths;
+        write(&data);
+    }
+}
+
+fn write(data: &Remembered) {
     let Some(path) = file() else { return };
-    let data = Remembered { open: slots.iter().map(|s| s.root.clone()).collect(), active: slots.get(active).map(|s| s.root.clone()) };
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Ok(text) = serde_json::to_string_pretty(&data) {
+    if let Ok(text) = serde_json::to_string_pretty(data) {
         let _ = std::fs::write(path, text);
     }
 }
@@ -119,7 +150,7 @@ mod tests {
         for p in [&a, &b] {
             std::fs::create_dir_all(p.join(".git")).unwrap();
         }
-        let last = || Remembered { open: vec![a.clone(), gone.clone(), b.clone(), a.clone()], active: Some(b.clone()) };
+        let last = || Remembered { open: vec![a.clone(), gone.clone(), b.clone(), a.clone()], active: Some(b.clone()), ..Remembered::default() };
         assert_eq!(at_launch(None, last()), (vec![a.clone(), b.clone()], 1), "le dossier disparu et le doublon partent ; b reste à l'écran");
         let c = dir.join("c");
         std::fs::create_dir_all(c.join(".git")).unwrap();
