@@ -7,6 +7,7 @@
 mod costs;
 mod history;
 mod knowledge;
+mod roadmap;
 mod settings;
 
 use gpui_kit::prelude::*;
@@ -53,6 +54,7 @@ impl Workspace {
         let crate::workspace::View::Screen(dest) = self.view else { return div().into_any_element() };
         let page = match dest {
             Destination::Atelier => self.render_atelier(cx),
+            Destination::Roadmap => self.render_roadmap(cx),
             Destination::Knowledge => self.render_knowledge(cx),
             Destination::Settings => self.render_settings(cx),
             Destination::Costs => self.render_costs(cx),

@@ -204,6 +204,8 @@ pub struct Workspace {
     pub(crate) checks_form: Option<crate::checks_form::ChecksForm>,
     /// L'écran Savoir : recherche, ajout, correction, retrait.
     pub(crate) knowledge_view: Option<crate::knowledge_view::KnowledgeView>,
+    /// L'écran Feuille de route : son éditeur et ce qui est déplié.
+    pub(crate) roadmap_view: Option<crate::roadmap_view::RoadmapView>,
     toast_seq: u64,
     /// La fenêtre a le clavier : pas de notification Windows pour ce qu'on voit déjà.
     window_active: bool,
@@ -303,6 +305,7 @@ impl Workspace {
             review: None,
             checks_form: None,
             knowledge_view: None,
+            roadmap_view: None,
             toast_seq: 0,
             window_active: true,
             attention: HashMap::new(),
@@ -394,6 +397,11 @@ impl Workspace {
             self.open_knowledge_view(window, cx);
         } else {
             self.knowledge_view = None;
+        }
+        if view == View::Screen(Destination::Roadmap) {
+            self.open_roadmap_view();
+        } else {
+            self.roadmap_view = None;
         }
         self.ensure_composer(window, cx);
         cx.notify();
@@ -650,6 +658,7 @@ impl Workspace {
         self.thread_seen = None;
         self.composer = None;
         self.knowledge_view = None;
+        self.roadmap_view = None;
         self.checks_form = None;
         self.show_all_done = false;
         self.sidebar_rename = None;
@@ -1170,6 +1179,7 @@ impl Workspace {
             || self.composer.as_ref().is_some_and(|c| c.focused)
             || self.checks_form.as_ref().is_some_and(|f| f.typing())
             || self.knowledge_view.as_ref().is_some_and(|v| v.typing())
+            || self.roadmap_view.as_ref().is_some_and(|v| v.typing())
             || self.shell_focused
     }
 
@@ -1354,6 +1364,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &act::GoAtelier, w, cx| this.run(go(Destination::Atelier), w, cx)))
             .on_action(cx.listener(|this, _: &act::GoCosts, w, cx| this.run(go(Destination::Costs), w, cx)))
             .on_action(cx.listener(|this, _: &act::GoKnowledge, w, cx| this.run(go(Destination::Knowledge), w, cx)))
+            .on_action(cx.listener(|this, _: &act::GoRoadmap, w, cx| this.run(go(Destination::Roadmap), w, cx)))
             .on_action(cx.listener(|this, _: &act::GoSettings, w, cx| this.run(go(Destination::Settings), w, cx)))
             .on_action(cx.listener(|this, _: &act::FocusSearch, w, cx| this.focus_search(w, cx)))
             .on_action(cx.listener(|this, _: &act::NextProject, w, cx| this.cycle_project(1, w, cx)))

@@ -40,6 +40,7 @@ const SHORTCUTS: [(&str, &[Shortcut]); 4] = [
             ("Palette de commandes", &["Ctrl", "K"]),
             ("Nouvelle intention", &["Ctrl", "N"]),
             ("Maintenant", &["G", THEN, "N"]),
+            ("Feuille de route", &["G", THEN, "F"]),
             ("Mémoire", &["G", THEN, "M"]),
             ("Coûts", &["G", THEN, "C"]),
             ("Réglages", &["Ctrl", ","]),
@@ -120,6 +121,10 @@ impl Workspace {
         let chain = ui::switch("policy-chain", chain_plans)
             .tooltip(ui::tooltip(if chain_plans { "Activé" } else { "Désactivé" }))
             .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "chain_plans": !chain_plans }), cx)));
+        let chain_roadmap = policy.chain_roadmap;
+        let roadmap = ui::switch("policy-roadmap", chain_roadmap)
+            .tooltip(ui::tooltip(if chain_roadmap { "Activé" } else { "Désactivé" }))
+            .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "chain_roadmap": !chain_roadmap }), cx)));
         let merge = ui::switch("policy-merge", auto_merge)
             .tooltip(ui::tooltip(if auto_merge { "Activé" } else { "Désactivé" }))
             .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "auto_merge": !auto_merge }), cx)));
@@ -223,6 +228,11 @@ impl Workspace {
                 ),
                 setting("Sessions autonomes", Some("Seules les actions à risque te reviennent : publier, installer, sortir de leur dossier.".into()), free),
                 setting("Enchaîner les plans", Some("Tu lances le premier plan d’une intention ; les suivants du manager partent seuls. Tu valides le résultat à la livraison.".into()), chain),
+                setting(
+                    "Enchaîner la feuille de route",
+                    Some("Quand rien n’est en cours, Zyvro ouvre l’intention de la prochaine étape « Maintenant » jamais commencée. Tu lances toujours son plan.".into()),
+                    roadmap,
+                ),
                 setting("Fusionner les tâches vertes", Some("Vérifications passées et relecture croisée approuvée ; sinon tu relis chaque tâche.".into()), merge),
                 setting("Sessions en même temps", Some(sessions_hint.into()), sessions),
                 setting("Mettre les agents en pause", Some("Quand un abonnement atteint ce seuil, jusqu’à sa réinitialisation.".into()), pause),

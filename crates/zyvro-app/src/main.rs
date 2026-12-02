@@ -23,6 +23,7 @@ mod palette;
 mod progress;
 mod projects;
 mod review;
+mod roadmap_view;
 mod screens;
 mod sidebar;
 mod terminal;

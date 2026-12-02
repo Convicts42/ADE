@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::input::{Input, InputEvent, InputState, MoveUp, Search, Textarea, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, Context, Div, Entity, FontWeight, SharedString, Stateful, Subscription, Window, anchored, deferred, div, px, relative, svg};
+use gpui_kit::{Anchor, AnyElement, Context, Div, ElementId, Entity, FontWeight, SharedString, Stateful, Subscription, Window, anchored, deferred, div, px, relative, svg};
 use serde_json::json;
 use zyvro_core::decision::{Decision, DecisionKind, Variant};
+use zyvro_core::roadmap::MilestoneStatus;
 use zyvro_core::ids::{DecisionId, IntentId, TaskId};
 use zyvro_core::text::format_moment;
 use zyvro_core::tools;
@@ -58,6 +59,8 @@ const DELIVERY_BLOCKS: usize = 3;
 const SEND_H: f32 = 34.;
 /// Les boutons icône du champ et de l'en-tête.
 const ICON_BOX: f32 = sp::S10;
+/// La puce de l'étape, au plus : un long titre est coupé.
+const LINK_CHIP_MAX_W: f32 = 320.;
 /// La colonne de l'identifiant d'une tâche dans la carte du plan.
 const TASK_ID_COL: f32 = 44.;
 /// Les petites barres d'état en haut à droite de la carte du plan.
@@ -84,6 +87,9 @@ pub(crate) struct Composer {
     menu: bool,
     /// Quand il s'est refermé (un clic hors du menu, peut-être sur « … » lui-même).
     menu_closed_at: Option<Instant>,
+    /// Le menu de l'étape de la feuille de route (la puce de l'en-tête) est ouvert.
+    link_menu: bool,
+    link_menu_closed_at: Option<Instant>,
     /// « Abandonner » attend ta confirmation.
     confirm_drop: Option<IntentId>,
     /// Les messages longs dépliés, par intention et date.
@@ -134,6 +140,8 @@ impl Composer {
             rename: None,
             menu: false,
             menu_closed_at: None,
+            link_menu: false,
+            link_menu_closed_at: None,
             confirm_drop: None,
             expanded: HashSet::new(),
             turn: HashMap::new(),
@@ -735,6 +743,103 @@ impl Workspace {
         cx.notify();
     }
 
+    fn toggle_link_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(c) = self.composer.as_mut() {
+            let just_closed = c.link_menu_closed_at.is_some_and(|at| at.elapsed() < Duration::from_millis(250));
+            c.link_menu = !c.link_menu && !just_closed;
+        }
+        cx.notify();
+    }
+
+    fn close_link_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(c) = self.composer.as_mut().filter(|c| c.link_menu) {
+            c.link_menu = false;
+            c.link_menu_closed_at = Some(Instant::now());
+            cx.notify();
+        }
+    }
+
+    /// La puce de l'étape que sert l'intention, et son menu : ouvrir la feuille
+    /// de route, rattacher à une autre étape, détacher. Sans étape, un lien
+    /// discret pour en choisir une (s'il y en a).
+    fn milestone_chip(&self, intent: &Intent, archived: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let id = intent.id;
+        // La feuille de route est celle du moteur, même pour une intention archivée.
+        let (linked, choices) = self.engine.read(|s| {
+            let linked = intent.milestone.and_then(|m| s.milestone(m)).map(|m| (m.id, m.title.clone(), m.status));
+            let choices: Vec<(zyvro_core::ids::MilestoneId, String, zyvro_core::roadmap::Horizon)> =
+                s.roadmap.iter().filter(|m| m.status == MilestoneStatus::Active).map(|m| (m.id, m.title.clone(), m.horizon)).collect();
+            (linked, choices)
+        });
+        if linked.is_none() && (archived || choices.is_empty()) {
+            return None;
+        }
+        let open = self.composer.as_ref().is_some_and(|c| c.link_menu);
+        let chip = match &linked {
+            Some((m, title, status)) => {
+                let tone = if *status == MilestoneStatus::Reached { Tone::Success } else { Tone::Accent };
+                ui::state_pill(format!("{m} · {title}"), Some(tone), PillLead::Icon(IconName::Flag)).max_w(u(LINK_CHIP_MAX_W)).overflow_hidden()
+            }
+            None => ui::state_pill("Rattacher à une étape", None, PillLead::Icon(IconName::Flag)),
+        };
+        let current = linked.as_ref().map(|(m, ..)| *m);
+        let menu = open.then(|| {
+            let mut items: Vec<AnyElement> = vec![
+                ui::menu_item("link-open-roadmap", IconName::Flag, "Ouvrir la feuille de route", false)
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        this.close_link_menu(cx);
+                        this.run(crate::actions::go(zyvro_core::Destination::Roadmap), w, cx);
+                    }))
+                    .into_any_element(),
+            ];
+            if !archived {
+                for (m, title, horizon) in choices.iter().filter(|(m, ..)| Some(*m) != current) {
+                    let m = *m;
+                    items.push(
+                        ui::menu_item(ElementId::Name(format!("link-{m}").into()), IconName::ChevronRight, format!("{m} · {title} ({})", horizon.label()), false)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.close_link_menu(cx);
+                                this.link_intent(id, Some(m), cx);
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                if current.is_some() {
+                    items.push(
+                        ui::menu_item("link-none", IconName::Close, "Détacher de la feuille de route", true)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.close_link_menu(cx);
+                                this.link_intent(id, None, cx);
+                            }))
+                            .into_any_element(),
+                    );
+                }
+            }
+            div().absolute().top(u(sp::S9)).left_0().child(deferred(
+                anchored().anchor(Anchor::TopLeft).snap_to_window_with_margin(px(sp::S4)).child(
+                    ui::menu(items).id("link-menu").occlude().on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_link_menu(cx))),
+                ),
+            ))
+        });
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .child(
+                    div()
+                        .id("thread-milestone")
+                        .cursor_pointer()
+                        .rounded_full()
+                        .hover(|s| s.opacity(0.85))
+                        .tooltip(ui::tooltip(if linked.is_some() { "L’étape de la feuille de route que sert cette intention" } else { "Dire quelle étape de la feuille de route elle sert" }))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_link_menu(cx)))
+                        .child(chip),
+                )
+                .children(menu)
+                .into_any_element(),
+        )
+    }
+
     fn close_menu(&mut self, cx: &mut Context<Self>) {
         if let Some(c) = self.composer.as_mut().filter(|c| c.menu) {
             c.menu = false;
@@ -1072,6 +1177,9 @@ impl Workspace {
         let mut meta: Vec<AnyElement> = vec![ui::state_pill(ui::capitalize(intent.status.label()), intent_tone(intent.status, working), PillLead::Dot).into_any_element()];
         if archived {
             meta.push(ui::state_pill("Archivée", None, PillLead::None).into_any_element());
+        }
+        if let Some(chip) = self.milestone_chip(intent, archived, cx) {
+            meta.push(chip);
         }
         let mut facts: Vec<String> = Vec::new();
         if stats.total > 0 {
@@ -1766,11 +1874,11 @@ impl Workspace {
         let blocks = bilan.map(markdown::parse).unwrap_or_default();
         let more = blocks.len() > DELIVERY_BLOCKS;
         let shown = &blocks[..blocks.len().min(DELIVERY_BLOCKS)];
-        // Ce que les faits disent en plus des tâches : savoir ajouté, tes décisions.
+        // Ce que les faits disent en plus des tâches : l'étape servie, savoir ajouté, tes décisions.
         let extra: Vec<(String, String)> = d
             .facts
             .iter()
-            .filter(|f| matches!(f.label.as_str(), "Savoir ajouté" | "Tes décisions" | "Plus anciennes"))
+            .filter(|f| matches!(f.label.as_str(), "Feuille de route" | "Savoir ajouté" | "Tes décisions" | "Plus anciennes"))
             .map(|f| (f.label.clone(), f.text.clone()))
             .collect();
         let task_titles: Vec<(String, String)> = d

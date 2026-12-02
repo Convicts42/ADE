@@ -2724,4 +2724,27 @@ mod tests {
         let old: Intent = serde_json::from_str(r#"{"id":"I-1","text":"x","author":"human","status":"open","created_at":1}"#).unwrap();
         assert_eq!(old.milestone, None);
     }
+
+    #[test]
+    fn a_milestone_says_where_it_stands() {
+        use crate::roadmap::Phase;
+        let mut s = ProjectState::default();
+        run(&mut s, Actor::Human, ROADMAP_ADD, json!({ "title": "Streaming de textures", "horizon": "now" })).unwrap();
+        let phase = |s: &ProjectState| s.milestone_phase(s.milestone(MilestoneId(1)).unwrap());
+        let tally = |s: &ProjectState| s.milestone_tally(s.milestone(MilestoneId(1)).unwrap());
+        assert_eq!(phase(&s), Phase::NotStarted);
+        // planned_state, rattachée : en cours, deux tâches dont aucune fusionnée.
+        let mut p = planned_state();
+        p.roadmap = s.roadmap.clone();
+        run(&mut p, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-1" })).unwrap();
+        assert_eq!((phase(&p), tally(&p)), (Phase::Running(IntentId(1)), (0, 2)));
+        run(&mut p, Actor::System, TASK_UPDATE, json!({ "task": "T-1", "stage": "merged" })).unwrap();
+        assert_eq!(tally(&p), (1, 2));
+        run(&mut p, Actor::System, INTENT_UPDATE, json!({ "intent": "I-1", "status": "delivered" })).unwrap();
+        assert_eq!(phase(&p), Phase::Delivered(IntentId(1)));
+        run(&mut p, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "status": "done" })).unwrap();
+        assert_eq!(phase(&p), Phase::Resume, "ses intentions sont closes, l’étape n’est pas atteinte");
+        run(&mut p, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-1", "status": "reached" })).unwrap();
+        assert_eq!(phase(&p), Phase::Reached);
+    }
 }

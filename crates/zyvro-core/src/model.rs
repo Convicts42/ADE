@@ -13,6 +13,8 @@ use crate::icon::IconName;
 pub enum Destination {
     /// Ce que Zyvro fait seul, les agents au travail, ce qui ne relève d'aucune intention.
     Atelier,
+    /// La feuille de route : ce qu'on veut atteindre au-delà des intentions.
+    Roadmap,
     /// Le savoir, la carte et les décisions du projet.
     Knowledge,
     Costs,
@@ -21,14 +23,15 @@ pub enum Destination {
 
 impl Destination {
     /// Les espaces joignables par un accord « G puis … ».
-    pub const RAIL: [Destination; 3] = [Self::Atelier, Self::Knowledge, Self::Costs];
+    pub const RAIL: [Destination; 4] = [Self::Atelier, Self::Roadmap, Self::Knowledge, Self::Costs];
 
-    pub const ALL: [Destination; 4] = [Self::Atelier, Self::Knowledge, Self::Costs, Self::Settings];
+    pub const ALL: [Destination; 5] = [Self::Atelier, Self::Roadmap, Self::Knowledge, Self::Costs, Self::Settings];
 
     /// Nom court (barre latérale, palette, en-tête).
     pub fn label(self) -> &'static str {
         match self {
             Self::Atelier => "Maintenant",
+            Self::Roadmap => "Feuille de route",
             Self::Knowledge => "Mémoire",
             Self::Costs => "Coûts",
             Self::Settings => "Réglages",
@@ -39,6 +42,7 @@ impl Destination {
     pub fn title(self) -> &'static str {
         match self {
             Self::Atelier => "Maintenant : qui travaille, la file, la consommation",
+            Self::Roadmap => "Feuille de route : ce que le projet veut atteindre, étape par étape",
             Self::Knowledge => "Mémoire : histoire, savoir et carte du projet",
             Self::Costs => "Coûts et limites des abonnements",
             Self::Settings => "Réglages",
@@ -49,6 +53,7 @@ impl Destination {
     pub fn hint(self) -> &'static str {
         match self {
             Self::Atelier => "qui travaille, la file, la consommation",
+            Self::Roadmap => "étapes du projet : maintenant, ensuite, plus tard",
             Self::Knowledge => "histoire, savoir et carte du projet",
             Self::Costs => "jetons, limites des abonnements",
             Self::Settings => "autonomie, vérifications, agents",
@@ -61,6 +66,7 @@ impl Destination {
             Self::Atelier => {
                 "Qui travaille sur quoi, ce qui attend son tour, et ce que Zyvro a fait seul."
             }
+            Self::Roadmap => "Ce que le projet veut atteindre au-delà d’une intention : chaque intention fait avancer une étape.",
             Self::Knowledge => {
                 "Ce qui dure au-delà des intentions : ce qui a été livré, ce que les agents savent, la carte du dépôt."
             }
@@ -74,6 +80,7 @@ impl Destination {
     pub fn icon(self) -> IconName {
         match self {
             Self::Atelier => IconName::Agents,
+            Self::Roadmap => IconName::Flag,
             Self::Knowledge => IconName::Book,
             Self::Costs => IconName::Gauge,
             Self::Settings => IconName::Sliders,
@@ -84,6 +91,7 @@ impl Destination {
     pub fn slug(self) -> &'static str {
         match self {
             Self::Atelier => "atelier",
+            Self::Roadmap => "roadmap",
             Self::Knowledge => "knowledge",
             Self::Costs => "costs",
             Self::Settings => "settings",
@@ -94,6 +102,7 @@ impl Destination {
     pub fn keys(self) -> &'static [&'static str] {
         match self {
             Self::Atelier => &["G", "N"],
+            Self::Roadmap => &["G", "F"],
             Self::Knowledge => &["G", "M"],
             Self::Costs => &["G", "C"],
             Self::Settings => &["Ctrl", ","],
@@ -277,6 +286,7 @@ mod tests {
     fn chords_map_to_rail_destinations() {
         assert_eq!(Destination::from_chord('m'), Some(Destination::Knowledge));
         assert_eq!(Destination::from_chord('N'), Some(Destination::Atelier));
+        assert_eq!(Destination::from_chord('f'), Some(Destination::Roadmap));
         assert_eq!(Destination::from_chord('x'), None);
     }
 

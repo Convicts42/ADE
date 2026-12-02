@@ -386,6 +386,11 @@ impl Workspace {
                 tracks: tracks(s, &agents, now),
                 live,
                 queued: queue(s, blocker.as_deref()),
+                next_step: s
+                    .policy
+                    .chain_roadmap
+                    .then(|| zyvro_core::roadmap::next_unstarted(&s.roadmap).map(|m| (m.id, m.title.clone())))
+                    .flatten(),
                 limits,
                 today: s.costs.since(now, 1),
                 week: s.costs.since(now, 7),
@@ -435,7 +440,7 @@ impl Workspace {
         } else {
             section("La dernière heure", None, Some("Une piste par agent en parallèle ; survole un bloc".into()), timeline(&data.tracks)).into_any_element()
         });
-        page.push(queue_section(data.queued, cx));
+        page.push(queue_section(data.queued, data.next_step, cx));
         page.push(consumption(&data.limits, &data.today, &data.week, now));
         page.push(long_run(data.delivered, data.knowledge, data.map, data.total));
         page.push(self.branch_section(cx));
@@ -519,6 +524,8 @@ struct Data {
     tracks: Vec<Track>,
     live: Vec<(AgentInfo, Option<IntentId>, String)>,
     queued: Vec<Queued>,
+    /// La prochaine étape que Zyvro ouvrira seul (réglage « Enchaîner la feuille de route »).
+    next_step: Option<(zyvro_core::ids::MilestoneId, String)>,
     limits: Vec<zyvro_core::cost::UsageLimit>,
     today: Totals,
     week: Totals,
@@ -815,13 +822,22 @@ fn block(i: usize, j: usize, t: &Track, b: &Block) -> AnyElement {
 }
 
 /// « File d'attente » : ce qui attend son tour, et pourquoi.
-fn queue_section(queued: Vec<Queued>, cx: &mut Context<Workspace>) -> AnyElement {
+fn queue_section(queued: Vec<Queued>, next_step: Option<(zyvro_core::ids::MilestoneId, String)>, cx: &mut Context<Workspace>) -> AnyElement {
     let n = queued.len();
     let body = if queued.is_empty() {
         quiet(IconName::Inbox, "La file est vide : chaque tâche prête part dès qu’une session se libère.").into_any_element()
     } else {
         ui::card().flex().flex_col().p(u(sp::S3)).children(queued.into_iter().enumerate().map(|(i, q)| queue_row(i, q, cx))).into_any_element()
     };
+    // Ce qui viendra ensuite, de la feuille de route, quand plus rien ne sera en cours.
+    let next = next_step.map(|(id, title)| {
+        div()
+            .id("queue-next-step")
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, w, cx| this.run(crate::actions::go(zyvro_core::Destination::Roadmap), w, cx)))
+            .child(quiet(IconName::Flag, format!("Ensuite, de la feuille de route : {id} · {title}. Zyvro ouvrira son intention quand plus rien ne sera en cours.")))
+    });
+    let body = div().flex().flex_col().gap(u(sp::S4)).child(body).children(next);
     section("File d’attente", None, (n > 0).then(|| SharedString::from(ui::plural(n, "tâche"))), body).into_any_element()
 }
 

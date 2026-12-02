@@ -1,7 +1,7 @@
 //! Fabrique un projet de démonstration pour regarder l'interface dans tous
 //! ses états, sans lancer un seul agent : intentions en discussion, plan à
 //! lancer, question du manager, demande de permission, tâches en cours, en
-//! relecture et fusionnées, livraison à valider, savoir.
+//! relecture et fusionnées, livraison à valider, savoir, feuille de route.
 //!
 //! ```text
 //! cargo run -p zyvro-engine --example ui_demo -- <dossier vide>
@@ -56,8 +56,22 @@ fn main() {
     let e = Engine::open(root).expect("ouverture du projet");
     let (h, m, sys) = (Actor::Human, Actor::Manager, Actor::System);
 
+    // La feuille de route : une étape dans chaque état.
+    for (title, goal, horizon) in [
+        ("Rendu des textures en production", "Les textures se chargent sans relecture disque à chaque frame, mesuré par le profiler.", "now"),
+        ("Pluriels complets dans toutes les langues", "Chaque langue livrée a ses règles CLDR testées, cas limites compris.", "now"),
+        ("Visualiseur agréable à utiliser", "Thème sombre, raccourcis documentés, aucune couleur codée en dur.", "now"),
+        ("Sauvegardes dans le cloud", "Une partie se reprend sur une autre machine sans perte.", "next"),
+        ("Portage Linux", "Le jeu démarre et passe ses tests sous Linux.", "later"),
+        ("Chargement des assets fiable", "Aucun plantage quand un fichier manque ; un message clair à la place.", "now"),
+    ] {
+        call(&e, &h, ROADMAP_ADD, json!({ "title": title, "goal": goal, "horizon": horizon }));
+    }
+    call(&e, &m, ROADMAP_ADD, json!({ "title": "Profilage mémoire du rendu", "goal": "Un rapport par frame des octets alloués par sous-système.", "horizon": "next" }));
+    call(&e, &m, ROADMAP_UPDATE, json!({ "milestone": "R-6", "progress": "Racine des assets trouvée même depuis target/.", "status": "reached", "reason": "Plus aucun plantage sans fichier, tests à l’appui." }));
+
     // 1. Une intention livrée, à valider.
-    let i = id(&call(&e, &h, INTENT_SUBMIT, json!({ "text": "les tests des règles de pluriel sont trop maigres, il faudrait les renforcer" })), "intent");
+    let i = id(&call(&e, &h, INTENT_SUBMIT, json!({ "text": "les tests des règles de pluriel sont trop maigres, il faudrait les renforcer", "milestone": "R-2" })), "intent");
     call(&e, &m, INTENT_UPDATE, json!({ "intent": i, "title": "Tests des règles de pluriel" }));
     call(&e, &m, INTENT_MESSAGE, json!({ "intent": i, "text": "Je propose **deux tâches** : couvrir les langues à trois formes, puis les cas limites (`0`, nombres décimaux)." }));
     let plan = call(&e, &m, PLAN_COMMIT, json!({ "intent": i, "tasks": [
@@ -72,11 +86,12 @@ fn main() {
         call(&e, &sys, TASK_UPDATE, json!({ "task": t, "stage": "approved" }));
         call(&e, &sys, TASK_UPDATE, json!({ "task": t, "stage": "merged", "release_agent": true, "report": "Tests ajoutés et verts ; une règle polonaise corrigée au passage." }));
     }
+    call(&e, &m, ROADMAP_UPDATE, json!({ "milestone": "R-2", "progress": "Langues à trois formes et cas limites couverts ; reste l’arabe (six formes).", "intent": i }));
     call(&e, &m, INTENT_MESSAGE, json!({ "intent": i, "text": "Bilan : les deux tâches sont fusionnées.\n\n- 14 tests ajoutés\n- une **vraie erreur** corrigée dans la règle polonaise (`few` pour 22–24)\n\nTu peux valider la livraison." }));
 
     // 2. Une intention en cours : une tâche fusionnée, une en session, une en relecture.
     let i = id(&call(&e, &h, INTENT_SUBMIT, json!({ "text": "j'aimerais un cache LRU pour le chargeur de textures, on relit les mêmes fichiers à chaque frame" })), "intent");
-    call(&e, &m, INTENT_UPDATE, json!({ "intent": i, "title": "Cache LRU des textures" }));
+    call(&e, &m, INTENT_UPDATE, json!({ "intent": i, "title": "Cache LRU des textures", "milestone": "R-1" }));
     call(&e, &m, INTENT_MESSAGE, json!({ "intent": i, "text": "Voici comment je vois les choses :\n\n1. un cache borné en **mégaoctets**, pas en nombre d'entrées ;\n2. une clé par chemin canonique ;\n3. des métriques (`hits`, `misses`) exposées au profiler.\n\n```rust\npub struct TextureCache { budget: usize, used: usize }\n```\n\nJe découpe en trois tâches." }));
     call(&e, &m, PLAN_COMMIT, json!({ "intent": i, "tasks": [
         { "key": "cache", "title": "Cache LRU borné en mémoire", "brief": "Implémenter TextureCache.", "role": "implementer", "budget": 300000, "touches": ["src/textures/cache.rs"] },
@@ -104,7 +119,7 @@ fn main() {
 
     // 3. Un plan proposé, pas encore lancé.
     let i = id(&call(&e, &h, INTENT_SUBMIT, json!({ "text": "Ajoute un mode sombre au visualiseur de scènes" })), "intent");
-    call(&e, &m, INTENT_UPDATE, json!({ "intent": i, "title": "Mode sombre du visualiseur" }));
+    call(&e, &m, INTENT_UPDATE, json!({ "intent": i, "title": "Mode sombre du visualiseur", "milestone": "R-3" }));
     call(&e, &m, INTENT_MESSAGE, json!({ "intent": i, "text": "J'ai regardé le visualiseur : les couleurs sont codées en dur dans `viewer/ui.rs`. Je propose d'abord d'extraire une palette, puis d'ajouter le thème sombre et un raccourci pour basculer." }));
     call(&e, &m, PLAN_COMMIT, json!({ "intent": i, "tasks": [
         { "key": "palette", "title": "Extraire la palette du visualiseur", "brief": "Toutes les couleurs dans une palette.", "role": "implementer", "budget": 180000, "touches": ["src/viewer/palette.rs"] },

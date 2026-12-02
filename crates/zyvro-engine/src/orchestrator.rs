@@ -900,7 +900,7 @@ impl Inner {
         if self.quota(self.manager_provider()) != QuotaGate::Open {
             return;
         }
-        let text = roadmap_intent_text(&next);
+        let text = rm::intent_text(&next);
         let Some(out) = self.system(tools::INTENT_SUBMIT, json!({ "text": text, "milestone": next.id })) else { return };
         let intent = out["intent"].as_str().unwrap_or("une intention");
         self.notice(format!("Feuille de route : {intent} ouverte pour {} « {} », la prochaine étape de « Maintenant ». Tu lanceras son plan.", next.id, next.title));
@@ -3264,17 +3264,9 @@ fn next_roadmap_start(s: &ProjectState) -> Option<&Milestone> {
     if busy {
         return None;
     }
-    rm::in_horizon(&s.roadmap, Horizon::Now).find(|m| m.status == MilestoneStatus::Active && m.intents.is_empty())
+    rm::next_unstarted(&s.roadmap)
 }
 
-/// Ce que Zyvro écrit pour ouvrir l'intention d'une étape.
-fn roadmap_intent_text(m: &Milestone) -> String {
-    let mut text = format!("Étape {} de la feuille de route : {}", m.id, m.title);
-    if !m.goal.is_empty() {
-        text.push_str(&format!("\n\nAtteinte quand : {}", m.goal));
-    }
-    text
-}
 
 /// Outils accordés d'office aux sessions : Zyvro, Git, et les vérifications
 /// du projet que l'humain a acceptées.
@@ -3933,8 +3925,10 @@ Trois lacunes, feuille de route en 2 incréments." }));
         assert!(next_roadmap_start(&s).is_none());
         j.call(&mut s, Actor::Human, tools::POLICY_SET, json!({ "chain_roadmap": true }));
         assert_eq!(next_roadmap_start(&s).map(|m| m.id), Some(MilestoneId(1)));
-        let text = roadmap_intent_text(next_roadmap_start(&s).unwrap());
-        assert!(text.starts_with("Étape R-1 de la feuille de route : VFS de production"));
+        let text = rm::intent_text(next_roadmap_start(&s).unwrap());
+        assert!(text.starts_with("VFS de production
+
+Étape R-1 de la feuille de route. Atteinte quand : VFS de production : testé"));
         j.call(&mut s, Actor::System, tools::INTENT_SUBMIT, json!({ "text": text, "milestone": "R-1" }));
         let i1 = s.intents[&IntentId(1)].clone();
         assert!(i1.awaits_manager(), "ouverte par Zyvro, le manager la prend");

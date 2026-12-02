@@ -65,11 +65,14 @@ pub enum IconName {
     Code,
     /// Un tracé de pouls : « Maintenant », ce qui bat en ce moment.
     Pulse,
+    /// Un fanion : une étape de la feuille de route.
+    Flag,
+    ChevronUp,
 }
 
 impl IconName {
     /// Toutes les icônes, dans l'ordre de déclaration (`ALL[i as usize] == i`).
-    pub const ALL: [IconName; 59] = [
+    pub const ALL: [IconName; 61] = [
         IconName::Dashboard,
         IconName::Inbox,
         IconName::Kanban,
@@ -129,6 +132,8 @@ impl IconName {
         IconName::Hub,
         IconName::Code,
         IconName::Pulse,
+        IconName::Flag,
+        IconName::ChevronUp,
     ];
 
     pub fn index(self) -> usize {

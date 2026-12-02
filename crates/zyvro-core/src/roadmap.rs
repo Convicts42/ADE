@@ -134,6 +134,54 @@ impl Milestone {
     }
 }
 
+/// Où en est une étape, d'après les intentions qui la servent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Proposée par le manager, en attente de l'humain.
+    Proposed,
+    /// Aucune intention ne l'a encore servie.
+    NotStarted,
+    /// Une intention y travaille.
+    Running(IntentId),
+    /// Une intention livrée attend que l'humain la valide.
+    Delivered(IntentId),
+    /// Ses intentions sont closes, mais elle n'est pas atteinte.
+    Resume,
+    Reached,
+    Dropped,
+}
+
+impl Phase {
+    pub fn label(self) -> String {
+        match self {
+            Self::Proposed => "proposée".to_owned(),
+            Self::NotStarted => "pas commencée".to_owned(),
+            Self::Running(i) => format!("en cours · {i}"),
+            Self::Delivered(i) => format!("livrée · {i} à valider"),
+            Self::Resume => "à reprendre".to_owned(),
+            Self::Reached => "atteinte".to_owned(),
+            Self::Dropped => "écartée".to_owned(),
+        }
+    }
+
+    /// Une intention la sert en ce moment : on n'en ouvre pas une autre d'un clic.
+    pub fn live(self) -> bool {
+        matches!(self, Self::Running(_) | Self::Delivered(_))
+    }
+}
+
+/// Ce que Zyvro (ou « Lancer » sur la feuille de route) écrit pour ouvrir
+/// l'intention d'une étape. Le titre d'abord : l'intention en prend son nom.
+pub fn intent_text(m: &Milestone) -> String {
+    let mut text = format!("{}
+
+Étape {} de la feuille de route.", m.title, m.id);
+    if !m.goal.is_empty() {
+        text.push_str(&format!(" Atteinte quand : {}", m.goal));
+    }
+    text
+}
+
 /// Une étape encore ouverte dont le titre dit la même chose.
 pub fn duplicate_of<'a>(roadmap: &'a [Milestone], title: &str) -> Option<&'a Milestone> {
     let new = terms(title);
@@ -170,6 +218,12 @@ pub fn push(roadmap: &mut Vec<Milestone>, item: Milestone) {
         None => roadmap.iter().position(|m| m.horizon > item.horizon).unwrap_or(roadmap.len()),
     };
     roadmap.insert(at, item);
+}
+
+/// La première étape active de « Maintenant » qu'aucune intention n'a encore
+/// servie : celle que le réglage « Enchaîner la feuille de route » ouvrira.
+pub fn next_unstarted(roadmap: &[Milestone]) -> Option<&Milestone> {
+    in_horizon(roadmap, Horizon::Now).find(|m| m.status == MilestoneStatus::Active && m.intents.is_empty())
 }
 
 /// Les étapes d'un horizon, dans l'ordre.

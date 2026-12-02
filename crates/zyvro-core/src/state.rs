@@ -370,6 +370,49 @@ impl ProjectState {
         }
     }
 
+    /// Où en est une étape de la feuille de route.
+    pub fn milestone_phase(&self, m: &Milestone) -> rm::Phase {
+        match m.status {
+            MilestoneStatus::Proposed => return rm::Phase::Proposed,
+            MilestoneStatus::Reached => return rm::Phase::Reached,
+            MilestoneStatus::Dropped => return rm::Phase::Dropped,
+            MilestoneStatus::Active => {}
+        }
+        let live = m.intents.iter().rev().filter_map(|id| self.intents.get(id));
+        let mut delivered = None;
+        for i in live {
+            match i.status {
+                IntentStatus::Open | IntentStatus::Proposed | IntentStatus::Planned => return rm::Phase::Running(i.id),
+                IntentStatus::Delivered => delivered = delivered.or(Some(i.id)),
+                IntentStatus::Done | IntentStatus::Dropped => {}
+            }
+        }
+        match delivered {
+            Some(id) => rm::Phase::Delivered(id),
+            None if m.intents.is_empty() => rm::Phase::NotStarted,
+            None => rm::Phase::Resume,
+        }
+    }
+
+    /// Tâches fusionnées (ou closes) et tâches en tout, sur les intentions qui
+    /// servent une étape, archivées comprises.
+    pub fn milestone_tally(&self, m: &Milestone) -> (usize, usize) {
+        let (mut done, mut total) = (0, 0);
+        for id in &m.intents {
+            for t in self.tasks.values().filter(|t| t.intent == *id && t.stage != Stage::Draft) {
+                total += 1;
+                if t.stage == Stage::Merged || t.closed.is_some() {
+                    done += 1;
+                }
+            }
+            if let Some(c) = self.chapters.get(id) {
+                total += c.tasks.len();
+                done += c.tasks.iter().filter(|t| t.merged).count();
+            }
+        }
+        (done, total)
+    }
+
     /// Une tâche qui a existé dans ce projet, en mémoire ou archivée.
     pub fn task_known(&self, id: TaskId) -> bool {
         self.tasks.contains_key(&id) || (1..=self.last_task).contains(&id.0)

@@ -22,6 +22,7 @@ actions!(
         GoAtelier,
         GoCosts,
         GoKnowledge,
+        GoRoadmap,
         GoSettings,
         FocusSearch,
         NextProject,
@@ -103,6 +104,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, Some(WORKSPACE)),
         KeyBinding::new("g n", GoAtelier, Some(CHORDS)),
         KeyBinding::new("g m", GoKnowledge, Some(CHORDS)),
+        KeyBinding::new("g f", GoRoadmap, Some(CHORDS)),
         KeyBinding::new("g r", GoSettings, Some(CHORDS)),
         KeyBinding::new("g c", GoCosts, Some(CHORDS)),
         // Dans le champ de la palette : ajoutés après ceux du champ, ils l'emportent.
@@ -114,6 +116,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Close, Some("ReviewNote > Input")),
         KeyBinding::new("escape", Close, Some("ChecksForm > Input")),
         KeyBinding::new("escape", Close, Some("KnowledgeView > Input")),
+        KeyBinding::new("escape", Close, Some("RoadmapView > Input")),
         KeyBinding::new("escape", Close, Some("SidebarRename > Input")),
         // Le fil : Ctrl+F cherche (depuis le champ, le fil intercepte la recherche du champ).
         KeyBinding::new("ctrl-f", FindInThread, None),
