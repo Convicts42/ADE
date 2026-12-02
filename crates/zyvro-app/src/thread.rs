@@ -40,6 +40,8 @@ struct PlanRow {
     waits_for: Option<(zyvro_core::ids::TaskId, String)>,
     /// L'intention est abandonnée (sa fusion, s'il y en a eu, a été annulée).
     dropped: bool,
+    /// Prête, mais retenue avec toutes les autres (pause de Claude…).
+    held: bool,
 }
 
 /// Ce qui se suit dans un fil.
@@ -68,7 +70,8 @@ fn thread_items(s: &zyvro_core::ProjectState, intent: &Intent) -> Vec<Item> {
     for task in intent.tasks.iter().filter_map(|t| s.tasks.get(t)) {
         let waits_for = s.overlap_blocker(task).filter(|_| task.stage == Stage::Ready && !s.in_flight(task));
         let dropped = intent.status == IntentStatus::Dropped;
-        plans.entry(task.created_at).or_default().push(PlanRow { task: task.clone(), flag: s.effective_flag(task), waits_for, dropped });
+        let held = crate::sidebar::idle_ready(s, task);
+        plans.entry(task.created_at).or_default().push(PlanRow { task: task.clone(), flag: s.effective_flag(task), waits_for, dropped, held });
     }
     items.extend(plans.into_iter().map(|(at, tasks)| Item::Plan(at, tasks)));
     items.sort_by_key(Item::at);
@@ -175,7 +178,8 @@ impl Workspace {
             let merged = intent.tasks.iter().filter(|t| s.tasks.get(t).is_none_or(|t| t.stage == Stage::Merged)).count();
             Some((intent, items, tokens, titles, merged))
         });
-        let Some((intent, items, tokens, titles, merged)) = data else {
+        let blocker = self.agents.start_blocker();
+        let Some((intent, mut items, tokens, titles, merged)) = data else {
             return empty_state(IconName::Info, None, "Intention introuvable", "Elle a peut-être été archivée : elle reste dans le journal.").into_any_element();
         };
         // Un nouvel élément dans le fil : on descend le voir.
@@ -183,6 +187,18 @@ impl Workspace {
         if self.thread_seen != Some(seen) {
             self.thread_seen = Some(seen);
             self.thread_scroll.scroll_to_bottom();
+        }
+        // Une pause qui retient tout : chaque tâche prête la montre, et le fil dit pourquoi.
+        let mut stuck: Vec<String> = Vec::new();
+        for item in items.iter_mut() {
+            if let Item::Plan(_, rows) = item {
+                for row in rows.iter_mut() {
+                    row.held = row.held && blocker.is_some() && !row.dropped;
+                    if row.held {
+                        stuck.push(row.task.id.to_string());
+                    }
+                }
+            }
         }
         let first_open = items.iter().find_map(|i| match i {
             Item::Decision(d) if d.is_open() => Some(d.id),
@@ -204,6 +220,9 @@ impl Workspace {
                 Item::Decision(d) => resolved_line(d, now),
                 Item::Plan(_, tasks) => plan_card(tasks, &sessions, now, cx),
             });
+        }
+        if let Some(b) = blocker.as_ref().filter(|_| !stuck.is_empty()) {
+            rows.push(self.held_bar(&stuck, b, cx));
         }
         if let Some(m) = &manager {
             rows.push(working_row(
@@ -450,6 +469,49 @@ impl Workspace {
                             .child(div().text_size(u(11.)).text_color(theme::text_tertiary()).child(ui::ago(m.at, now))),
                     )
                     .child(div().text_size(u(13.)).line_height(relative(1.6)).child(plain(&m.text))),
+            )
+            .into_any_element()
+    }
+
+    /// Des tâches prêtes qui ne démarrent pas : pourquoi, et quoi faire.
+    fn held_bar(&self, stuck: &[String], blocker: &zyvro_engine::StartBlocker, cx: &mut Context<Self>) -> AnyElement {
+        let who = match stuck {
+            [one] => format!("{one} est prête mais ne démarre pas"),
+            many => format!("{} sont prêtes mais ne démarrent pas", many.join(", ")),
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(u(10.))
+            .px(u(14.))
+            .py(u(10.))
+            .rounded(u(8.))
+            .border_1()
+            .border_color(Tone::Attention.solid())
+            .bg(Tone::Attention.subtle())
+            .child(ui::icon(IconName::Pause, 16., Tone::Attention.text()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(u(13.)).font_weight(FontWeight::SEMIBOLD).child(who))
+                    .child(div().text_size(u(11.5)).line_height(relative(1.5)).text_color(theme::text_secondary()).child(blocker.long.clone())),
+            )
+            .when(blocker.below_limit, |bar| {
+                bar.child(
+                    ui::button("held-continue", "Continuer jusqu’à la limite", ButtonKind::Primary, None, true).on_click(cx.listener(|this, _, _, cx| {
+                        match this.engine.call(&Actor::Human, tools::POLICY_SET, json!({ "pause_at": 100 })) {
+                            Ok(_) => this.notify("Sessions relancées", "Le seuil de pause est à la limite : les tâches prêtes partent. Tu peux le redescendre dans les Réglages.", cx),
+                            Err(e) => this.notify("Refusé", &e.to_string(), cx),
+                        }
+                    })),
+                )
+            })
+            .child(
+                ui::button("held-settings", "Réglages", ButtonKind::Ghost, None, true)
+                    .on_click(cx.listener(|this, _, w, cx| this.run(zyvro_core::Action::Navigate(zyvro_core::Destination::Settings), w, cx))),
             )
             .into_any_element()
     }
@@ -712,6 +774,7 @@ fn task_row(row: &PlanRow, session: Option<&AgentInfo>, now: u64, cx: &mut Conte
         }
         (Stage::Ready, _) => match &row.waits_for {
             Some((other, _)) => format!("après {other}, mêmes fichiers"),
+            None if row.held => "prête · en pause".to_owned(),
             None => "prête".to_owned(),
         },
         (Stage::Running, _) => match session {

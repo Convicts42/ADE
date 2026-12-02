@@ -101,6 +101,17 @@ pub struct AgentInfo {
     pub tokens: u64,
 }
 
+/// Ce qui empêche toutes les tâches prêtes de démarrer, dit à l'humain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartBlocker {
+    /// Quelques mots, pour la barre latérale (« Claude à 96 % »).
+    pub short: String,
+    /// La phrase complète, pour le fil.
+    pub long: String,
+    /// La pause vient du seuil des réglages : monter le seuil relance tout.
+    pub below_limit: bool,
+}
+
 struct Running {
     info: AgentInfo,
     stop: Option<oneshot::Sender<()>>,
@@ -135,6 +146,8 @@ struct Book {
     codex_read_at: Option<u64>,
     /// Où en est la branche du projet par rapport à celle de Zyvro.
     follow: Option<git::Follow>,
+    /// Intentions dont le retour est en cours.
+    reverting: HashSet<IntentId>,
 }
 
 struct Inner {
@@ -189,6 +202,46 @@ impl Orchestrator {
     /// Relit les limites du forfait Codex (environ une seconde, sans rien consommer).
     pub fn refresh_codex_limits(&self) {
         self.runtime.spawn(self.inner.clone().read_codex_limits());
+    }
+
+    /// Ce qui empêche les tâches prêtes de démarrer, s'il y a quelque chose
+    /// qui les retient toutes (sans rien changer).
+    pub fn start_blocker(&self) -> Option<StartBlocker> {
+        let inner = &self.inner;
+        let say = |short: &str, long: String, below_limit: bool| Some(StartBlocker { short: short.to_owned(), long, below_limit });
+        if !inner.git {
+            return say("pas de dépôt Git", "ce dossier n’est pas un dépôt Git, et chaque session a besoin de son emplacement.".to_owned(), false);
+        }
+        if inner.book().paused {
+            return say("agents suspendus", "les agents sont suspendus (palette : « Suspendre ou reprendre les agents »).".to_owned(), false);
+        }
+        if inner.config.max_sessions == 0 {
+            return say("aucune session permise", "aucune session n’est permise (ZYVRO_MAX_SESSIONS=0).".to_owned(), false);
+        }
+        let now = now_ms();
+        let (gate, limit, pause_at) = inner.engine.read(|s| {
+            let (gate, _) = quota_gate(s, Provider::Claude, now);
+            (gate, s.costs.tightest(Provider::Claude, now).cloned(), s.policy.pause_at)
+        });
+        if gate != QuotaGate::Hold {
+            return None;
+        }
+        let limit = limit?;
+        let reset = limit.resets_at.map_or_else(
+            || "à sa réinitialisation".to_owned(),
+            |r| format!("le {} (dans {})", format_moment(r, now, local_offset_minutes()), format_duration(r.saturating_sub(now))),
+        );
+        let below_limit = !limit.exhausted();
+        let why = if below_limit {
+            format!("ton réglage met les sessions en pause à {pause_at} %")
+        } else {
+            "sa limite est atteinte".to_owned()
+        };
+        say(
+            &format!("Claude à {} %", limit.percent),
+            format!("Claude est à {} % de sa limite ({}) : {why}. Elles reprendront {reset}.", limit.percent, limit.window_label()),
+            below_limit,
+        )
     }
 
     /// Où en est la branche courante du projet par rapport à celle de Zyvro
@@ -382,7 +435,14 @@ impl Inner {
     /// Revient sur une intention, sous le verrou des fusions : rien d'autre
     /// ne fusionne pendant ce temps.
     async fn revert_intent(self: Arc<Self>, id: IntentId) {
+        self.book().reverting.insert(id);
         let _turn = self.merging.lock().await;
+        self.revert_intent_locked(id).await;
+        self.book().reverting.remove(&id);
+        self.engine.poke();
+    }
+
+    async fn revert_intent_locked(self: &Arc<Self>, id: IntentId) {
         let Some(intent) = self.engine.read(|s| s.intents.get(&id).cloned()) else { return };
         if intent.status == IntentStatus::Dropped {
             return;
@@ -432,7 +492,7 @@ impl Inner {
                         "kind": "fail",
                         "title": format!("Le retour sur {id} n’a pas pu se faire"),
                         "intent": id,
-                        "body": format!("Rien n’a changé dans le projet. {}", truncate(&e, 500)),
+                        "body": format!("Rien n’a changé dans le projet. Git a répondu : {}", truncate(e.lines().last().unwrap_or(&e).trim(), 400)),
                         "actions": [
                             { "id": action_id("revert", id), "label": "Réessayer", "key": "R", "variant": "primary" },
                             { "id": action_id("leave", id), "label": "Laisser ainsi", "key": "L", "variant": "ghost" }
@@ -821,7 +881,11 @@ impl Inner {
             self.engine.expire(id, why);
         }
         for intent in ready {
-            if self.system(tools::INTENT_UPDATE, json!({ "intent": intent, "status": "delivered" })).is_none() {
+            if self.book().reverting.contains(&intent) {
+                continue;
+            }
+            let delivered = self.engine.read(|s| s.intents.get(&intent).is_some_and(|i| i.status == IntentStatus::Delivered));
+            if !delivered && self.system(tools::INTENT_UPDATE, json!({ "intent": intent, "status": "delivered" })).is_none() {
                 continue;
             }
             let ask = self.engine.read(|s| s.intents.get(&intent).map(|i| delivery_ask(s, i)));
@@ -1708,6 +1772,12 @@ impl Inner {
             // Une demande de permission attend l'humain : pas d'abandon après une minute.
             .env("MCP_TOOL_TIMEOUT", "86400000")
             .current_dir(&workdir);
+        // Sans identité Git configurée, ses commits échoueraient.
+        if let Some((name, email)) = git::commit_identity(&root) {
+            for (key, value) in git::identity_env(&name, &email) {
+                cmd.env(key, value);
+            }
+        }
         if let Some(conversation) = &resume {
             cmd.args(["--resume", conversation]);
         }
@@ -2279,7 +2349,8 @@ fn deliveries(s: &ProjectState, busy: Option<&str>) -> (Vec<IntentId>, Vec<(Deci
     let ready = s
         .intents
         .values()
-        .filter(|i| i.status == IntentStatus::Planned && !i.tasks.is_empty())
+        // Lancée et finie ; ou livrée sans décision ouverte (un retour échoué, puis laissé).
+        .filter(|i| matches!(i.status, IntentStatus::Planned | IntentStatus::Delivered) && !i.tasks.is_empty())
         .filter(|i| i.tasks.iter().all(|t| s.tasks.get(t).is_none_or(|t| t.stage == Stage::Merged)))
         .filter(|i| !i.awaits_manager() && busy != Some(i.id.to_string().as_str()))
         .filter(|i| !s.open_decisions().any(|d| d.intent == Some(i.id)))

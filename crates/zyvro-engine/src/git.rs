@@ -246,7 +246,54 @@ fn git(root: &Path, args: &[&str]) -> std::io::Result<Output> {
         // Pas de fenêtre de console.
         cmd.creation_flags(0x0800_0000);
     }
+    // Seules les commandes qui créent un commit ont besoin d'une identité.
+    let commits = args.first().is_some_and(|c| matches!(*c, "merge" | "revert" | "commit" | "cherry-pick"));
+    if commits && let Some((name, email)) = commit_identity(root) {
+        for (key, value) in identity_env(&name, &email) {
+            cmd.env(key, value);
+        }
+    }
     cmd.output()
+}
+
+/// Un nom et une adresse pour les commits ; `None` : Git en a déjà une.
+type Identity = Option<(String, String)>;
+
+/// Les variables qui donnent une identité aux commits d'un processus Git.
+pub fn identity_env(name: &str, email: &str) -> [(&'static str, String); 4] {
+    [
+        ("GIT_AUTHOR_NAME", name.to_owned()),
+        ("GIT_AUTHOR_EMAIL", email.to_owned()),
+        ("GIT_COMMITTER_NAME", name.to_owned()),
+        ("GIT_COMMITTER_EMAIL", email.to_owned()),
+    ]
+}
+
+/// L'identité à donner aux commits de Zyvro et de ses sessions dans ce dépôt,
+/// quand Git n'en a aucune (ni `user.name` ni `user.email`, ni variables
+/// d'environnement) : celle du dernier commit du projet, sinon « Zyvro ». Sans
+/// elle, une fusion ou une annulation échouerait selon la façon dont Zyvro a
+/// été lancé. `None` : Git en a déjà une. Relevée à chaque commit (rares).
+pub fn commit_identity(dir: &Path) -> Identity {
+    let raw = |args: &[&str]| {
+        let mut cmd = Command::new("git");
+        cmd.arg("-C").arg(dir).args(args).stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        cmd.output().ok()
+    };
+    if ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"].iter().all(|v| raw(&["var", v]).is_some_and(|o| o.status.success())) {
+        return None;
+    }
+    let last = raw(&["log", "-1", "--format=%an%x00%ae"]).filter(|o| o.status.success()).and_then(|o| {
+        let text = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+        let (name, email) = text.split_once('\0')?;
+        (!name.is_empty() && !email.is_empty()).then(|| (name.to_owned(), email.to_owned()))
+    });
+    Some(last.unwrap_or_else(|| ("Zyvro".to_owned(), "zyvro@localhost".to_owned())))
 }
 
 /// La sortie standard si Git réussit, sinon son message d'erreur.
@@ -527,6 +574,35 @@ mod tests {
         // Une tâche qui n'est plus en vie (intention abandonnée) libère le sien.
         let alive = |t: TaskId| t != TaskId(2);
         assert_eq!(take_slot(&dir, TaskId(4), 2, &alive).unwrap(), Some(slot_dir(&dir, 2)));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn zyvro_commits_even_when_git_has_no_identity() {
+        let dir = repo("identite");
+        // Le dépôt d'essai a une identité locale : on la retire, comme sur une machine sans user.name.
+        let run = |args: &[&str]| assert!(git(&dir, args).unwrap().status.success(), "git {args:?}");
+        run(&["config", "--unset", "user.name"]);
+        run(&["config", "--unset", "user.email"]);
+        let configured = Command::new("git").arg("-C").arg(&dir).args(["var", "GIT_AUTHOR_IDENT"]).output().unwrap().status.success();
+        let identity = commit_identity(&dir);
+        if configured {
+            assert_eq!(identity, None, "Git en a déjà une : on n’y touche pas");
+        } else {
+            assert_eq!(identity, Some(("zyvro".to_owned(), "zyvro@localhost".to_owned())), "celle du dernier commit");
+        }
+        // Une fusion (et son commit) passe dans tous les cas.
+        let branch = || {
+            let mut cmd = Command::new("git");
+            cmd.arg("-C").arg(&dir).args(["checkout", "-q", "-b", "zyvro/T-1"]);
+            assert!(cmd.output().unwrap().status.success());
+        };
+        branch();
+        std::fs::write(dir.join("A.md"), "a\n").unwrap();
+        run(&["add", "A.md"]);
+        run(&["commit", "-q", "-m", "Travail"]);
+        run(&["checkout", "-q", "main"]);
+        assert!(matches!(merge_task(&dir, TaskId(1), "A"), MergeOutcome::Merged { .. }));
         std::fs::remove_dir_all(dir).ok();
     }
 

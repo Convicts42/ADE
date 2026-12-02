@@ -15,4 +15,4 @@ pub mod orchestrator;
 
 pub use engine::{Changes, Engine, git_branch};
 pub use mcp::{McpAccess, McpServer};
-pub use orchestrator::{AgentInfo, AgentKind, AgentsConfig, Orchestrator};
+pub use orchestrator::{AgentInfo, AgentKind, AgentsConfig, Orchestrator, StartBlocker};

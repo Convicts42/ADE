@@ -187,8 +187,14 @@ impl ProjectState {
                     }
                     if let Some(activity) = &patch.activity {
                         t.activity = Some(activity.clone());
-                        // Passer en revue, c'est rendre compte : ce résumé reste.
-                        if patch.stage == Some(Stage::Review) && event.actor != Actor::System {
+                        // Passer en revue, c'est rendre compte : ce résumé reste. Celui
+                        // de la session (ou de l'humain), pas celui du relecteur.
+                        let reports = match &event.actor {
+                            Actor::Agent(name) => !name.starts_with("relecture-"),
+                            Actor::Human => true,
+                            _ => false,
+                        };
+                        if patch.stage == Some(Stage::Review) && reports {
                             t.summary = Some(activity.clone());
                         }
                     }

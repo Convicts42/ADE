@@ -241,11 +241,20 @@ impl Workspace {
             .when_some(decision, |page, d| page.child(self.decision_bar(&d, &task, cx)))
             .when_some(note, |page, input| page.child(note_box(input, note_focused, cx)))
             .child(match diff {
+                _ if task.untouched() => {
+                    let why = match self.agents.start_blocker() {
+                        Some(b) if task.stage == Stage::Ready => format!("Elle est prête, mais {}", b.long),
+                        _ if task.stage == Stage::Draft => "Elle est proposée : elle démarrera quand tu lanceras le plan.".to_owned(),
+                        _ => "Elle démarrera dès qu’une session et un emplacement seront libres.".to_owned(),
+                    };
+                    empty_state(IconName::Clock, None, "Pas encore commencée", &format!("Aucune session ne l’a prise, donc pas encore de branche ni de diff. {why}"))
+                        .into_any_element()
+                }
                 None => div().text_size(u(12.)).text_color(theme::text_tertiary()).child("Calcul du diff…").into_any_element(),
                 Some(Err(_)) if task.stage == Stage::Merged => div()
                     .text_size(u(12.))
                     .text_color(theme::text_secondary())
-                    .child("Fusionnée : sa branche a été supprimée, le travail est dans la branche principale.")
+                    .child("Fusionnée : sa branche a été supprimée, son travail est dans la branche de Zyvro.")
                     .into_any_element(),
                 Some(Err(e)) => empty_state(IconName::Alert, Some(Tone::Drift), "Diff indisponible", &e).into_any_element(),
                 Some(Ok(files)) => diff_view(&files).into_any_element(),

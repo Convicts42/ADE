@@ -157,7 +157,7 @@ impl Workspace {
     /// À l'ouverture : ce qui t'attend, sinon ce qui avance, sinon une nouvelle intention.
     fn default_view(&self) -> View {
         self.engine.read(|s| {
-            let (waiting, active, _) = crate::sidebar::sidebar_rows(s, None);
+            let (waiting, active, _) = crate::sidebar::sidebar_rows(s, None, None);
             waiting.first().or(active.first()).map_or(View::NewIntent, |r| View::Intent(r.id))
         })
     }
@@ -188,7 +188,7 @@ impl Workspace {
 
     /// Va à ce qui t'attend : le premier fil qui a une décision ouverte, sinon l'Atelier.
     pub(crate) fn open_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let first = self.engine.read(|s| crate::sidebar::sidebar_rows(s, None).0.first().map(|r| r.id));
+        let first = self.engine.read(|s| crate::sidebar::sidebar_rows(s, None, None).0.first().map(|r| r.id));
         match first {
             Some(id) => self.select_intent(id, window, cx),
             None => self.run(Action::Navigate(Destination::Atelier), window, cx),

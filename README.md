@@ -126,7 +126,10 @@ ton dossier n'a pas de modifications non commitées** ; sinon elle attend, et l'
 (« 2 commits de Zyvro attendent… », avec « Suivre maintenant »), comme la barre latérale
 (« main · 2 en attente »). Ce que tu commites de ton côté est intégré à la branche de Zyvro avant
 (un commit « Intègre main » si vos deux côtés ont avancé) ; si vous modifiez les mêmes lignes,
-Zyvro te le dit et ne force rien. Ta branche ne reçoit ainsi que du travail vérifié.
+Zyvro te le dit et ne force rien. Ta branche ne reçoit ainsi que du travail vérifié. Sur une
+machine où Git n'a pas d'identité (ni `user.name` ni `user.email`), les commits de Zyvro et de
+ses sessions prennent celle du dernier commit du projet, plutôt que d'échouer selon la façon dont
+Zyvro a été lancé.
 
 Essayé sur le dépôt d'essai, Codex seul : avec une modification non commitée dans le dossier, une
 tâche a été vérifiée, relue, fusionnée sur la branche de Zyvro et livrée, sans que le dossier soit
@@ -186,7 +189,11 @@ demande d'une session remplace celles qu'elle a abandonnées.
 Si quelque chose bloque, Zyvro pose la question lui-même : manager qui n'a pas pu répondre
 (« Relancer / Abandonner »), session en échec (« Relancer / Laisser »), budget atteint
 (« +50 % et continuer / Arrêter » ; la session reprend sa conversation là où elle en était). Ce
-qu'il fait seul (vérifications adoptées, pause d'un abonnement) est noté dans le fil « Atelier ».
+qu'il fait seul (vérifications adoptées, pause d'un abonnement) est noté dans le fil « Atelier ». Une tâche
+prête qui ne démarre pas le dit dans son fil, avec la raison (Claude en pause à 96 % jusqu'à sa
+réinitialisation, agents suspendus…) et quoi faire (« Continuer jusqu'à la limite », Réglages) ;
+la barre latérale l'écrit aussi (« en pause : Claude à 96 % »), et sa revue dit « Pas encore
+commencée » plutôt qu'un diff absent.
 
 ### Coûts et limites des abonnements
 

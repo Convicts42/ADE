@@ -24,9 +24,14 @@ pub(crate) struct Row {
     pub(crate) waiting: usize,
 }
 
+/// Une tâche prête qu'aucune session n'a prise et que rien de propre à elle ne retient.
+pub(crate) fn idle_ready(s: &ProjectState, t: &zyvro_core::work::Task) -> bool {
+    t.stage == Stage::Ready && t.agent.is_none() && s.effective_flag(t).is_none() && (s.in_flight(t) || s.overlap_blocker(t).is_none())
+}
+
 /// Les intentions, en trois groupes : celles qui t'attendent, celles qui
 /// avancent, celles qui sont terminées. Les plus récentes d'abord.
-pub(crate) fn sidebar_rows(s: &ProjectState, manager_on: Option<&str>) -> (Vec<Row>, Vec<Row>, Vec<Row>) {
+pub(crate) fn sidebar_rows(s: &ProjectState, manager_on: Option<&str>, held: Option<&str>) -> (Vec<Row>, Vec<Row>, Vec<Row>) {
     let (mut waiting, mut active, mut done) = (Vec::new(), Vec::new(), Vec::new());
     for intent in s.intents.values().rev() {
         if intent.status == IntentStatus::Dropped {
@@ -48,7 +53,10 @@ pub(crate) fn sidebar_rows(s: &ProjectState, manager_on: Option<&str>) -> (Vec<R
         let archived = intent.tasks.len() - tasks.len();
         let merged = archived + tasks.iter().filter(|t| t.stage == Stage::Merged).count();
         let working = tasks.iter().filter(|t| matches!(t.stage, Stage::Running | Stage::Verifying | Stage::Review | Stage::Approved)).count();
-        let (note, tone) = if manager_on == Some(intent.id.to_string().as_str()) {
+        let stuck = held.filter(|_| tasks.iter().any(|t| idle_ready(s, t)));
+        let (note, tone) = if let Some(why) = stuck {
+            (format!("en pause : {why}"), Some(Tone::Attention))
+        } else if manager_on == Some(intent.id.to_string().as_str()) {
             ("le manager répond".to_owned(), Some(Tone::Running))
         } else if intent.awaits_manager() {
             ("attend le manager".to_owned(), None)
@@ -69,8 +77,9 @@ pub(crate) fn sidebar_rows(s: &ProjectState, manager_on: Option<&str>) -> (Vec<R
 impl Workspace {
     pub(crate) fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let manager_on = self.agents.agents().into_iter().find(|a| a.kind == AgentKind::Manager).map(|a| a.target);
+        let held = self.agents.start_blocker().map(|b| b.short);
         let (waiting, active, done, atelier) = self.engine.read(|s| {
-            let (w, a, d) = sidebar_rows(s, manager_on.as_deref());
+            let (w, a, d) = sidebar_rows(s, manager_on.as_deref(), held.as_deref());
             let atelier = s.open_decisions().filter(|d| s.intent_of(d).is_none()).count();
             (w, a, d, atelier)
         });
