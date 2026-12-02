@@ -333,6 +333,13 @@ pub fn is_dirty(dir: &Path) -> bool {
     git_text(dir, &["status", "--porcelain", "--untracked-files=no"]).map_or(true, |s| !s.trim().is_empty())
 }
 
+/// Le travail d'une session n'est pas tout commité : fichiers suivis modifiés,
+/// ou nouveaux fichiers que Git ne suit pas et n'ignore pas (un test écrit et
+/// jamais ajouté). Ce que `.gitignore` écarte (target/…) ne compte pas.
+pub fn has_uncommitted_work(dir: &Path) -> bool {
+    git_text(dir, &["status", "--porcelain"]).map_or(true, |s| !s.trim().is_empty())
+}
+
 /// La branche courante du projet, si elle en a une (pas de HEAD détachée).
 pub fn current_branch(root: &Path) -> Option<String> {
     git_text(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok().map(|s| s.trim().to_owned())

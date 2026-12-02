@@ -146,6 +146,35 @@ impl Checks {
         self.commands().is_empty()
     }
 
+    /// Les commandes de la même chaîne d'outils que les vérifications, qu'une
+    /// session peut lancer sans demander : elles ne font rien de plus que les
+    /// vérifications déjà accordées (compiler, tester, formater, des parties
+    /// choisies du projet). Déduites des vérifications acceptées par l'humain.
+    pub fn toolchain_commands(&self) -> Vec<&'static str> {
+        let all = [&self.build, &self.tests, &self.format, &self.after_merge];
+        let uses = |tool: &str| all.iter().any(|c| c.as_deref().is_some_and(|c| c.split_whitespace().next() == Some(tool)));
+        let mut commands = Vec::new();
+        if uses("cargo") {
+            commands.extend(["cargo test", "cargo check", "cargo build", "cargo clippy", "cargo fmt", "cargo tree", "cargo metadata", "cargo xtask check"]);
+        }
+        for pm in ["npm", "pnpm", "yarn"] {
+            if uses(pm) {
+                commands.extend(match pm {
+                    "npm" => ["npm test", "npm run test", "npm run lint", "npm run build"],
+                    "pnpm" => ["pnpm test", "pnpm run test", "pnpm run lint", "pnpm run build"],
+                    _ => ["yarn test", "yarn run test", "yarn run lint", "yarn run build"],
+                });
+            }
+        }
+        if uses("go") {
+            commands.extend(["go test", "go vet", "go build"]);
+        }
+        if uses("python") || uses("pytest") || uses("ruff") {
+            commands.extend(["python -m pytest", "pytest", "ruff check"]);
+        }
+        commands
+    }
+
     /// Cette barrière est tenue par Zyvro, pas déclarée par la session.
     pub fn owns(&self, gate: GateKind) -> bool {
         self.commands().iter().any(|(g, _)| *g == gate)

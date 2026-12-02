@@ -29,7 +29,7 @@ pub fn detect_in(root: &Path) -> Checks {
 pub async fn run(workdir: &Path, commit: String, checks: &Checks, scope: &Scope, log: &Path, timeout: Duration) -> CheckRun {
     let dirty = {
         let dir = workdir.to_path_buf();
-        tokio::task::spawn_blocking(move || crate::git::is_dirty(&dir)).await.unwrap_or(true)
+        tokio::task::spawn_blocking(move || crate::git::has_uncommitted_work(&dir)).await.unwrap_or(true)
     };
     if dirty {
         return CheckRun { commit, dirty: true, results: Vec::new(), at: now_ms() };
@@ -232,6 +232,17 @@ mod tests {
         std::fs::write(dir.join("a.txt"), "changé").unwrap();
         let dirty = run(&dir, "abc".into(), &checks, &all, &log, CHECK_TIMEOUT).await;
         assert!(dirty.dirty && dirty.results.is_empty());
+        // Un nouveau fichier jamais ajouté (le test écrit par la session) aussi ;
+        // ce que .gitignore écarte, non.
+        let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().unwrap();
+        git(&["checkout", "--", "a.txt"]);
+        std::fs::write(dir.join("nouveau_test.rs"), "#[test] fn t() {}").unwrap();
+        assert!(run(&dir, "abc".into(), &checks, &all, &log, CHECK_TIMEOUT).await.dirty, "un fichier non suivi n’est pas commité");
+        std::fs::remove_file(dir.join("nouveau_test.rs")).unwrap();
+        std::fs::write(dir.join(".git").join("info").join("exclude"), "checks.log\n/target/\n").unwrap();
+        std::fs::create_dir_all(dir.join("target")).unwrap();
+        std::fs::write(dir.join("target").join("build.o"), "x").unwrap();
+        assert!(!run(&dir, "abc".into(), &checks, &all, &log, CHECK_TIMEOUT).await.dirty, "les artefacts ignorés ne comptent pas");
         std::fs::remove_dir_all(dir).ok();
     }
 

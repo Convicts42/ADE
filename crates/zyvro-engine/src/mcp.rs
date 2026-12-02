@@ -181,6 +181,12 @@ fn text_error(message: String) -> CallToolResponse {
     CallToolResponse::Complete(CallToolResult::error(vec![ContentBlock::text(message)]))
 }
 
+/// La réponse à une demande de permission, telle que Claude Code la lit : un
+/// seul bloc de texte qui porte le JSON (`behavior`, `updatedInput` ou `message`).
+fn permission_result(value: &Value) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(value.to_string())])
+}
+
 impl ServerHandler for Handler {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
@@ -207,12 +213,36 @@ impl ServerHandler for Handler {
         let input = request.arguments.map(Value::Object).unwrap_or(Value::Null);
         let result = match request.name.as_ref() {
             tools::DECISION_WAIT => self.engine.wait_decision(&actor, input).await,
-            tools::PERMISSION_REQUEST => self.engine.permission_request(&actor, input, context.ct.cancelled()).await,
+            tools::PERMISSION_REQUEST => {
+                // Claude Code (2.1.334) n'accepte comme réponse à une demande de
+                // permission qu'un seul bloc de texte : sans `structuredContent`,
+                // sinon chaque commande soumise à permission échoue.
+                return Ok(match self.engine.permission_request(&actor, input, context.ct.cancelled()).await {
+                    Ok(value) => CallToolResponse::Complete(permission_result(&value)),
+                    Err(e) => text_error(e.to_string()),
+                });
+            }
             name => self.engine.call(&actor, name, input),
         };
         Ok(match result {
             Ok(value) => CallToolResponse::Complete(CallToolResult::structured(value)),
             Err(e) => text_error(e.to_string()),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_permission_reply_is_a_single_text_block() {
+        let reply = serde_json::json!({ "behavior": "allow", "updatedInput": { "command": "cargo test" } });
+        let wire = serde_json::to_value(permission_result(&reply)).unwrap();
+        assert!(wire.get("structuredContent").is_none(), "{wire}");
+        let content = wire["content"].as_array().unwrap();
+        assert_eq!(content.len(), 1);
+        assert_eq!(content[0]["type"], "text");
+        assert_eq!(serde_json::from_str::<Value>(content[0]["text"].as_str().unwrap()).unwrap(), reply);
     }
 }

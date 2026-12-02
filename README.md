@@ -183,8 +183,13 @@ petite ; sans sccache) : la seconde tâche build en 0,4 s dans le même emplacem
 dans un worktree neuf comme avant, qui recompile tout.
 
 Accordé d'office aux sessions : les modifications de fichiers dans leur emplacement, Git en lecture,
-en commit et en fusion, les outils Zyvro, les vérifications du projet et les commandes autorisées
-dans les Réglages. « Pour la session » accorde un outil pour toute la tâche ; « Toujours dans ce
+en commit et en fusion, les outils Zyvro, les vérifications du projet, les commandes de la même
+chaîne d'outils (pour Cargo : `cargo test`, `check`, `build`, `clippy`, `fmt`… — rien de plus que
+ce que les vérifications font déjà), les commandes qui ne font que lire (`cat`, `ls`, `grep`,
+`tail`, `Get-Content`…) et les commandes autorisées dans les Réglages. Sur kage, sans cela,
+chaque session demandait l'humain pour `cargo test -p …` et pour lire un fichier. La réponse
+à une demande est un seul bloc de texte : Claude Code 2.1.334 refuse toute autre forme, et
+chaque commande soumise à permission échouait. « Pour la session » accorde un outil pour toute la tâche ; « Toujours dans ce
 projet (T) » ajoute le début de la commande (« cargo clippy », « npm run ») aux réglages, et plus
 aucune session ne le demande (refusé pour une commande qui en enchaîne plusieurs). Une nouvelle
 demande d'une session remplace celles qu'elle a abandonnées.

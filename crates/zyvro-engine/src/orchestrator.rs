@@ -2264,6 +2264,12 @@ const SESSION_ALLOWED_TOOLS: &[&str] = &[
     "PowerShell(git merge:*)",
 ];
 
+/// Des commandes qui ne font que lire : une session les lance sans demander.
+const READ_ONLY_COMMANDS: &[&str] = &[
+    "cat", "ls", "head", "tail", "wc", "grep", "rg", "pwd", "git show", "git branch", "git rev-parse", "git ls-files",
+    "Get-Content", "Get-ChildItem", "Select-String", "Select-Object", "Measure-Object",
+];
+
 fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_owned()
@@ -2582,6 +2588,8 @@ fn allowed_tools(checks: &Checks, policy: &Policy) -> Vec<String> {
         .commands()
         .into_iter()
         .map(|(_, command)| zyvro_core::checks::command_prefix(command).to_owned())
+        .chain(checks.toolchain_commands().into_iter().map(str::to_owned))
+        .chain(READ_ONLY_COMMANDS.iter().map(|c| (*c).to_owned()))
         .chain(policy.allowed_commands.iter().cloned());
     for prefix in prefixes {
         for shell in ["Bash", "PowerShell"] {
@@ -3335,7 +3343,13 @@ mod tests {
         assert!(tools.contains(&"PowerShell(cargo clippy:*)".to_owned()));
         assert_eq!(tools.iter().filter(|t| t.as_str() == "Bash(npm test:*)").count(), 1, "sans doublon");
         let kage = Checks { build: None, tests: Some("cargo xtask gate {packages}".into()), format: None, after_merge: None };
-        assert!(allowed_tools(&kage, &Policy::default()).contains(&"Bash(cargo xtask gate:*)".to_owned()));
+        let kage_tools = allowed_tools(&kage, &Policy::default());
+        assert!(kage_tools.contains(&"Bash(cargo xtask gate:*)".to_owned()));
+        // Vu sur kage : `cargo test -p …` et `cat`/`ls` demandaient chacun l'humain.
+        for t in ["Bash(cargo test:*)", "PowerShell(cargo test:*)", "Bash(cat:*)", "Bash(tail:*)", "PowerShell(Select-Object:*)"] {
+            assert!(kage_tools.contains(&t.to_owned()), "{t}");
+        }
+        assert!(!kage_tools.iter().any(|t| t.contains("npm")), "pas la chaîne d’un autre projet");
         assert!(session_rules(&task, &kage, None, "").contains("{packages} : -p suivi du nom"));
         assert!(session_prompt(&task).starts_with("Tâche T-7 : Ajouter HELLO.md"));
     }
