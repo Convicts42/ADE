@@ -261,6 +261,28 @@ fn git(root: &Path, args: &[&str]) -> std::io::Result<Output> {
     cmd.output()
 }
 
+/// Fait d'un dossier qui n'est pas encore sous Git un dépôt, sur `main`,
+/// avec un premier commit de tout ce que son `.gitignore` n'exclut pas (le
+/// dossier `.zyvro/` est exclu localement). Rend le commit créé.
+pub fn init_repo(root: &Path) -> Result<String, String> {
+    if root.join(".git").exists() {
+        return Err("ce dossier est déjà un dépôt Git".to_owned());
+    }
+    git_text(root, &["init", "-b", "main"])?;
+    let exclude = root.join(".git").join("info").join("exclude");
+    let current = std::fs::read_to_string(&exclude).unwrap_or_default();
+    if !current.lines().any(|l| matches!(l.trim(), "/.zyvro/" | ".zyvro/")) {
+        if let Some(dir) = exclude.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let sep = if current.is_empty() || current.ends_with('\n') { "" } else { "\n" };
+        std::fs::write(&exclude, format!("{current}{sep}/.zyvro/\n")).map_err(|e| e.to_string())?;
+    }
+    git_text(root, &["add", "-A"])?;
+    git_text(root, &["commit", "--allow-empty", "-q", "-m", "Premier commit"])?;
+    git_text(root, &["rev-parse", "--short", "HEAD"]).map(|s| s.trim().to_owned())
+}
+
 /// Un nom et une adresse pour les commits ; `None` : Git en a déjà une.
 type Identity = Option<(String, String)>;
 
@@ -558,6 +580,27 @@ pub fn cleanup_task(root: &Path, task: TaskId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn init_repo_commits_what_gitignore_keeps() {
+        let dir = std::env::temp_dir().join(format!("zyvro-init-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".zyvro")).unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src").join("index.js"), "1").unwrap();
+        std::fs::write(dir.join(".env"), "SECRET=1").unwrap();
+        std::fs::write(dir.join(".gitignore"), ".env\n").unwrap();
+        std::fs::write(dir.join(".zyvro").join("events.jsonl"), "{}").unwrap();
+        let commit = init_repo(&dir).expect("init");
+        assert!(!commit.is_empty());
+        let files = git_text(&dir, &["ls-files"]).unwrap();
+        assert!(files.lines().any(|l| l == "src/index.js"), "{files}");
+        assert!(!files.lines().any(|l| l == ".env"), "{files}");
+        assert!(!files.contains(".zyvro"), "{files}");
+        assert_eq!(git_text(&dir, &["branch", "--show-current"]).unwrap().trim(), "main");
+        assert!(init_repo(&dir).is_err(), "pas deux fois");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Un dépôt jetable avec un premier commit sur `main`.
     fn repo(name: &str) -> PathBuf {

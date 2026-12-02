@@ -14,6 +14,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{Value, json};
@@ -122,6 +123,8 @@ pub struct StartBlocker {
     pub long: String,
     /// La pause vient du seuil des réglages : monter le seuil relance tout.
     pub below_limit: bool,
+    /// Le dossier n'est pas un dépôt Git : l'initialiser relance tout.
+    pub needs_git: bool,
 }
 
 struct Running {
@@ -174,7 +177,10 @@ struct Inner {
     engine: Arc<Engine>,
     mcp: McpAccess,
     config: AgentsConfig,
-    git: bool,
+    /// Le dossier est un dépôt Git (il peut le devenir pendant que Zyvro tourne).
+    git: AtomicBool,
+    /// Ce qui ne tourne qu'avec Git (suivi de la branche…) est lancé.
+    git_upkeep: AtomicBool,
     book: Mutex<Book>,
     /// Une seule fusion à la fois dans le projet.
     merging: tokio::sync::Mutex<()>,
@@ -191,13 +197,14 @@ pub struct Orchestrator {
 impl Orchestrator {
     /// Démarre l'orchestrateur sur le runtime du serveur MCP.
     pub fn start(engine: Arc<Engine>, mcp: &McpServer, config: AgentsConfig) -> Self {
-        let git = engine.root().join(".git").exists();
+        let git = AtomicBool::new(engine.root().join(".git").exists());
         let book = Book { paused: !config.enabled, ..Book::default() };
         let inner = Arc::new(Inner {
             engine,
             mcp: mcp.access(),
             config,
             git,
+            git_upkeep: AtomicBool::new(false),
             book: Mutex::new(book),
             merging: tokio::sync::Mutex::new(()),
             checking: tokio::sync::Mutex::new(()),
@@ -228,9 +235,14 @@ impl Orchestrator {
     /// qui les retient toutes (sans rien changer).
     pub fn start_blocker(&self) -> Option<StartBlocker> {
         let inner = &self.inner;
-        let say = |short: &str, long: String, below_limit: bool| Some(StartBlocker { short: short.to_owned(), long, below_limit });
-        if !inner.git {
-            return say("pas de dépôt Git", "ce dossier n’est pas un dépôt Git, et chaque session a besoin de son emplacement.".to_owned(), false);
+        let say = |short: &str, long: String, below_limit: bool| Some(StartBlocker { short: short.to_owned(), long, below_limit, needs_git: false });
+        if !inner.git() {
+            return Some(StartBlocker {
+                short: "pas de dépôt Git".to_owned(),
+                long: "ce dossier n’est pas un dépôt Git (il n’a pas de .git) : chaque session travaille dans sa propre copie Git du projet. Initialise Git ici, ou ouvre dans Zyvro le dossier où le dépôt est cloné.".to_owned(),
+                below_limit: false,
+                needs_git: true,
+            });
         }
         if inner.book().paused {
             return say("agents suspendus", "les agents sont suspendus (palette : « Suspendre ou reprendre les agents »).".to_owned(), false);
@@ -327,7 +339,31 @@ impl Orchestrator {
 
     /// Les sessions exigent un dépôt Git : chacune travaille dans son worktree.
     pub fn sessions_possible(&self) -> bool {
-        self.inner.git
+        self.inner.git()
+    }
+
+    /// Fait du dossier un dépôt Git (premier commit de ce que son `.gitignore`
+    /// garde) pour que les sessions puissent partir. Le résultat arrive dans
+    /// « Maintenant ».
+    pub fn init_git(&self) {
+        let inner = self.inner.clone();
+        self.runtime.spawn(async move {
+            if inner.git() {
+                return;
+            }
+            let root = inner.engine.root().to_path_buf();
+            match tokio::task::spawn_blocking(move || git::init_repo(&root)).await.unwrap_or_else(|e| Err(e.to_string())) {
+                Ok(commit) => {
+                    inner.git.store(true, Ordering::SeqCst);
+                    inner.start_git_upkeep();
+                    // La note réveille la boucle : les tâches prêtes partent.
+                    inner.notice(format!(
+                        "Dossier initialisé sous Git : premier commit {commit} sur main, avec tout ce que le .gitignore ne retient pas. Les sessions peuvent travailler."
+                    ));
+                }
+                Err(e) => inner.notice(format!("Git n’a pas pu être initialisé ici : {}", truncate(e.trim(), 400))),
+            }
+        });
     }
 
     /// Arrête tous les agents (fermeture de Zyvro).
@@ -350,6 +386,31 @@ fn action_id(verb: &str, target: impl std::fmt::Display) -> String {
 impl Inner {
     fn book(&self) -> MutexGuard<'_, Book> {
         self.book.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn git(&self) -> bool {
+        self.git.load(Ordering::SeqCst)
+    }
+
+    /// Ce qui ne tourne qu'avec Git, une seule fois : le journal exclu des
+    /// commits, les fusions laissées sans vérification, le suivi de la branche.
+    fn start_git_upkeep(self: &Arc<Self>) {
+        if !self.git() || self.git_upkeep.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            // Le journal de Zyvro n'a rien à faire dans les commits du projet, même
+            // avant la première session.
+            exclude_data_dir(this.engine.root()).await;
+            // Avant toute livraison : les fusions qu'une fermeture a laissées sans vérification.
+            this.unchecked().await;
+            // La branche du projet suit celle de Zyvro dès que le dossier est propre.
+            loop {
+                this.clone().sync_main().await;
+                tokio::time::sleep(FOLLOW_EVERY).await;
+            }
+        });
     }
 
     fn system(&self, tool: &str, input: Value) -> Option<Value> {
@@ -686,21 +747,7 @@ impl Inner {
     }
 
     async fn run(self: Arc<Self>) {
-        // Le journal de Zyvro n'a rien à faire dans les commits du projet, même
-        // avant la première session.
-        if self.git {
-            exclude_data_dir(self.engine.root()).await;
-            // Avant toute livraison : les fusions qu'une fermeture a laissées sans vérification.
-            self.unchecked().await;
-            // La branche du projet suit celle de Zyvro dès que le dossier est propre.
-            let this = self.clone();
-            tokio::spawn(async move {
-                loop {
-                    this.clone().sync_main().await;
-                    tokio::time::sleep(FOLLOW_EVERY).await;
-                }
-            });
-        }
+        self.start_git_upkeep();
         // Les réponses déjà données avant ce démarrage ne sont pas rejouées.
         let resolved: Vec<DecisionId> = self.engine.read(|s| {
             s.decisions.values().filter(|d| d.requested_by == Actor::System && !d.is_open()).map(|d| d.id).collect()
@@ -775,20 +822,20 @@ impl Inner {
 
     fn tick(self: &Arc<Self>) {
         self.apply_system_answers();
-        if self.git {
+        if self.git() {
             self.maybe_adopt_checks();
         }
         self.maybe_propose_plans();
         self.maybe_deliver();
         // Les revues continuent même quand les lancements sont suspendus.
-        if self.git {
+        if self.git() {
             self.advance_reviews();
         }
         if self.book().paused {
             return;
         }
         self.maybe_start_manager();
-        if self.git {
+        if self.git() {
             self.maybe_start_sessions();
         }
     }
@@ -1829,7 +1876,13 @@ impl Inner {
         let about: String = intent.messages.iter().filter(|m| m.from == Actor::Human).map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n");
         let knowledge = self.engine.read(|s| knowledge_section(s, &about, KNOWLEDGE_GIVEN));
         let tasks = self.engine.read(|s| tasks_section(s, &intent));
-        let prompt = manager_prompt(&intent, &tasks, note.as_deref(), map.as_ref(), &knowledge);
+        let mut prompt = manager_prompt(&intent, &tasks, note.as_deref(), map.as_ref(), &knowledge);
+        if !self.git() {
+            prompt.push_str("
+
+");
+            prompt.push_str(NO_GIT_NOTE);
+        }
         let outcome = run_agent(cmd, prompt, &log, stop, |line| {
             let Ok(event) = serde_json::from_str::<Value>(line) else { return LineEffect::None };
             match event["type"].as_str() {
@@ -2748,6 +2801,9 @@ fn tasks_section(state: &ProjectState, intent: &Intent) -> String {
         .collect();
     if rows.is_empty() { "Aucune tâche pour l’instant.".to_owned() } else { rows.join("\n") }
 }
+
+/// Ajouté au manager quand le dossier n'est pas un dépôt Git.
+const NO_GIT_NOTE: &str = "Important : ce dossier n’est pas un dépôt Git (aucun dossier .git). Aucune session ne peut démarrer tant qu’il ne l’est pas, même si le plan est lancé ; Zyvro l’affiche à l’humain avec un bouton « Initialiser Git ici ». Si l’humain dit que c’est un dépôt Git ou demande pourquoi rien ne démarre, ne le confirme pas : dis-lui qu’il n’y a pas de .git dans ce dossier, qu’il peut cliquer sur « Initialiser Git ici » ou ouvrir dans Zyvro le dossier où le dépôt est cloné. Ne repropose pas un plan pour autant : celui qui est lancé partira dès que Git sera là.";
 
 fn manager_prompt(intent: &Intent, tasks: &str, note: Option<&str>, map: Option<&ProjectMap>, knowledge: &str) -> String {
     let skipped = intent.messages.len().saturating_sub(THREAD_GIVEN);

@@ -550,6 +550,14 @@ impl Workspace {
                     .child(div().text_size(u(13.)).font_weight(FontWeight::SEMIBOLD).child(who))
                     .child(div().text_size(u(11.5)).line_height(relative(1.5)).text_color(theme::text_secondary()).child(blocker.long.clone())),
             )
+            .when(blocker.needs_git, |bar| {
+                bar.child(
+                    ui::button("held-git-init", "Initialiser Git ici", ButtonKind::Primary, None, true).on_click(cx.listener(|this, _, _, cx| {
+                        this.agents.init_git();
+                        this.notify("Initialisation de Git", "Premier commit de ce que le .gitignore garde ; les tâches prêtes partent ensuite. Le résultat arrive dans « Maintenant ».", cx);
+                    })),
+                )
+            })
             .when(blocker.below_limit, |bar| {
                 bar.child(
                     ui::button("held-continue", "Continuer jusqu’à la limite", ButtonKind::Primary, None, true).on_click(cx.listener(|this, _, _, cx| {
