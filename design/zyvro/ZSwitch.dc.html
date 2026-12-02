@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZSwitch</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="ui ui-switch-row {{rowCls}}" style="width: 100%">
+  <button type="button" id="{{id}}" role="switch" aria-checked="{{on}}" aria-labelledby="{{labelId}}" aria-describedby="{{descRef}}" class="ui-switch {{cls}}" onClick="{{toggle}}" disabled="{{disabled}}"></button>
+  <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+    <label id="{{labelId}}" for="{{id}}" class="ui-switch-row__label">{{label}}</label>
+    <sc-if value="{{hasDesc}}" hint-placeholder-val="{{ false }}"><span id="{{descId}}" class="ui-switch-row__desc">{{description}}</span></sc-if>
+  </span>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"label":{"editor":"text","default":"Ne pas déranger"},"description":{"editor":"text","default":"Seules les décisions bloquantes te notifient."},"on":{"editor":"boolean","default":true},"disabled":{"editor":"boolean","default":false},"onChange":{"editor":null},"$preview":{"width":320,"height":64}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const st = this.state || {};
+    if (!this._uid) this._uid = 'zs-' + Math.random().toString(36).slice(2, 8);
+    const id = this._uid;
+    const on = st.on !== undefined ? st.on : !!(p.on ?? false);
+    const disabled = !!(p.disabled ?? false);
+    const desc = p.description ?? '';
+    return {
+      id, labelId: id + '-l', descId: id + '-d', descRef: desc ? id + '-d' : null,
+      on, label: p.label ?? '', description: desc, hasDesc: !!desc,
+      cls: on ? 'is-on' : '', rowCls: disabled ? 'is-disabled' : '',
+      disabled,
+      toggle: () => { const n = !on; this.setState({ on: n }); if (typeof p.onChange === 'function') p.onChange(n); }
+    };
+  }
+}
+</script>
+</body>
+</html>

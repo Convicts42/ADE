@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZSegmented</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="ui ui-seg" role="group" aria-label="{{label}}">
+  <sc-for list="{{items}}" as="it" hint-placeholder-count="2">
+    <button type="button" class="{{it.cls}}" aria-pressed="{{it.on}}" onClick="{{it.pick}}">{{it.text}}</button>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"items":{"editor":"text","default":"Clean|CLI"},"value":{"editor":"int","default":0,"min":0,"max":8},"label":{"editor":"text","default":"Vue de la session"},"onChange":{"editor":null},"$preview":{"width":200,"height":64}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const st = this.state || {};
+    const sel = st.sel !== undefined ? st.sel : Number(p.value ?? 0);
+    const list = String(p.items ?? 'Clean|CLI').split('|').map((s) => s.trim()).filter(Boolean);
+    return {
+      label: p.label ?? 'Vue',
+      items: list.map((text, i) => ({
+        text, on: i === sel, cls: i === sel ? 'is-on' : '',
+        pick: () => { this.setState({ sel: i }); if (typeof p.onChange === 'function') p.onChange(i); }
+      }))
+    };
+  }
+}
+</script>
+</body>
+</html>

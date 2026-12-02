@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Retours</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 1000px; padding: 56px 72px; display: flex; flex-direction: column; gap: 26px; overflow: hidden">
+  <header style="display: flex; flex-direction: column; gap: 10px">
+    <span class="doc-eyebrow">Indicateurs, retours, surfaces · 2</span>
+    <h1 class="doc-h1">Retours</h1>
+    <p class="doc-lead">On ne dérange que si quelqu’un est attendu, ou si une action peut encore s’annuler. Une notification système ne contient jamais de commande ni de chemin.</p>
+  </header>
+
+  <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px">
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Toasts dans l’app</h2><span class="doc-token">ZToast · tone · title · text · count · action · actionKey · href</span></div>
+      <div class="doc-stage" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 10px">
+        <dc-import name="ZToast" tone="success" title="Autorisé une fois" text="jobsys-leaks reprend son tour." action="Annuler" action-key="Ctrl Z" hint-size="380px,64px"></dc-import>
+        <dc-import name="ZToast" tone="attention" count="3" title="3 décisions t’attendent" text="2 permissions et 1 question, regroupées." action="Ouvrir" action-key="G N" hint-size="380px,64px"></dc-import>
+        <dc-import name="ZToast" tone="danger" title="Build en échec sur T-147" text="Même erreur d’édition de liens, troisième essai." action="Voir" action-key="" hint-size="380px,64px"></dc-import>
+      </div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Notification Windows</h2><span class="doc-caption">regroupée, sans contenu sensible</span></div>
+      <div class="doc-stage" style="padding: 18px 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px">
+        <div class="doc-do doc-panel" style="padding: 12px; display: flex; flex-direction: column; gap: 10px">
+          <span class="t-label" style="color: var(--status-success-text)">Ainsi</span>
+          <div style="background: #202020; border-radius: 8px; padding: 12px; display: flex; gap: 10px; box-shadow: var(--shadow-2)">
+            <svg width="20" height="20" viewBox="0 0 32 32" aria-hidden="true" style="flex: none"><defs><linearGradient id="zgFb1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3EE5F8"></stop><stop offset=".55" stop-color="#2E7CFF"></stop><stop offset="1" stop-color="#8A33FF"></stop></linearGradient></defs><rect width="32" height="32" rx="7" fill="#14161C"></rect><path d="M7.5 7.5H24.5V10.4L12.6 21.1H16V24H7.5V21.4L19.2 10.4H7.5Z" fill="#fff"></path><circle cx="21.7" cy="21.3" r="3.4" fill="none" stroke="url(#zgFb1)" stroke-width="2.8"></circle></svg>
+            <span style="display: flex; flex-direction: column; gap: 2px; font-family: 'Segoe UI', sans-serif"><span style="font-size: 12px; color: #fff; font-weight: 600">Zyvro</span><span style="font-size: 12px; color: #e6e6e6">3 décisions t’attendent</span><span style="font-size: 11px; color: #a8a8a8">2 permissions et 1 question · atlas-engine</span></span>
+          </div>
+        </div>
+        <div class="doc-dont doc-panel" style="padding: 12px; display: flex; flex-direction: column; gap: 10px">
+          <span class="t-label" style="color: var(--status-danger-text)">Jamais</span>
+          <div style="background: #202020; border-radius: 8px; padding: 12px; display: flex; gap: 10px; opacity: .7">
+            <span style="width: 20px; height: 20px; border-radius: 5px; background: #333; flex: none"></span>
+            <span style="display: flex; flex-direction: column; gap: 2px; font-family: 'Segoe UI', sans-serif"><span style="font-size: 12px; color: #fff; font-weight: 600">Zyvro</span><span style="font-size: 12px; color: #e6e6e6; text-decoration: line-through">Autoriser cmake --build build/msvc-debug ?</span><span style="font-size: 11px; color: #a8a8a8; text-decoration: line-through">D:\atlas\render\streaming\io_queue.cpp</span></span>
+          </div>
+        </div>
+        <p class="doc-caption" style="grid-column: 1 / -1">Badge numéroté sur l’icône de la barre des tâches. En « Ne pas déranger », seules les décisions qui bloquent un agent depuis plus de 10 minutes passent.</p>
+      </div>
+    </section>
+  </div>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Bandeaux</h2><span class="doc-token">ZBanner · tone · text · detail · action · dismissible</span></div>
+    <div class="doc-stage" style="padding: 18px 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+      <dc-import name="ZBanner" tone="drift" hint-size="100%,48px"></dc-import>
+      <dc-import name="ZBanner" tone="attention" text="Semaine Claude à 92 % : réinitialisation jeudi à 09:00" detail="Le manager propose de passer l’exploration sur l’API." action="Voir la proposition" hint-size="100%,48px"></dc-import>
+      <dc-import name="ZBanner" tone="danger" text="Hors ligne depuis 2 min" detail="Les agents sont en pause, rien n’est perdu." action="Réessayer" dismissible="{{no}}" hint-size="100%,48px"></dc-import>
+      <dc-import name="ZBanner" tone="info" text="Une nouvelle version de Claude Code est disponible" detail="Les contrats de test de Zyvro passent." action="Mettre à jour" hint-size="100%,48px"></dc-import>
+    </div>
+  </section>
+
+  <section style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px">
+    <dc-import name="ZEmpty" kind="calm" hint-size="100%,200px"></dc-import>
+    <dc-import name="ZEmpty" kind="empty" title="Aucune tâche" text="Écris un objectif ; le manager le découpe et tu valides." action="Nouvel objectif" action-key="N" hint-size="100%,200px"></dc-import>
+    <dc-import name="ZEmpty" kind="loading-error" title="Le registre ne répond pas" text="Les coûts du jour ne sont pas à jour. Tes agents continuent." action="Réessayer" secondary="Détails" hint-size="100%,200px"></dc-import>
+    <div class="ui-card" style="padding: 16px; display: flex; flex-direction: column; gap: 10px; justify-content: center" aria-busy="true" aria-label="Chargement">
+      <span class="ui-skel" style="height: 12px; width: 40%"></span>
+      <span class="ui-skel" style="height: 16px; width: 80%"></span>
+      <span class="ui-skel" style="height: 10px; width: 65%"></span>
+      <span class="ui-skel" style="height: 28px; width: 100%; margin-top: 6px"></span>
+      <span class="doc-caption">Chargement : squelette immobile, sans scintillement.</span>
+    </div>
+  </section>
+
+  <section style="display: flex; align-items: center; gap: 24px">
+    <span class="ui-tooltip">Rejoindre la session <span class="ui-kbd">G</span><span class="ui-kbd">S</span></span>
+    <span class="doc-caption">Info-bulle : ui-tooltip, clair sur sombre, après 500 ms de survol ou au focus ; elle rappelle le raccourci.</span>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() { return { no: false }; }
+}
+</script>
+</body>
+</html>

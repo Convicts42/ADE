@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Session, code et diagnostics</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 1300px; padding: 56px 72px; display: flex; flex-direction: column; gap: 24px; overflow: hidden">
+  <header style="display: flex; align-items: flex-end; gap: 32px">
+    <div style="display: flex; flex-direction: column; gap: 10px; flex: 1">
+      <span class="doc-eyebrow">Composants Zyvro · 4</span>
+      <h1 class="doc-h1">Session, code et diagnostics</h1>
+      <p class="doc-lead">Le fil d’une session se lit comme le journal d’un outil de dev : chaque message a le même en-tête, le tien est encadré, les appels d’outils se replient avec leur coût en contexte, chaque tour laisse un point de reprise.</p>
+    </div>
+    <div class="doc-panel" style="padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; width: 440px">
+      <span class="doc-token" style="color: var(--text-primary)">ZMessage · ZToolCalls · ZCheckpoint · ZDiff · ZDiagnostic</span>
+      <span class="doc-caption">ZSubagentCard et ZDecisionCard s’insèrent dans le fil, alignés sur la colonne du texte.</span>
+    </div>
+  </header>
+
+  <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start">
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <h2 class="doc-h2">Le fil, assemblé</h2>
+      <div class="doc-stage" style="padding: 20px 16px; display: flex; flex-direction: column; gap: 16px">
+        <dc-import name="ZMessage" role="human" intent="steer" author="Toi" initials="MD" meta="tour 19 · 10:02" text="Garde l’API publique de TextureStreamer inchangée ; tout passe par une file interne." hint-size="100%,88px"></dc-import>
+        <dc-import name="ZMessage" role="agent" author="texture-streamer" detail="Sonnet 5.5 · medium" meta="tour 20 · 10:03" text="Compris. Je garde RequestMip tel quel et j’ajoute une IoQueue derrière. Je confie le recensement des appelants à un explorateur pour garder mon contexte léger." hint-size="100%,92px"></dc-import>
+        <div style="padding-left: 41px; display: flex; flex-direction: column; gap: 8px">
+          <dc-import name="ZToolCalls" summary="3 appels d’outils" detail="lu 2 fichiers, recherché RequestMip" cost="+6,2 k" open="{{no}}" hint-size="100%,36px"></dc-import>
+          <dc-import name="ZSubagentCard" hint-size="100%,96px"></dc-import>
+        </div>
+        <dc-import name="ZMessage" role="agent" author="texture-streamer" detail="Sonnet 5.5 · medium" meta="tour 21 · 10:11" text="J’écris la file avec un anneau de 4 requêtes en vol. EditorPreview garde un chemin synchrone explicite, marqué pour la revue." hint-size="100%,70px"></dc-import>
+        <div style="padding-left: 41px"><dc-import name="ZToolCalls" hint-size="100%,130px"></dc-import></div>
+        <dc-import name="ZCheckpoint" hint-size="100%,32px"></dc-import>
+        <dc-import name="ZMessage" role="manager" author="Manager" detail="GPT-6 Luna" meta="10:14 · via les outils Zyvro" text="Build de render_streaming autorisé selon la règle « build dans le worktree ». Je demanderai une relecture croisée avant ta revue." hint-size="100%,70px"></dc-import>
+        <dc-import name="ZMessage" role="agent" author="texture-streamer" detail="Sonnet 5.5 · medium" meta="tour 22" state="streaming" text="Je lance les tests streaming_io sur la cible Debug, puis je relis le chemin synchrone d’EditorPreview" hint-size="100%,70px"></dc-import>
+      </div>
+    </section>
+
+    <div style="display: flex; flex-direction: column; gap: 24px; min-width: 0">
+      <section style="display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Message</h2><span class="doc-token">ZMessage · role · intent · state · author · detail · meta · text</span></div>
+        <div class="doc-panel" style="padding: 6px 4px 14px; display: flex; flex-direction: column; gap: 12px">
+          <table class="doc-table">
+            <thead><tr><th scope="col">Prop</th><th scope="col">Valeurs</th><th scope="col">Effet</th></tr></thead>
+            <tbody>
+              <tr><td>role</td><td>agent · manager · human</td><td>La marque change ; ton message est encadré, ceux des agents ne le sont pas.</td></tr>
+              <tr><td>intent</td><td>message · steer</td><td>« Orientation » : envoyé pendant un tour, bordure bleue.</td></tr>
+              <tr><td>state</td><td>done · streaming · interrupted</td><td>Curseur cyan et « écrit… » ; note orange si tu as coupé le tour.</td></tr>
+              <tr><td>detail · meta</td><td>texte</td><td>Modèle à côté du nom ; tour et heure à droite, en chiffres tabulaires.</td></tr>
+            </tbody>
+          </table>
+          <div style="padding: 0 12px"><dc-import name="ZMessage" role="agent" author="shader-cache" detail="Sonnet 5.5 · medium" meta="tour 14 · 09:51" state="interrupted" text="Je relis les 41 fichiers de journaux pour retrouver la première compilation lente…" hint-size="100%,96px"></dc-import></div>
+          <p class="doc-caption" style="padding: 0 12px">Deux colonnes fixes pour tout le fil : la marque à 13 px du bord, le texte à 41 px, cadre ou pas. Appels d’outils et sous-agents s’alignent sur la colonne du texte.</p>
+        </div>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: 10px">
+        <h2 class="doc-h2">Diff avec commentaire renvoyé</h2>
+        <dc-import name="ZDiff" hint-size="100%,260px"></dc-import>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: 10px">
+        <h2 class="doc-h2">Diagnostics regroupés</h2>
+        <div class="ui-card" style="overflow: hidden">
+          <dc-import name="ZDiagnostic" hint-size="100%,36px"></dc-import>
+          <dc-import name="ZDiagnostic" source="lien" code="LNK2019" text="symbole externe non résolu AssetCooker::BakeMips dans cook_main.obj" where="cook_main.obj" count="3" hint-size="100%,36px"></dc-import>
+          <dc-import name="ZDiagnostic" source="rustc" code="E0502" text="impossible d’emprunter entries en mutable : déjà emprunté en lecture" where="pak/src/lib.rs:212" count="1" hint-size="100%,36px"></dc-import>
+          <dc-import name="ZDiagnostic" severity="avertissement" source="MSVC" code="C4267" text="conversion de size_t en uint32_t, perte possible de données" where="io_queue.cpp:77" count="1" hint-size="100%,36px"></dc-import>
+        </div>
+        <p class="doc-caption">Les cascades de templates MSVC et les erreurs rustc sont regroupées par code et par fichier ; le journal complet reste sur disque, jamais dans le contexte d’un agent.</p>
+      </section>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1300}}'>
+class Component extends DCLogic {
+  renderVals() { return { no: false }; }
+}
+</script>
+</body>
+</html>

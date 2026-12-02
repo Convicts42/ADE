@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZBanner</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="ui ui-banner {{cls}}" role="{{role}}" style="width: 100%">
+  <span class="ui-banner__icon"><dc-import name="ZIcon" icon="{{icon}}" size="16" hint-size="16px,16px"></dc-import></span>
+  <span style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0">
+    <span class="t-sm t-semibold" style="line-height: 1.35">{{text}}</span>
+    <sc-if value="{{hasDetail}}" hint-placeholder-val="{{ false }}"><span class="t-xs t-secondary" style="line-height: 1.4">{{detail}}</span></sc-if>
+  </span>
+  <span style="display: flex; align-items: center; gap: 2px; flex: none">
+    <sc-if value="{{hasAction}}" hint-placeholder-val="{{ true }}"><dc-import name="ZButton" label="{{action}}" variant="secondary" size="sm" kbd="{{actionKey}}" hint-size="120px,24px"></dc-import></sc-if>
+    <sc-if value="{{dismissible}}" hint-placeholder-val="{{ false }}"><dc-import name="ZButton" label="Masquer ce bandeau" variant="ghost" size="sm" icon="close" icon-only="{{yes}}" hint-size="24px,24px"></dc-import></sc-if>
+  </span>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"tone":{"editor":"enum","options":["info","attention","drift","danger"],"default":"drift"},"text":{"editor":"text","default":"Le contexte de shader-cache a gonflé de 38 % en 20 minutes"},"detail":{"editor":"text","default":"Il relit les journaux de build complets à chaque tour."},"action":{"editor":"text","default":"Résumer les sorties"},"actionKey":{"editor":"text","default":""},"dismissible":{"editor":"boolean","default":true},"$preview":{"width":720,"height":72}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const T = { info: ['info', 'status'], attention: ['inbox', 'status'], drift: ['alert', 'status'], danger: ['alert', 'alert'] };
+    const tone = T[p.tone ?? 'drift'] ? (p.tone ?? 'drift') : 'drift';
+    const detail = p.detail ?? 'Il relit les journaux de build complets à chaque tour.';
+    const action = p.action ?? 'Résumer les sorties';
+    return {
+      yes: true, cls: 'ui-banner--' + tone, icon: T[tone][0], role: T[tone][1],
+      text: p.text ?? 'Le contexte de shader-cache a gonflé de 38 % en 20 minutes',
+      detail, hasDetail: !!detail, action, hasAction: !!action, actionKey: p.actionKey ?? '',
+      dismissible: !!(p.dismissible ?? true)
+    };
+  }
+}
+</script>
+</body>
+</html>

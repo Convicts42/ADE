@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Sélection</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 900px; padding: 56px 72px; display: flex; flex-direction: column; gap: 28px; overflow: hidden">
+  <header style="display: flex; flex-direction: column; gap: 10px">
+    <span class="doc-eyebrow">Composants de base · 3</span>
+    <h1 class="doc-h1">Sélection</h1>
+    <p class="doc-lead">Quatre contrôles, quatre usages. L’interrupteur agit tout de suite ; la case se valide avec le reste ; les segments changent la vue ; les onglets changent de section.</p>
+  </header>
+
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px">
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Interrupteur</h2><span class="doc-token">ZSwitch · label · description · on · disabled · onChange</span></div>
+      <div class="doc-stage" style="padding: 20px; display: flex; flex-direction: column; gap: 16px">
+        <dc-import name="ZSwitch" label="Ne pas déranger" description="Seules les décisions bloquantes te notifient." on="{{yes}}" hint-size="100%,36px"></dc-import>
+        <dc-import name="ZSwitch" label="Le manager autorise seul le build dans le worktree" description="Annulable depuis l’historique de Needs you." on="{{no}}" hint-size="100%,36px"></dc-import>
+        <dc-import name="ZSwitch" label="Fusion automatique dans main" description="Désactivé par la politique du projet." on="{{no}}" disabled="{{yes}}" hint-size="100%,36px"></dc-import>
+      </div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Case et choix</h2><span class="doc-token">input natif · ui-check · ui-choice</span></div>
+      <div class="doc-stage" style="padding: 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px">
+        <fieldset style="border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px">
+          <legend class="t-label" style="margin-bottom: 8px">Critères d’acceptation</legend>
+          <label class="ui-choice"><input type="checkbox" class="ui-check" checked="">Lectures non bloquantes</label>
+          <label class="ui-choice"><input type="checkbox" class="ui-check" checked="">Au plus 4 requêtes en vol</label>
+          <label class="ui-choice"><input type="checkbox" class="ui-check">Tests streaming_io verts</label>
+          <label class="ui-choice" style="opacity: .5"><input type="checkbox" class="ui-check" disabled="">Vérifié par le reviewer</label>
+        </fieldset>
+        <fieldset style="border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px">
+          <legend class="t-label" style="margin-bottom: 8px">Longueur des rapports</legend>
+          <label class="ui-choice"><input type="radio" name="len" class="ui-check">Court, 80 mots</label>
+          <label class="ui-choice"><input type="radio" name="len" class="ui-check" checked="">Moyen, 150 mots</label>
+          <label class="ui-choice"><input type="radio" name="len" class="ui-check">Long, 400 mots</label>
+        </fieldset>
+      </div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Segments</h2><span class="doc-token">ZSegmented · items · value · onChange</span></div>
+      <div class="doc-stage" style="padding: 20px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; align-items: center; gap: 14px"><dc-import name="ZSegmented" items="Clean|CLI" value="0" label="Vue de la session" hint-size="110px,28px"></dc-import><span class="doc-caption">même session, deux vues</span></div>
+        <div style="display: flex; align-items: center; gap: 14px"><dc-import name="ZSegmented" items="Équipe|Mes agents" value="0" label="Portée" hint-size="170px,28px"></dc-import><span class="doc-caption">filtre d’une liste</span></div>
+        <div style="display: flex; align-items: center; gap: 14px"><dc-import name="ZSegmented" items="Semaine|Mois|Trimestre" value="1" label="Période" hint-size="230px,28px"></dc-import><span class="doc-caption">période d’un rapport</span></div>
+      </div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Onglets</h2><span class="doc-token">ZTabs · items · value · onChange</span></div>
+      <div class="doc-stage" style="padding: 20px; display: flex; flex-direction: column; gap: 18px">
+        <dc-import name="ZTabs" items="En attente:3!|Historique|Autorisations actives:2" value="0" label="Needs you" hint-size="100%,36px"></dc-import>
+        <dc-import name="ZTabs" items="Brief|Historique|Sessions:1|Diff" value="0" label="Détail de la tâche" hint-size="100%,36px"></dc-import>
+        <p class="doc-caption">Syntaxe des items : « Libellé:compte » ; un « ! » final rend le compte ambre parce qu’il attend quelqu’un.</p>
+      </div>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return { yes: true, no: false }; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZField</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="ui ui-field" style="width: 100%">
+  <sc-if value="{{hasLabel}}" hint-placeholder-val="{{ true }}"><label class="ui-field__label" for="{{id}}">{{label}}</label></sc-if>
+  <sc-if value="{{multiline}}" hint-placeholder-val="{{ false }}">
+    <textarea id="{{id}}" class="ui-input {{inputCls}}" rows="{{rows}}" placeholder="{{placeholder}}" aria-label="{{aria}}" aria-invalid="{{invalid}}" aria-describedby="{{describedBy}}" disabled="{{disabled}}" value="{{value}}" onChange="{{change}}"></textarea>
+  </sc-if>
+  <sc-if value="{{single}}" hint-placeholder-val="{{ true }}">
+    <div class="ui-input-wrap {{wrapCls}}">
+      <input id="{{id}}" class="ui-input {{inputCls}}" placeholder="{{placeholder}}" aria-label="{{aria}}" aria-invalid="{{invalid}}" aria-describedby="{{describedBy}}" aria-keyshortcuts="{{shortcut}}" disabled="{{disabled}}" value="{{value}}" onChange="{{change}}">
+      <sc-if value="{{hasIcon}}" hint-placeholder-val="{{ false }}"><span class="ui-input-wrap__icon"><dc-import name="ZIcon" icon="{{icon}}" size="14" hint-size="14px,14px"></dc-import></span></sc-if>
+      <sc-if value="{{hasKbd}}" hint-placeholder-val="{{ false }}"><span class="ui-input-wrap__keys ui-kbd-group" aria-hidden="true"><sc-for list="{{keys}}" as="k" hint-placeholder-count="2"><kbd class="ui-kbd">{{k.k}}</kbd></sc-for></span></sc-if>
+    </div>
+  </sc-if>
+  <sc-if value="{{hasError}}" hint-placeholder-val="{{ false }}">
+    <span id="{{errId}}" class="ui-field__error"><svg class="ui-icon ui-icon--xs" viewBox="0 0 16 16" focusable="false" aria-hidden="true"><path d="M8 2.5l6 10.5H2zM8 6.5v3M8 11.6v.1"></path></svg>{{error}}</span>
+  </sc-if>
+  <sc-if value="{{hasHelp}}" hint-placeholder-val="{{ true }}"><span id="{{helpId}}" class="ui-field__help">{{help}}</span></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"label":{"editor":"text","default":"Budget de la tâche"},"value":{"editor":"text","default":"800 k jetons"},"placeholder":{"editor":"text","default":""},"help":{"editor":"text","default":"Au-delà, une décision te revient."},"error":{"editor":"text","default":""},"state":{"editor":"enum","options":["default","hover","focus","invalid","disabled"],"default":"default"},"size":{"editor":"enum","options":["sm","md"],"default":"md"},"icon":{"editor":"text","default":""},"kbd":{"editor":"text","default":""},"multiline":{"editor":"boolean","default":false},"rows":{"editor":"int","default":3,"min":2,"max":8},"mono":{"editor":"boolean","default":false},"$preview":{"width":320,"height":96}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const st = this.state || {};
+    if (!this._uid) this._uid = 'zf-' + Math.random().toString(36).slice(2, 8);
+    const id = this._uid;
+    const state = p.state ?? 'default';
+    const label = p.label ?? '';
+    const error = p.error ?? '';
+    const help = p.help ?? '';
+    const icon = p.icon ?? '';
+    const kbd = String(p.kbd ?? '').trim();
+    const keys = kbd ? kbd.split(/\s+/) : [];
+    const multiline = !!(p.multiline ?? false);
+    const size = p.size ?? 'md';
+    const invalid = state === 'invalid' || !!error;
+    const hasHelp = !!help && !error;
+    const stateCls = { hover: 'is-hover', focus: 'is-focus', disabled: 'is-disabled' }[state] || '';
+    return {
+      id, label, hasLabel: !!label, aria: label ? null : (p.placeholder || null),
+      value: st.v !== undefined ? st.v : (p.value ?? ''),
+      change: (e) => this.setState({ v: e.target.value }),
+      placeholder: p.placeholder ?? '',
+      help, hasHelp, helpId: id + '-aide',
+      error, hasError: !!error, errId: id + '-err',
+      describedBy: error ? id + '-err' : (hasHelp ? id + '-aide' : null),
+      invalid, disabled: state === 'disabled',
+      inputCls: [stateCls, invalid ? 'is-invalid' : '', size === 'sm' ? 'ui-input--sm' : '', (p.mono ?? false) ? 'ui-input--mono' : ''].filter(Boolean).join(' '),
+      wrapCls: [icon ? 'ui-input-wrap--icon' : '', keys.length ? 'ui-input-wrap--keys' : '', size === 'sm' ? 'ui-input-wrap--sm' : ''].filter(Boolean).join(' '),
+      multiline, single: !multiline, rows: Number(p.rows ?? 3),
+      icon, hasIcon: !!icon,
+      hasKbd: keys.length > 0, keys: keys.map((k) => ({ k })),
+      shortcut: keys.length > 1 && keys[0] === 'Ctrl' ? 'Control+' + keys.slice(1).join('+') : (keys.length === 1 ? keys[0] : null)
+    };
+  }
+}
+</script>
+</body>
+</html>

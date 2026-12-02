@@ -1,6 +1,6 @@
 //! Les écrans, assemblés à partir des composants du design system et
-//! alimentés par le moteur. Chacun suit la même mise en page « Atelier » :
-//! un sur-titre en petites capitales (le projet), un titre en serif, un
+//! alimentés par le moteur. Chacun suit la même mise en page :
+//! un sur-titre en petites capitales (le projet), un titre (`t-heading`), un
 //! résumé d'une ligne et ses actions à droite ; puis des sections titrées en
 //! petites capitales, des cartes douces sans bordures et beaucoup d'air.
 
@@ -75,7 +75,7 @@ impl Workspace {
     }
 }
 
-/// L'en-tête d'un écran : le projet en sur-titre, le titre en serif, ce qu'il
+/// L'en-tête d'un écran : le projet en sur-titre, le titre (`t-heading`), ce qu'il
 /// montre en une ligne, les actions à droite.
 fn screen_header(project: &str, dest: Destination, summary: String, actions: Vec<AnyElement>) -> impl IntoElement {
     div()
@@ -90,7 +90,7 @@ fn screen_header(project: &str, dest: Destination, summary: String, actions: Vec
                 .flex_1()
                 .min_w(u(320.))
                 .child(ui::label(project))
-                .child(ui::serif(dest.label(), text::DISPLAY).mt(u(sp::S4)))
+                .child(ui::display(dest.label(), text::DISPLAY).mt(u(sp::S4)))
                 .child(div().mt(u(sp::S5)).text_size(u(text::SM)).line_height(relative(leading::NORMAL)).text_color(theme::text_tertiary()).child(summary)),
         )
         .when(!actions.is_empty(), |d| d.child(div().flex().flex_none().items_center().gap(u(sp::S4)).pb(u(sp::S1)).children(actions)))
@@ -113,12 +113,12 @@ pub(crate) fn eyebrow(title: &str, tone: Option<Tone>, aside: Option<SharedStrin
         .when_some(aside, |d, a| d.child(div().min_w_0().truncate().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(a)))
 }
 
-/// Une section : son titre en petites capitales, puis son contenu.
+/// Une section : son titre en capitales, puis son contenu.
 pub(crate) fn section(title: &str, tone: Option<Tone>, aside: Option<SharedString>, body: impl IntoElement) -> Div {
     div().flex().flex_col().gap(u(sp::S5)).child(eyebrow(title, tone, aside)).child(body)
 }
 
-/// Un grand chiffre en serif, son libellé dessous et un détail discret.
+/// Un chiffre clé (ZKpi : 28 px, demi-gras), son libellé dessous et un détail discret.
 pub(crate) fn big_figure(value: impl Into<SharedString>, label_text: impl Into<SharedString>, detail: Option<SharedString>) -> Div {
     div()
         .flex()
@@ -126,7 +126,7 @@ pub(crate) fn big_figure(value: impl Into<SharedString>, label_text: impl Into<S
         .flex_1()
         .min_w(u(FIGURE_MIN_W))
         .gap(u(sp::S2))
-        .child(ui::serif(value, text::DISPLAY).whitespace_nowrap())
+        .child(ui::display(value, text::XL).font_features(theme::tabular()).whitespace_nowrap())
         .child(div().mt(u(sp::S2)).text_size(u(text::SM)).text_color(theme::text_secondary()).child(label_text.into()))
         .when_some(detail, |d, t| d.child(div().text_size(u(text::XS)).line_height(relative(leading::NORMAL)).text_color(theme::text_tertiary()).child(t)))
 }
@@ -163,7 +163,7 @@ pub(crate) fn provider_ink(p: Provider) -> Rgba {
     }
 }
 
-/// Une jauge Atelier : un rail doux, un remplissage arrondi, le repère du seuil.
+/// Une jauge (ZMeter) : un rail doux, un remplissage arrondi, le repère du seuil.
 pub(crate) fn gauge(percent: u8, fill: Rgba, threshold: f32) -> Div {
     div()
         .relative()
@@ -290,7 +290,7 @@ pub(crate) fn quiet(icon_name: zyvro_core::IconName, t: impl Into<SharedString>)
 /// Largeur d'une phrase d'état vide : deux ou trois lignes, centrées.
 const EMPTY_TEXT_W: f32 = 460.;
 
-/// L'état vide d'un écran entier : une tuile, un titre en serif, ce qui viendra.
+/// L'état vide d'un écran entier (ZEmpty) : une tuile, un titre, ce qui viendra.
 pub(crate) fn empty_page(icon_name: zyvro_core::IconName, title: &str, body: &str) -> Div {
     div()
         .flex()
@@ -299,10 +299,12 @@ pub(crate) fn empty_page(icon_name: zyvro_core::IconName, title: &str, body: &st
         .gap(u(sp::S5))
         .px(u(sp::S11))
         .py(u(sp::S12))
-        .rounded(u(radius::XL))
-        .bg(theme::bg_panel())
-        .child(ui::tile(icon_name, size::CONTROL_LG, 20., None))
-        .child(ui::serif(title.to_owned(), text::XL).mt(u(sp::S3)).text_center())
+        .rounded(u(radius::LG))
+        .border_1()
+        .border_dashed()
+        .border_color(theme::border_default())
+        .child(ui::tile(icon_name, 40., 20., None))
+        .child(ui::display(title.to_owned(), text::MD).mt(u(sp::S3)).text_center())
         .child(div().max_w(u(EMPTY_TEXT_W)).text_size(u(text::BASE)).line_height(relative(leading::RELAXED)).text_color(theme::text_tertiary()).text_center().child(body.to_owned()))
 }
 

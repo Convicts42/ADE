@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZDecisionRow</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="ui ui-row {{rowCls}}" style="min-height: 56px; gap: 12px; padding: 8px 12px; width: 100%">
+  <span class="ui-tile {{tileCls}}"><dc-import name="ZIcon" icon="{{icon}}" size="14" hint-size="14px,14px"></dc-import></span>
+  <span style="display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0">
+    <span class="t-sm t-semibold t-ell">{{title}}</span>
+    <span class="t-xs t-secondary t-ell"><span class="{{toneCls}}">{{kindLabel}}</span> · {{meta}}</span>
+  </span>
+  <span class="t-xs t-tertiary t-num" style="flex: none">{{age}}</span>
+  <span style="display: flex; align-items: center; gap: 4px; flex: none">
+    <dc-import name="ZButton" label="{{primary}}" variant="primary" size="sm" kbd="{{keyHint}}" href="{{href}}" on-press="{{decide}}" hint-size="140px,24px"></dc-import>
+    <dc-import name="ZButton" label="Détails" variant="ghost" size="sm" kbd="" on-press="{{details}}" hint-size="64px,24px"></dc-import>
+  </span>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"kind":{"editor":"enum","options":["perm-shell","perm-edit","perm-web","question","review","merge","budget","fail","quota"],"default":"perm-shell"},"title":{"editor":"text","default":"jobsys-leaks veut recompiler job_system"},"meta":{"editor":"text","default":"risque faible, n’écrit que dans build/"},"age":{"editor":"text","default":"2 min"},"primary":{"editor":"text","default":"Autoriser une fois"},"keyHint":{"editor":"text","default":"A"},"href":{"editor":"text","default":""},"highlight":{"editor":"boolean","default":false},"onDecide":{"editor":null},"onDetails":{"editor":null},"$preview":{"width":880,"height":72}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const K = {
+      'perm-shell': ['Permission · Shell', 'attention', 'shell'], 'perm-edit': ['Permission · Édition', 'attention', 'edit'], 'perm-web': ['Permission · Web', 'attention', 'web'],
+      question: ['Question', 'attention', 'question'], review: ['Revue', 'review', 'eye'], merge: ['Fusion', 'review', 'merge'],
+      budget: ['Budget dépassé', 'drift', 'coins'], fail: ['Échec répété', 'danger', 'alert'], quota: ['Usage Claude', 'attention', 'gauge']
+    };
+    const k = K[p.kind] || K['perm-shell'];
+    const hl = !!(p.highlight ?? false);
+    return {
+      kindLabel: k[0], icon: k[2], tileCls: 'ui-tile--' + k[1], toneCls: 'tx-' + k[1],
+      title: p.title ?? 'jobsys-leaks veut recompiler job_system',
+      meta: p.meta ?? 'risque faible, n’écrit que dans build/',
+      age: p.age ?? '2 min', primary: p.primary ?? 'Autoriser une fois', keyHint: p.keyHint ?? 'A', href: p.href ?? '',
+      rowCls: hl ? 'is-attention' : '',
+      decide: () => { if (typeof p.onDecide === 'function') p.onDecide(); },
+      details: () => { if (typeof p.onDetails === 'function') p.onDetails(); }
+    };
+  }
+}
+</script>
+</body>
+</html>

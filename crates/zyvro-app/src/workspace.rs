@@ -1484,6 +1484,8 @@ impl Workspace {
                             None => d.w(relative(0.52)).min_w(u(480.)),
                         })
                         .bg(theme::bg_panel())
+                        .border_l_1()
+                        .border_color(theme::border_subtle())
                         // La revue défile elle-même (en-tête et décision épinglés) :
                         // le panneau ne lui donne qu'une hauteur définie.
                         .child(div().id("review-panel").flex_1().min_h_0().min_w_0().child(self.render_review(true, window, cx)))
@@ -1508,6 +1510,8 @@ impl Workspace {
                         .flex_none()
                         .h_full()
                         .bg(theme::bg_panel())
+                            .border_l_1()
+                            .border_color(theme::border_subtle())
                         .child(self.render_progress(id, cx))
                         .child(edge_handle("progress-resize", Edge::Progress, resizing).left_0()),
                 )

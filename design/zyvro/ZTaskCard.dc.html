@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZTaskCard</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<article class="ui ui-card ui-card--interactive {{cls}}" style="position: relative; padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; width: 100%">
+  <div style="display: flex; align-items: center; gap: 6px; min-width: 0; height: 18px">
+    <span class="t-mono t-tertiary" style="font-size: var(--text-xs); flex: none">{{id}}</span>
+    <sc-if value="{{hasFlag}}" hint-placeholder-val="{{ false }}"><dc-import name="ZPill" state="{{flagState}}" label="{{flag}}" size="sm" hint-size="100px,18px"></dc-import></sc-if>
+    <span class="ui-tag ui-tag--sm" style="margin-left: auto" title="Voie de facturation">{{lane}}</span>
+  </div>
+  <div style="display: flex; flex-direction: column; gap: 2px">
+    <h3 class="t-md t-medium" style="line-height: 1.35"><button type="button" class="ui-stretch" onClick="{{open}}" aria-current="{{current}}">{{title}}</button></h3>
+    <span class="t-xs t-tertiary">{{role}}</span>
+  </div>
+  <dc-import name="ZMeter" label="Budget" value="{{budget}}" pct="{{pct}}" note="" size="md" compact="{{yes}}" hint-size="100%,26px"></dc-import>
+  <footer style="display: flex; align-items: center; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border-subtle); min-width: 0">
+    <dc-import name="ZMark" kind="{{harness}}" size="xs" hint-size="16px,16px"></dc-import>
+    <span class="t-xs t-secondary t-ell" style="flex: 1">{{agent}}</span>
+    <dc-import name="ZGates" states="{{gates}}" size="sm" hint-size="100px,14px"></dc-import>
+  </footer>
+</article>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"task":{"editor":null},"onOpen":{"editor":null},"$preview":{"width":260,"height":220}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const t = p.task ?? { id: 'T-142', title: 'File d’E/S asynchrone', role: 'implementer · Sonnet 5.5', lane: 'Ultra', budget: '310 k / 800 k', pct: 39, harness: 'claude-code', agent: 'texture-streamer', gates: 'r-----', selected: true };
+    const F = { waiting: 'ui-card--attention', blocked: 'ui-card--attention', failed: 'ui-card--danger', interrupted: 'ui-card--drift' };
+    return {
+      yes: true, id: t.id, title: t.title, role: t.role || '', lane: t.lane || '', budget: t.budget || '', pct: t.pct || 0,
+      harness: t.harness || 'claude-code', agent: t.agent || '', gates: t.gates || '------',
+      hasFlag: !!t.flagState, flagState: t.flagState || '', flag: t.flag || '',
+      cls: t.selected ? 'ui-card--selected' : (F[t.flagState] || ''),
+      current: t.selected ? 'true' : null,
+      open: () => { if (typeof p.onOpen === 'function') p.onOpen(t.id); }
+    };
+  }
+}
+</script>
+</body>
+</html>

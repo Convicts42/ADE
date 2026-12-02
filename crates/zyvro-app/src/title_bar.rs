@@ -1,6 +1,6 @@
-//! ZTitleBar : sans cadre ni menus d'OS. La tuile cuivre « Z » (menu de
-//! l'app), les onglets de projets, la recherche au centre, la cloche, le
-//! profil et les contrôles de fenêtre.
+//! ZTitleBar (ZDS, `.ui-tbm`) : sans cadre ni menus d'OS. Le logo ouvre le
+//! menu de l'app, les projets tiennent dans une piste, la recherche est au
+//! centre, puis la cloche, le profil et les contrôles de fenêtre.
 //!
 //! Le fond est une zone de déplacement native (double-clic pour agrandir,
 //! accrochage Windows) ; les boutons de fenêtre sont des zones natives aussi,
@@ -23,14 +23,15 @@ pub(crate) const TITLE_BAR_H: f32 = 44.0;
 
 /// Largeur maximale d'un onglet de projet : au-delà, le nom se coupe.
 const TAB_MAX_W: f32 = 200.0;
-/// Hauteur d'un onglet, du « + », du champ de recherche (maquette : 30 px).
-const TAB_H: f32 = 30.0;
-/// Le champ de recherche, au centre (maquette : 420 px).
-const SEARCH_W: f32 = 420.0;
-/// Le badge d'un onglet (maquette : 18 px).
-const TAB_BADGE: f32 = 18.0;
-/// Un bouton de fenêtre : toute la hauteur de la barre, 46 px de large (comme Windows).
-const WIN_BUTTON_W: f32 = 46.0;
+/// Hauteur d'un onglet de la piste (ZDS : 26 px ; la piste en fait 32).
+const TAB_H: f32 = 26.0;
+/// Le champ de recherche, au centre (ZDS : 240 à 480 px, 32 de haut).
+const SEARCH_W: f32 = 480.0;
+const SEARCH_H: f32 = 32.0;
+/// Le badge d'un onglet (ZDS : 16 px).
+const TAB_BADGE: f32 = 16.0;
+/// Un bouton de fenêtre : discret, 28 px (ZDS `.ui-tbm-win`).
+const WIN_BUTTON_W: f32 = 28.0;
 
 /// Les touches des neuf premiers onglets (Ctrl 9 : le dernier).
 const TAB_KEYS: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
@@ -71,24 +72,26 @@ impl Workspace {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(u(sp::S4))
+                    .gap(u(7.))
                     .max_w(u(TAB_MAX_W))
                     .h(u(TAB_H))
-                    .pl(u(sp::S6))
-                    .pr(u(if closable { sp::S2 } else { sp::S6 }))
+                    .pl(u(sp::S5))
+                    .pr(u(if closable { sp::S2 } else { sp::S5 }))
                     .rounded(u(radius::MD))
-                    .text_size(u(text::SM))
+                    .border_1()
+                    .border_color(theme::transparent())
+                    .text_size(u(text::CONTROL))
                     .font_weight(FontWeight::MEDIUM)
                     .line_height(relative(1.))
                     .cursor_pointer()
                     .group(group.clone())
                     .map(|d| {
                         if on {
-                            d.bg(theme::bg_app()).text_color(theme::text_primary()).shadow(theme::shadow(1))
+                            d.bg(theme::bg_hover()).border_color(theme::border_default()).text_color(theme::text_primary()).shadow(theme::shadow(1))
                         } else {
-                            d.text_color(theme::text_tertiary())
+                            d.text_color(theme::text_secondary())
                                 .when(menu_tab == Some(i), |d| d.bg(theme::bg_hover()))
-                                .hover(|s| s.bg(theme::bg_hover()).text_color(theme::text_secondary()))
+                                .hover(|s| s.text_color(theme::text_primary()))
                         }
                     })
                     .active(|s| s.bg(theme::bg_active()))
@@ -162,8 +165,10 @@ impl Workspace {
             .items_center()
             .gap(u(sp::S7))
             .h(u(TITLE_BAR_H))
-            .pl(u(sp::S6))
+            .px(u(sp::S4))
             .bg(theme::bg_chrome())
+            .border_b_1()
+            .border_color(theme::border_subtle())
             // Début : la tuile Z (menu de l'app), les onglets, ouvrir un projet.
             .child(
                 div()
@@ -177,11 +182,24 @@ impl Workspace {
                         div()
                             .flex()
                             .min_w_0()
-                            .overflow_hidden()
+                            .items_center()
+                        .gap(u(sp::S3))
+                        .ml(u(sp::S3))
+                        .child(
+                            // La piste : les projets côte à côte dans un creux bordé.
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .overflow_hidden()
                             .items_center()
                             .gap(u(sp::S1))
-                            .ml(u(14.))
-                            .children(projects)
+                            .p(u(sp::S1))
+                                .rounded(u(radius::LG))
+                                .bg(theme::bg_panel())
+                                .border_1()
+                                .border_color(theme::border_subtle())
+                            .children(projects),
+                        )
                             .child(
                                 div()
                                     .id("open-project")
@@ -190,7 +208,7 @@ impl Workspace {
                                     .flex_none()
                                     .items_center()
                                     .justify_center()
-                                    .size(u(TAB_H))
+                                    .size(u(size::CONTROL))
                                     .rounded(u(radius::MD))
                                     .cursor_pointer()
                                     .group(ui::HOVER)
@@ -212,24 +230,27 @@ impl Workspace {
                     .items_center()
                     .gap(u(sp::S5))
                     .w(u(SEARCH_W))
-                    .min_w(u(220.))
-                    .h(u(TAB_H))
+                    .min_w(u(240.))
+                    .h(u(SEARCH_H))
                     .pl(u(sp::S6))
                     .pr(u(sp::S3))
-                    .rounded(u(radius::MD))
-                    .bg(theme::bg_app())
+                    .gap(u(sp::S4))
+                    .rounded(u(radius::LG))
+                    .bg(theme::bg_panel())
+                    .border_1()
+                    .border_color(theme::border_subtle())
                     .text_color(theme::text_tertiary())
-                    .text_size(u(text::SM))
+                    .text_size(u(text::CONTROL))
                     .line_height(relative(1.))
                     .cursor_pointer()
                     .group(ui::HOVER)
-                    .hover(|s| s.bg(theme::bg_raised()).text_color(theme::text_secondary()))
+                    .hover(|s| s.bg(theme::bg_raised()).border_color(theme::border_default()).text_color(theme::text_secondary()))
                     .active(|s| s.bg(theme::bg_hover()))
                     .tooltip(ui::tooltip_keys("Rechercher une intention, une commande", &["Ctrl", "K"]))
                     .on_click(cx.listener(|this, _, w, cx| this.run(Action::TogglePalette, w, cx)))
-                    .child(ui::icon_hover(IconName::Search, 16., theme::text_tertiary(), theme::text_secondary()))
+                    .child(ui::icon_hover(IconName::Search, 14., theme::text_tertiary(), theme::text_secondary()))
                     .child(div().flex_1().min_w_0().truncate().child("Rechercher une intention, une commande…"))
-                    .child(ui::kbd("Ctrl K")),
+                    .child(ui::kbd_group(&["Ctrl", "K"])),
             )
             // Fin : la cloche, le profil, les contrôles de fenêtre.
             .child(
@@ -241,6 +262,7 @@ impl Workspace {
                     .h_full()
                     .items_center()
                     .justify_end()
+                    .gap(u(sp::S2))
                     .child(
                         div()
                             .id("bell")
@@ -250,7 +272,7 @@ impl Workspace {
                             .flex_none()
                             .items_center()
                             .justify_center()
-                            .size(u(32.))
+                            .size(u(size::CONTROL))
                             .rounded(u(radius::MD))
                             .cursor_pointer()
                             .group(ui::HOVER)
@@ -259,14 +281,14 @@ impl Workspace {
                             .active(|s| s.bg(theme::bg_active()))
                             .tooltip(ui::tooltip_keys(bell_hint, &["Ctrl", "J"]))
                             .on_click(cx.listener(|this, _, w, cx| this.toggle_bell(w, cx)))
-                            .child(ui::icon_hover(bell_icon, 18., theme::text_secondary(), theme::text_primary()))
-                            // Le point safran : quelque chose t'attend.
+                            .child(ui::icon_hover(bell_icon, 16., theme::text_secondary(), theme::text_primary()))
+                            // Le point ambre : quelque chose t'attend.
                             .when(waiting_all > 0 && !self.dnd, |d| {
                                 d.child(
                                     div()
                                         .absolute()
-                                        .top(u(6.))
-                                        .right(u(7.))
+                                        .top(u(4.))
+                                        .right(u(5.))
                                         .size(u(9.))
                                         .rounded_full()
                                         .border(u(2.))
@@ -281,10 +303,9 @@ impl Workspace {
                             .id("profile")
                             .occlude()
                             .flex()
-                            .ml(u(sp::S3))
-                            .mr(u(sp::S5))
+                            .mx(u(sp::S3))
                             .tooltip(ui::tooltip(format!("Connecté en tant que {}", self.snapshot.me.name)))
-                            .child(ui::avatar(&self.snapshot.me.initials, 28.).text_size(u(text::XS)).text_color(theme::identity_human_fg())),
+                            .child(ui::avatar(&self.snapshot.me.initials, 24.).text_color(theme::identity_human_fg())),
                     )
                     .child(window_button("win-min", WindowControlArea::Min, WindowGlyph::Minimize, "Réduire"))
                     .child(window_button(
@@ -298,7 +319,7 @@ impl Workspace {
     }
 }
 
-/// La tuile cuivre « Z » : la marque de Zyvro, et la porte de son menu.
+/// Le logo et son chevron (`.ui-tbm-app`) : la porte du menu de l'app.
 fn logo_tile(open: bool, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
     div()
         .id("app-menu-button")
@@ -306,29 +327,27 @@ fn logo_tile(open: bool, cx: &mut Context<Workspace>) -> impl IntoElement + use<
         .flex()
         .flex_none()
         .items_center()
-        .justify_center()
-        .size(u(size::CONTROL_SM))
-        .rounded(u(radius::MD))
-        .bg(theme::copper_gradient())
-        .shadow(theme::copper_glow())
-        .text_color(theme::text_on_solid())
-        .font_weight(FontWeight::BOLD)
-        .text_size(u(text::MD))
-        .line_height(relative(1.))
+        .gap(u(3.))
+        .h(u(32.))
+        .pl(u(5.))
+        .pr(u(sp::S3))
+        .rounded(u(radius::LG))
         .cursor_pointer()
-        .when(open, |d| d.bg(theme::action_primary_active()))
-        .hover(|s| s.bg(theme::copper_gradient_hover()))
-        .active(|s| s.bg(theme::action_primary_active()))
+        .group(ui::HOVER)
+        .when(open, |d| d.bg(theme::bg_hover()))
+        .hover(|s| s.bg(theme::bg_hover()))
+        .active(|s| s.bg(theme::bg_active()))
         .tooltip(ui::tooltip_keys("Menu de Zyvro", &["Alt"]))
         .on_click(cx.listener(|this, _, w, cx| this.run(Action::ToggleAppMenu, w, cx)))
-        .child("Z")
+        .child(ui::logo(22.))
+        .child(ui::icon_hover(IconName::ChevronDown, 12., theme::text_tertiary(), theme::text_secondary()))
 }
 
 /// Bouton de fenêtre : zone native (Windows gère le clic et l'accrochage),
-/// toute la hauteur de la barre. Fermer prend la teinte du danger au survol.
+/// discret (28 px). Fermer prend la teinte du danger au survol.
 fn window_button(id: &'static str, area: WindowControlArea, glyph: WindowGlyph, hint: &'static str) -> impl IntoElement {
     let close = glyph == WindowGlyph::Close;
-    let hover_color = if close { theme::text_on_solid() } else { theme::text_primary() };
+    let hover_color = if close { Tone::Danger.text() } else { theme::text_primary() };
     div()
         .id(id)
         .window_control_area(area)
@@ -337,12 +356,12 @@ fn window_button(id: &'static str, area: WindowControlArea, glyph: WindowGlyph, 
         .flex_none()
         .items_center()
         .justify_center()
-        .w(u(WIN_BUTTON_W))
-        .h_full()
+        .size(u(WIN_BUTTON_W))
+        .rounded(u(radius::MD))
         .group(ui::HOVER)
         .map(|d| {
             if close {
-                d.hover(|s| s.bg(Tone::Danger.solid())).active(|s| s.bg(Tone::Danger.text()))
+                d.hover(|s| s.bg(Tone::Danger.subtle())).active(|s| s.bg(Tone::Danger.border()))
             } else {
                 d.hover(|s| s.bg(theme::bg_hover())).active(|s| s.bg(theme::bg_active()))
             }

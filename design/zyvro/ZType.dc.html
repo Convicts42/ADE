@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Typographie</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 1040px; padding: 64px 72px; display: flex; flex-direction: column; gap: 36px; overflow: hidden">
+  <header style="display: flex; flex-direction: column; gap: 10px">
+    <span class="doc-eyebrow">Fondations · 2</span>
+    <h1 class="doc-h1">Typographie</h1>
+    <p class="doc-lead">Deux familles. Inter pour lire l’interface, JetBrains Mono pour tout ce qui se copie : code, chemins, identifiants, commandes.</p>
+  </header>
+
+  <section style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px">
+    <div class="doc-panel" style="padding: 24px; display: flex; gap: 24px; align-items: center">
+      <span style="font-size: 88px; font-weight: 600; letter-spacing: -.03em; line-height: 1">Aa</span>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span class="doc-h2">Inter</span>
+        <span class="doc-token">--font-sans · 400, 500, 600</span>
+        <span class="doc-body t-sm">Variantes cv11 et ss03 : a à un étage, chiffres lisibles. Chiffres tabulaires partout où une valeur bouge.</span>
+      </div>
+    </div>
+    <div class="doc-panel" style="padding: 24px; display: flex; gap: 24px; align-items: center">
+      <span style="font-family: var(--font-mono); font-size: 80px; font-weight: 500; line-height: 1">{ }</span>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span class="doc-h2" style="font-family: var(--font-mono)">JetBrains Mono</span>
+        <span class="doc-token">--font-mono · 400, 500, 600</span>
+        <span class="doc-body t-sm">Sans ligatures, pour que <span class="t-mono">!=</span> et <span class="t-mono">-&gt;</span> restent lisibles tels quels dans un diff.</span>
+      </div>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 4px">
+    <h2 class="doc-h2" style="margin-bottom: 10px">Échelle</h2>
+    <sc-for list="{{scale}}" as="s" hint-placeholder-count="9">
+      <div style="display: grid; grid-template-columns: 180px 150px minmax(0, 1fr) 260px; gap: 20px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--border-subtle)">
+        <span class="doc-token" style="color: var(--text-primary)">{{s.token}}</span>
+        <span class="doc-caption t-mono">{{s.spec}}</span>
+        <span class="t-ell" style="font-size: {{s.size}}; font-weight: {{s.weight}}; line-height: {{s.lh}}; letter-spacing: {{s.ls}}; text-transform: {{s.tt}}; font-family: {{s.family}}; color: {{s.color}}">{{s.sample}}</span>
+        <span class="doc-caption">{{s.use}}</span>
+      </div>
+    </sc-for>
+  </section>
+
+  <section style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+    <div class="doc-panel" style="padding: 16px; display: flex; flex-direction: column; gap: 6px"><span class="doc-h3">Chiffres</span><span class="t-num" style="font-size: 18px; font-weight: 600">96 k / 300 k · 1 234,56 $</span><span class="doc-caption">Espace fine insécable avant l’unité, virgule décimale.</span></div>
+    <div class="doc-panel" style="padding: 16px; display: flex; flex-direction: column; gap: 6px"><span class="doc-h3">Typographie française</span><span style="font-size: 15px">« Prête à relire » : 9 fichiers ?</span><span class="doc-caption">Espace insécable avant : ; ? ! et dans les guillemets.</span></div>
+    <div class="doc-panel" style="padding: 16px; display: flex; flex-direction: column; gap: 6px"><span class="doc-h3">Casse</span><span style="font-size: 15px">Autoriser une fois</span><span class="doc-caption">Casse de phrase partout. Majuscules seulement pour les labels de 11 px.</span></div>
+    <div class="doc-panel" style="padding: 16px; display: flex; flex-direction: column; gap: 6px"><span class="doc-h3">Troncature</span><span class="t-mono t-ell" style="max-width: 100%">render/streaming/texture_streamer_internal.cpp</span><span class="doc-caption">Points de suspension, texte complet au survol et pour les lecteurs d’écran.</span></div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1040}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const S = 'var(--font-sans)', M = 'var(--font-mono)';
+    const r = (token, spec, size, weight, lh, sample, use, o) => Object.assign({ token, spec, size, weight, lh, sample, use, ls: 'normal', tt: 'none', family: S, color: 'var(--text-primary)' }, o || {});
+    return {
+      scale: [
+        r('--text-3xl', '40 / 1,1 · 600', '40px', 600, 1.1, 'Planches de doc', 'titres de documentation uniquement', { ls: '-.025em' }),
+        r('--text-xl · t-heading', '20 / 1,25 · 600', '20px', 600, 1.25, 'Passerelle', 'titre d’écran', { ls: '-.012em' }),
+        r('--text-lg · t-title', '15 / 1,3 · 600', '15px', 600, 1.3, 'T-128 est prête à relire', 'titre de carte, de dialogue'),
+        r('--text-md', '13 / 1,45 · 400', '13px', 400, 1.45, 'Compiler le correctif avant de relancer le test.', 'texte courant, la base'),
+        r('--text-sm', '12 / 1,45 · 400', '12px', 400, 1.45, 'il y a 2 min · l’agent est à l’arrêt', 'méta, lignes denses', { color: 'var(--text-secondary)' }),
+        r('--text-xs', '11 / 1,4 · 400', '11px', 400, 1.4, 'réinitialisée jeudi à 09:00', 'notes, légendes', { color: 'var(--text-tertiary)' }),
+        r('t-label', '11 · 600 · +0,05em', '11px', 600, 1.4, 'Permission · Shell', 'catégorie, en-tête de colonne', { ls: '.05em', tt: 'uppercase', color: 'var(--text-tertiary)' }),
+        r('t-mono', '12 / 1,45 · 400', '12px', 400, 1.45, 'cmake --build build/msvc-debug --target job_system', 'commandes, chemins, identifiants', { family: M }),
+        r('--text-2xs · ui-kbd', '10,5 · 500', '10.5px', 500, 1.4, 'Ctrl ⏎', 'touches clavier', { family: M, color: 'var(--text-secondary)' })
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

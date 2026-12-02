@@ -25,10 +25,10 @@ pub(crate) const DONE_SHOWN: usize = 12;
 
 /// Le retrait de la barre (px) : le liseré de sélection se pose sur son bord.
 const PAD_X: f32 = 14.0;
-/// Le nom du projet, en serif (maquette : 30 px, entre `XL` et `LG`).
-const PROJECT_NAME: f32 = 30.0;
+/// Le nom du projet (`t-heading`).
+const PROJECT_NAME: f32 = 20.0;
 /// Hauteur du bouton « Nouvelle intention » (maquette : 38 px).
-const NEW_BUTTON_H: f32 = 38.0;
+const NEW_BUTTON_H: f32 = 34.0;
 /// Les lignes de la barre : coins un peu plus doux que `radius::MD`.
 const ROW_RADIUS: f32 = 9.0;
 
@@ -237,7 +237,9 @@ impl Workspace {
             .w(u(width))
             .h_full()
             .bg(theme::bg_panel())
-            // Le projet : son nom en serif, sa branche en chasse fixe.
+            .border_r_1()
+            .border_color(theme::border_subtle())
+            // Le projet : son nom, sa branche en chasse fixe.
             .child(
                 div()
                     .id("sidebar-project")
@@ -247,7 +249,7 @@ impl Workspace {
                     .px(u(PAD_X + sp::S4))
                     .pt(u(22.))
                     .tooltip(ui::tooltip(root))
-                    .child(ui::serif(name, PROJECT_NAME).truncate().line_height(relative(1.)))
+                    .child(ui::display(name, PROJECT_NAME).truncate().line_height(relative(1.)))
                     .when_some(branch, |d, branch| {
                         d.child(
                             div()
@@ -325,7 +327,7 @@ impl Group {
     }
 }
 
-/// Le bouton cuivre, pleine largeur, avec son raccourci.
+/// Le bouton principal bleu, pleine largeur, avec son raccourci (`--control-lg`).
 fn new_intent_button(cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
     div()
         .id("new-intent")
@@ -336,15 +338,14 @@ fn new_intent_button(cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
         .h(u(NEW_BUTTON_H))
         .pl(u(sp::S7 - 2.))
         .pr(u(sp::S4))
-        .rounded(u(ROW_RADIUS))
-        .bg(theme::copper_gradient())
-        .shadow(theme::copper_glow())
+        .rounded(u(7.))
+        .bg(theme::primary_fill())
         .text_color(theme::text_on_solid())
-        .text_size(u(text::CONTROL))
-        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(u(text::BASE))
+        .font_weight(FontWeight::MEDIUM)
         .line_height(relative(1.))
         .cursor_pointer()
-        .hover(|s| s.bg(theme::copper_gradient_hover()))
+        .hover(|s| s.bg(theme::primary_fill_hover()))
         .active(|s| s.bg(theme::action_primary_active()))
         .tooltip(ui::tooltip_keys("Dire au manager ce que tu veux obtenir", &["Ctrl", "N"]))
         .on_click(cx.listener(|this, _, w, cx| this.run(Action::NewIntent, w, cx)))
@@ -359,8 +360,8 @@ fn new_intent_button(cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
         .child(ui::kbd_in_button("Ctrl N", true))
 }
 
-/// Le gabarit d'une ligne de la barre : survol, pressé, sélection (fond en
-/// relief et liseré cuivre posé sur le bord de la barre).
+/// Le gabarit d'une ligne de la barre : survol, pressé, sélection (fond bleu
+/// discret et trait bleu posé sur le bord de la barre, comme le rail du ZDS).
 fn row_frame(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
     div()
         .id(id)
@@ -374,19 +375,19 @@ fn row_frame(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
         .rounded(u(ROW_RADIUS))
         .cursor_pointer()
         .group(ui::HOVER)
-        .when(selected, |d| d.bg(theme::bg_raised()).shadow(theme::shadow(1)).child(edge_notch()))
+        .when(selected, |d| d.bg(theme::bg_selected()).child(edge_notch()))
         .when(!selected, |d| d.hover(|s| s.bg(theme::bg_hover())))
         .active(|s| s.bg(theme::bg_active()))
 }
 
-/// Le liseré cuivre de la sélection, collé au bord gauche de la barre.
+/// Le trait de la sélection, collé au bord gauche de la barre.
 fn edge_notch() -> Div {
-    div().absolute().left(u(-PAD_X)).top(u(sp::S5)).bottom(u(sp::S5)).w(u(3.)).rounded_r(u(3.)).bg(theme::action_primary())
+    div().absolute().left(u(-PAD_X)).top(u(sp::S5)).bottom(u(sp::S5)).w(u(2.)).rounded_r(u(2.)).bg(theme::focus_ring())
 }
 
-/// En-tête d'un groupe : petites capitales (safran pour ce qui t'attend) et compteur à droite.
+/// En-tête d'un groupe : capitales (ambre pour ce qui t'attend) et compteur à droite.
 fn group_header(group: Group, count: usize) -> impl IntoElement {
-    let eyebrow = ui::label(group.title()).when(group == Group::Waiting, |d| d.text_color(Tone::Attention.solid()));
+    let eyebrow = ui::label(group.title()).when(group == Group::Waiting, |d| d.text_color(Tone::Attention.text()));
     div()
         .flex()
         .items_center()
@@ -423,7 +424,7 @@ fn intent_row(
     let tooltip = (long || row.full.trim() != row.title).then(|| row.full.clone());
     let el_id = SharedString::from(format!("intent-{id}"));
 
-    // Le repère : losange safran (t'attend), anneau ardoise (au travail), coche sauge (terminée).
+    // Le repère : losange ambre (t'attend), anneau cyan (au travail), coche verte (terminée).
     let lead = match group {
         Group::Done => ui::icon(IconName::Check, 14., Tone::Success.solid()).into_any_element(),
         _ if row.tone == Some(Tone::Running) => div().flex().items_center().justify_center().size(u(sp::S7)).child(ui::running_dot(el_id.clone(), false)).into_any_element(),

@@ -886,7 +886,7 @@ fn consumption(limits: &[zyvro_core::cost::UsageLimit], today: &Totals, week: &T
             .flex_col()
             .gap(u(sp::S2))
             .flex_none()
-            .child(ui::serif(value, text::XL).whitespace_nowrap())
+            .child(ui::display(value, text::XL).whitespace_nowrap())
             .child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).child(label.to_owned()))
             .child(
                 div()
@@ -915,7 +915,7 @@ fn consumption(limits: &[zyvro_core::cost::UsageLimit], today: &Totals, week: &T
     section("Consommation", None, Some("Le détail par jour et par tâche est dans Coûts".into()), card).into_any_element()
 }
 
-/// « Le projet sur la durée » : de grands chiffres en serif.
+/// « Le projet sur la durée » : des chiffres clés.
 fn long_run(delivered: usize, knowledge: usize, map: Option<(u32, usize)>, total: Totals) -> AnyElement {
     let several = |n: usize, one: &str, many: &str| if n > 1 { many.to_owned() } else { one.to_owned() };
     let (map_value, map_label, map_detail) = map.map_or_else(

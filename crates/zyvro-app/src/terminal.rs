@@ -4,7 +4,7 @@
 //!
 //! L'émulation (séquences VT, grille, défilement, sélection, ConPTY sous
 //! Windows) vient d'`alacritty_terminal`, celle de Zed ; Zyvro la dessine avec
-//! GPUI, ligne par ligne, aux couleurs de l'Atelier. Chaque shell tient son
+//! GPUI, ligne par ligne, aux couleurs du ZDS. Chaque shell tient son
 //! fil de lecture et un historique borné : la mémoire reste petite.
 
 use std::borrow::Cow;
@@ -611,7 +611,7 @@ impl Shells {
                 fg = Hsla::from(rgb_hex(0x141210));
                 Some(Hsla::from(theme::focus_ring()))
             } else if selected {
-                Some(Hsla::from(theme::copper_wash()).opacity(2.4))
+                Some(Hsla::from(theme::accent_wash()).opacity(2.4))
             } else if bg != default_bg() {
                 Some(bg)
             } else {
@@ -1000,15 +1000,15 @@ pub(crate) fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
 }
 
 // ---------------------------------------------------------------------------
-// Couleurs : la palette de l'Atelier pour les 16 couleurs ANSI
+// Couleurs : les teintes du ZDS pour les 16 couleurs ANSI
 // ---------------------------------------------------------------------------
 
 const ANSI: [u32; 16] = [
-    0x2A2622, 0xE3675A, 0x93BF7F, 0xE2B55A, 0x7FA6C9, 0xC792B8, 0x7FC1B5, 0xD9CFBF, //
-    0x675E53, 0xF08A7E, 0xADD49A, 0xF0CC7A, 0x9DBEDD, 0xDAAACC, 0x9AD4C9, 0xF2EBDF,
+    0x242934, 0xF0565E, 0x3DBE7E, 0xF2B23E, 0x4D8DFF, 0xA27CFF, 0x3CC8EA, 0xCDD2DB, //
+    0x6B7383, 0xFF8A8F, 0x6AD69E, 0xF6C463, 0x86B4FF, 0xBFA4FF, 0x75DAF2, 0xE8EBF1,
 ];
-const FG: u32 = 0xE6DCCB;
-const BG: u32 = 0x141210;
+const FG: u32 = 0xD5DAE3;
+const BG: u32 = 0x0A0B0F;
 
 fn rgb_hex(hex: u32) -> Rgba {
     gpui_kit::rgb(hex)
@@ -1036,7 +1036,7 @@ fn palette_rgb(index: usize) -> AnsiRgb {
             (g << 16) | (g << 8) | g
         }
         i if i == NamedColor::Background as usize => BG,
-        i if i == NamedColor::Cursor as usize => 0xE8955F,
+        i if i == NamedColor::Cursor as usize => 0x3CC8EA,
         _ => FG,
     };
     AnsiRgb { r: (hex >> 16) as u8, g: (hex >> 8) as u8, b: hex as u8 }

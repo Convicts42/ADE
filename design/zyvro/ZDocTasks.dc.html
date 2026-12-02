@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Tâches</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 1000px; padding: 56px 72px; display: flex; flex-direction: column; gap: 24px; overflow: hidden">
+  <header style="display: flex; align-items: flex-end; gap: 32px">
+    <div style="display: flex; flex-direction: column; gap: 10px; flex: 1">
+      <span class="doc-eyebrow">Composants Zyvro · 3</span>
+      <h1 class="doc-h1">Tâches</h1>
+      <p class="doc-lead">Une carte dit en un coup d’œil : quoi, qui, combien il en reste, et où en sont les barrières. L’exception (bloquée, échec, budget) passe avant le reste.</p>
+    </div>
+    <div class="doc-panel" style="padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; width: 440px">
+      <span class="doc-token" style="color: var(--text-primary)">ZTaskCard · task</span>
+      <span class="doc-caption t-mono">id · title · role · lane · budget · pct · harness · agent · gates · flagState · flag · selected</span>
+    </div>
+  </header>
+
+  <section class="doc-stage" style="padding: 18px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; align-items: start">
+    <sc-for list="{{cols}}" as="c" hint-placeholder-count="5">
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; align-items: center; gap: 6px; height: 22px"><span class="ui-dot {{c.dot}}"></span><span class="t-label" style="color: var(--text-secondary)">{{c.name}}</span><span class="t-xs t-tertiary t-num">{{c.n}}</span></div>
+        <sc-for list="{{c.cards}}" as="t" hint-placeholder-count="2"><dc-import name="ZTaskCard" task="{{t}}" hint-size="100%,214px"></dc-import></sc-for>
+      </div>
+    </sc-for>
+  </section>
+
+  <section style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+    <div class="doc-panel" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px"><span class="doc-h3">Budget</span><p class="doc-body t-sm">En jetons sur l’abonnement Claude, en dollars sur l’API. La jauge vire à l’orange à 80 %, au rouge au-delà de 100 %.</p></div>
+    <div class="doc-panel" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px"><span class="doc-h3">Voie</span><p class="doc-body t-sm">« Ultra » ou « API » en haut à droite : la voie se lit avant le coût, parce qu’elle change l’unité.</p></div>
+    <div class="doc-panel" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px"><span class="doc-h3">Exception</span><p class="doc-body t-sm">Une seule pastille à côté de l’identifiant : la plus grave. La bordure de la carte la répète.</p></div>
+    <div class="doc-panel" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px"><span class="doc-h3">Sélection</span><p class="doc-body t-sm">Fond bleu discret et bordure de focus ; le détail s’ouvre à droite, la carte reste en place.</p></div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const t = (o) => Object.assign({ harness: 'claude-code', gates: '------' }, o);
+    const cols = [
+      { name: 'Prêtes', dot: 'ui-dot--accent', cards: [
+        t({ id: 'T-146', title: 'Préchargement selon la distance caméra', role: 'implementer · Sonnet 5.5', lane: 'Ultra', budget: '0 / 600 k', pct: 0, agent: 'en attente d’un créneau' }),
+        t({ id: 'T-148', title: 'Tests de cuisson des assets', role: 'implementer · Haiku 5.5', lane: 'API', budget: '0 $ / 1,50 $', pct: 0, agent: 'dépend de T-147', flagState: 'blocked', flag: 'Bloquée' })
+      ]},
+      { name: 'En cours', dot: 'ui-dot--running', cards: [
+        t({ id: 'T-142', title: 'File d’E/S asynchrone', role: 'implementer · Sonnet 5.5', lane: 'Ultra', budget: '310 k / 800 k', pct: 39, agent: 'texture-streamer', selected: true }),
+        t({ id: 'T-147', title: 'Cuisson parallèle des assets', role: 'implementer · Sonnet 5.5', lane: 'Ultra', budget: '370 k / 600 k', pct: 62, agent: 'asset-cooker', gates: 'x-----', flagState: 'failed', flag: 'Échec ×3' })
+      ]},
+      { name: 'Vérification', dot: 'ui-dot--running', cards: [
+        t({ id: 'T-131', title: 'Sélection des niveaux de mip', role: 'implementer · Sonnet 5.5', lane: 'Ultra', budget: '230 k / 500 k', pct: 46, agent: 'mip-selector', gates: 'r-----' }),
+        t({ id: 'T-140', title: 'Tests de charge du streaming', role: 'implementer · Sonnet 5.5', lane: 'API', budget: '4,80 $ / 4 $', pct: 120, agent: 'load-tester', gates: 'or----', flagState: 'interrupted', flag: 'Pause · budget' })
+      ]},
+      { name: 'Revue', dot: 'ui-dot--review', cards: [
+        t({ id: 'T-128', title: 'Pool d’allocations par frame', role: 'implementer · Sonnet 5.5', lane: 'Ultra', budget: '520 k / 800 k', pct: 65, agent: 'frame-alloc', gates: 'oooow-', flagState: 'waiting', flag: 'À toi' })
+      ]},
+      { name: 'Approuvées', dot: 'ui-dot--success', cards: [
+        t({ id: 'T-126', title: 'Compression LZ4 des paquets', role: 'implementer · Sonnet 5.5', lane: 'API', budget: '1,90 $ / 3 $', pct: 63, agent: 'net-pack', gates: 'ooooor', flagState: 'running', flag: 'En file 1 / 2' })
+      ]}
+    ];
+    return { cols: cols.map((c) => Object.assign(c, { n: c.cards.length })) };
+  }
+}
+</script>
+</body>
+</html>

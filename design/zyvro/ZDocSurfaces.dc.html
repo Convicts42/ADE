@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Surfaces</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 1000px; padding: 56px 72px; display: flex; flex-direction: column; gap: 26px; overflow: hidden">
+  <header style="display: flex; flex-direction: column; gap: 10px">
+    <span class="doc-eyebrow">Indicateurs, retours, surfaces · 3</span>
+    <h1 class="doc-h1">Surfaces</h1>
+    <p class="doc-lead">Trois hauteurs suffisent : le panneau posé, la carte, ce qui flotte. La bordure dit l’état d’une carte ; le fond reste neutre.</p>
+  </header>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Cartes</h2><span class="doc-token">ui-card · --panel · --interactive · --selected · --attention · --running · --danger · --dashed</span></div>
+    <div class="doc-stage" style="padding: 20px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px">
+      <sc-for list="{{cards}}" as="c" hint-placeholder-count="7">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <div class="ui-card {{c.cls}}" style="height: 88px; padding: 12px; display: flex; flex-direction: column; justify-content: space-between">
+            <span class="t-sm t-semibold" style="font-family: var(--font-sans)">{{c.title}}</span>
+            <span class="t-xs t-tertiary" style="font-family: var(--font-sans)">{{c.meta}}</span>
+          </div>
+          <span class="doc-caption">{{c.use}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <div style="display: grid; grid-template-columns: minmax(0, 1fr) 300px minmax(0, 1.1fr); gap: 24px">
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Lignes de liste</h2><span class="doc-token">ui-row</span></div>
+      <div class="ui-card" style="overflow: hidden; font-family: var(--font-sans)">
+        <div class="ui-row"><span class="ui-dot ui-dot--running"></span><span style="flex: 1">Repos</span><span class="t-xs t-tertiary">40 px</span></div>
+        <div class="ui-row is-hover"><span class="ui-dot ui-dot--running"></span><span style="flex: 1">Survol</span><span class="t-xs t-tertiary">--bg-hover</span></div>
+        <div class="ui-row is-selected"><span class="ui-dot ui-dot--running"></span><span style="flex: 1">Sélection clavier</span><span class="t-xs t-tertiary">--bg-selected</span></div>
+        <div class="ui-row is-attention"><span class="ui-dot ui-dot--attention"></span><span style="flex: 1; color: var(--status-attention-text)">Attend ta décision</span><span class="t-xs t-tertiary">ambre discret</span></div>
+        <div class="ui-row ui-row--compact" style="border-bottom: 0"><span class="ui-dot"></span><span class="t-sm" style="flex: 1">Compacte</span><span class="t-xs t-tertiary">32 px</span></div>
+      </div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Menu</h2><span class="doc-token">ZMenu</span></div>
+      <dc-import name="ZMenu" hint-size="260px,200px"></dc-import>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Dialogue</h2><span class="doc-token">ui-dialog sur ui-scrim</span></div>
+      <div class="ui-scrim" style="border-radius: 10px; padding: 28px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border-subtle)">
+        <div class="ui-dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-t" style="width: 100%; max-width: 440px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; font-family: var(--font-sans)">
+          <h3 id="dlg-t" class="t-title">Fusionner deux tâches dans main ?</h3>
+          <p class="t-sm t-secondary" style="line-height: 1.5">T-126 et T-129 ont passé toutes leurs barrières. La file rejoue build et tests sur main avant chaque fusion ; tu peux arrêter la file à tout moment.</p>
+          <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <dc-import name="ZButton" label="Annuler" variant="ghost" kbd="Échap" hint-size="110px,28px"></dc-import>
+            <dc-import name="ZButton" label="Fusionner" variant="primary" kbd="Ctrl ⏎" hint-size="150px,28px"></dc-import>
+          </div>
+        </div>
+      </div>
+      <p class="doc-caption">Un dialogue seulement pour ce qui touche main ou qui ne s’annule pas. Tout le reste se décide dans une carte, sans bloquer l’écran.</p>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      cards: [
+        { cls: 'ui-card--panel', title: 'Panneau', meta: '--bg-panel', use: 'zone posée, colonne' },
+        { cls: '', title: 'Carte', meta: '--bg-raised', use: 'par défaut' },
+        { cls: 'ui-card--interactive is-hover', title: 'Cliquable', meta: 'survol', use: 'ouvre un détail' },
+        { cls: 'ui-card--selected', title: 'Sélectionnée', meta: 'focus et fond', use: 'élément courant' },
+        { cls: 'ui-card--attention', title: 'Attend', meta: 'bordure ambre', use: 'décision en attente' },
+        { cls: 'ui-card--running', title: 'Tourne', meta: 'bordure cyan', use: 'agent actif' },
+        { cls: 'ui-card--dashed', title: 'À venir', meta: 'pointillés', use: 'prévu, vide' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

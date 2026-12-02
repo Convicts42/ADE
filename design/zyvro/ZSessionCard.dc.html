@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZSessionCard</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<article class="ui ui-card {{cls}}" aria-label="{{aria}}" style="padding: 12px; display: flex; flex-direction: column; gap: 12px; width: 100%">
+  <dc-import name="ZMark" kind="{{harness}}" with-name="{{yes}}" who="{{name}}" detail="{{model}}" hint-size="100%,32px"></dc-import>
+  <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
+    <span style="display: flex"><dc-import name="ZPill" state="{{state}}" size="sm" hint-size="100px,18px"></dc-import></span>
+    <span class="t-xs t-secondary t-ell"><span class="t-mono t-tertiary">{{taskId}}</span> {{task}}</span>
+  </div>
+  <dc-import name="ZMeter" label="Contexte" value="{{ctxLabel}}" pct="{{ctxPct}}" note="" size="md" compact="{{yes}}" hint-size="100%,26px"></dc-import>
+  <section aria-label="Sous-agents" style="display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border-subtle)">
+    <span class="t-label">Sous-agents · {{subCount}}</span>
+    <ul style="display: flex; flex-direction: column; gap: 4px">
+      <sc-for list="{{subs}}" as="u" hint-placeholder-count="2">
+        <li class="t-xs" style="display: flex; align-items: center; gap: 8px; min-height: 18px">
+          <span style="width: 8px; display: flex; justify-content: center; flex: none"><span class="ui-dot ui-dot--sm {{u.dot}}" role="img" aria-label="{{u.stateLabel}}"></span></span>
+          <span class="t-secondary">{{u.role}}</span>
+          <span class="t-tertiary t-ell" style="margin-left: auto">{{u.model}}</span>
+        </li>
+      </sc-for>
+    </ul>
+  </section>
+</article>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"session":{"editor":null},"$preview":{"width":280,"height":280}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.props.session ?? {
+      name: 'texture-streamer', model: 'Sonnet 5.5 · medium', state: 'running', taskId: 'T-142', task: 'File d’E/S asynchrone', ctx: 96, ctxMax: 300,
+      subs: [{ role: 'implementer', model: 'Sonnet 5.5', state: 'running' }, { role: 'explorer', model: 'Haiku 5.5', state: 'done' }]
+    };
+    const D = { running: ['ui-dot--running', 'en cours'], done: ['ui-dot--success', 'terminé'], planned: ['', 'prévu'] };
+    const C = { waiting: 'ui-card--attention', blocked: 'ui-card--attention', failed: 'ui-card--danger', drift: 'ui-card--drift' };
+    const subs = (s.subs || []).map((u) => { const d = D[u.state] || D.planned; return { role: u.role, model: u.model, dot: d[0], stateLabel: d[1] }; });
+    return {
+      yes: true, name: s.name, model: s.model, state: s.state, taskId: s.taskId, task: s.task,
+      harness: s.harness || 'claude-code',
+      ctxLabel: s.ctx + ' k / ' + (s.ctxMax || 300) + ' k', ctxPct: Math.round(s.ctx / (s.ctxMax || 300) * 100),
+      cls: C[s.state] || '', aria: 'Session ' + s.name,
+      subs, subCount: subs.length
+    };
+  }
+}
+</script>
+</body>
+</html>

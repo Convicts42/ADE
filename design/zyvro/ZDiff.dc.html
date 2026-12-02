@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZDiff</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<section class="ui ui-card ui-card--inset" style="width: 100%; overflow: hidden" aria-label="{{aria}}">
+  <header style="display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-panel)">
+    <span class="t-tertiary" style="display: flex"><dc-import name="ZIcon" icon="file" size="14" hint-size="14px,14px"></dc-import></span>
+    <span class="t-mono t-ell" style="flex: 0 1 auto"><span class="t-tertiary">{{dir}}</span>{{base}}</span>
+    <span class="t-xs t-num" style="flex: none; display: flex; gap: 6px"><span class="t-add">+{{add}}</span><span class="t-del">−{{del}}</span></span>
+    <span style="flex: 1"></span>
+    <dc-import name="ZButton" label="Ouvrir dans ton éditeur" variant="ghost" size="sm" icon="external" icon-only="{{yes}}" hint-size="24px,24px"></dc-import>
+  </header>
+  <div class="ui-diff" style="padding-bottom: 4px">
+    <sc-for list="{{lines}}" as="l" hint-placeholder-count="8">
+      <div class="ui-diff__line {{l.cls}}"><span>{{l.o}}</span><span>{{l.n}}</span><span>{{l.sign}}</span><span><sc-for list="{{l.toks}}" as="k" hint-placeholder-count="3"><span class="{{k.c}}">{{k.t}}</span></sc-for></span></div>
+      <sc-if value="{{l.hasComment}}" hint-placeholder-val="{{ false }}">
+        <div class="ui-diff__comment">
+          <dc-import name="ZMark" kind="{{l.commentKind}}" initials="MD" size="sm" hint-size="20px,20px"></dc-import>
+          <span style="display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0"><span class="t-xs t-tertiary">{{l.commentBy}}</span><span class="t-sm" style="line-height: 1.5">{{l.commentText}}</span></span>
+          <span class="ui-pill ui-pill--accent ui-pill--sm" style="flex: none">Renvoyé à l’agent</span>
+        </div>
+      </sc-if>
+    </sc-for>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"file":{"editor":"text","default":"core/memory/frame_allocator.cpp"},"add":{"editor":"int","default":188},"del":{"editor":"int","default":12},"lines":{"editor":null},"$preview":{"width":720,"height":260}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const KW = new Set(['void', 'const', 'return', 'if', 'else', 'for', 'while', 'auto', 'noexcept', 'bool', 'true', 'false', 'nullptr', 'static', 'struct', 'class']);
+    const tok = (s) => {
+      if (s.trim().startsWith('//')) return [{ t: s, c: 'tk-com' }];
+      const parts = s.split(/([A-Za-z_][A-Za-z0-9_]*|\d+)/).filter((x) => x !== '');
+      return parts.map((x, i) => {
+        let c = '';
+        if (KW.has(x)) c = 'tk-kw';
+        else if (/^\d+$/.test(x)) c = 'tk-num';
+        else if (/^[A-Za-z_]/.test(x) && (parts[i + 1] || '').startsWith('(')) c = 'tk-fn';
+        else if (/^[A-Z]/.test(x) || x === 'std' || x === 'size_t') c = 'tk-ty';
+        return { t: x, c };
+      });
+    };
+    const lines = this.props.lines ?? [
+      { t: 'hunk', code: '@@ -41,9 +41,11 @@ FrameAllocator::Allocate' },
+      { t: 'ctx', o: 41, n: 41, code: 'void* FrameAllocator::Allocate(std::size_t size, std::size_t align) {' },
+      { t: 'del', o: 42, code: '    void* ptr = std::malloc(size);' },
+      { t: 'add', n: 42, code: '    const std::size_t start = AlignUp(m_cursor, align);', comment: { kind: 'human', by: 'Toi · à l’instant', text: 'Ajoute une assertion : align doit être une puissance de 2.' } },
+      { t: 'add', n: 43, code: '    if (start + size > m_capacity) {' },
+      { t: 'add', n: 44, code: '        return m_fallback.Allocate(size, align);' },
+      { t: 'add', n: 45, code: '    }' },
+      { t: 'ctx', o: 46, n: 48, code: '}' }
+    ];
+    const S = { add: ['ui-diff__line--add', '+'], del: ['ui-diff__line--del', '−'], hunk: ['ui-diff__line--hunk', ''], ctx: ['', ''] };
+    const file = this.props.file ?? 'core/memory/frame_allocator.cpp';
+    const cut = file.lastIndexOf('/') + 1;
+    return {
+      yes: true,
+      dir: file.slice(0, cut), base: file.slice(cut),
+      add: this.props.add ?? 188, del: this.props.del ?? 12,
+      aria: 'Diff de ' + file,
+      lines: lines.map((l) => {
+        const s = S[l.t] || S.ctx;
+        return {
+          cls: s[0], sign: s[1], o: l.o || '', n: l.n || '',
+          toks: l.t === 'hunk' ? [{ t: l.code, c: '' }] : tok(l.code),
+          hasComment: !!l.comment, commentKind: l.comment ? (l.comment.kind || 'human') : 'human',
+          commentBy: l.comment ? l.comment.by : '', commentText: l.comment ? l.comment.text : ''
+        };
+      })
+    };
+  }
+}
+</script>
+</body>
+</html>

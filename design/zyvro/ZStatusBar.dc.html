@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZStatusBar</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<footer class="ui" aria-label="Barre d’état" style="height: 24px; width: 100%; display: flex; align-items: center; background: var(--bg-panel); border-top: 1px solid var(--border-subtle); padding: 0 4px; overflow: hidden; min-width: 0">
+  <button type="button" class="ui-sb-item" aria-label="Branche main, 2 commits à pousser"><dc-import name="ZIcon" icon="branch" size="12" hint-size="12px,12px"></dc-import>main<span class="t-tertiary t-num">↑2</span></button>
+  <button type="button" class="ui-sb-item {{buildCls}}"><dc-import name="ZIcon" icon="{{buildIcon}}" size="12" hint-size="12px,12px"></dc-import>{{buildLabel}}</button>
+  <span class="ui-vdivider" style="margin: 6px 4px"></span>
+  <button type="button" class="ui-sb-item"><span class="ui-dot ui-dot--sm {{agentsDot}}" aria-hidden="true"></span><span class="t-num">{{agentsLabel}}</span></button>
+  <sc-if value="{{hasWaiting}}" hint-placeholder-val="{{ true }}"><button type="button" class="ui-sb-item ui-sb-item--attention"><span class="ui-dot ui-dot--sm ui-dot--attention" aria-hidden="true"></span><span class="t-num">{{waitingLabel}}</span></button></sc-if>
+  <sc-if value="{{offline}}" hint-placeholder-val="{{ false }}"><span class="ui-sb-item ui-sb-item--drift" role="status"><dc-import name="ZIcon" icon="offline" size="12" hint-size="12px,12px"></dc-import>Hors ligne · agents en pause, rien n’est perdu</span></sc-if>
+  <span style="flex: 1; min-width: 8px"></span>
+  <button type="button" class="ui-sb-item" aria-label="{{claudeAria}}"><span>Claude · semaine</span><span class="ui-meter {{claudeCls}}" aria-hidden="true" style="width: 44px"><i style="width: {{claudeW}}"></i><b style="left: 80%"></b></span><span class="t-num {{claudeValCls}}" style="display: inline-flex; align-items: center; gap: 5px"><sc-if value="{{claudeLevel}}" hint-placeholder-val="{{ false }}"><span class="ui-dot ui-dot--sm {{claudeDot}}" aria-hidden="true"></span></sc-if>{{claude}} %</span></button>
+  <button type="button" class="ui-sb-item" aria-label="{{gptAria}}"><span>ChatGPT</span><span class="t-num">{{gpt}} %</span></button>
+  <button type="button" class="ui-sb-item" aria-label="Dépense API ce mois : {{api}}"><span>API</span><span class="t-num">{{api}}</span></button>
+  <span class="ui-vdivider" style="margin: 6px 4px"></span>
+  <button type="button" class="ui-sb-item" aria-label="Notifications ciblées : seulement quand on a besoin de toi"><dc-import name="ZIcon" icon="bell" size="12" hint-size="12px,12px"></dc-import>Ciblées</button>
+  <button type="button" class="ui-sb-item" aria-label="Zoom de l’interface : 100 %"><span class="t-num">100 %</span></button>
+</footer>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"agents":{"editor":"int","default":5,"min":0,"max":20},"waiting":{"editor":"int","default":2,"min":0,"max":20},"claude":{"editor":"range","default":41,"min":0,"max":100,"unit":"%"},"gpt":{"editor":"range","default":22,"min":0,"max":100,"unit":"%"},"api":{"editor":"text","default":"312 $"},"build":{"editor":"enum","options":["ok","run","bad"],"default":"ok"},"offline":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":24}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const n = Number(p.agents ?? 5), w = Number(p.waiting ?? 2), c = Number(p.claude ?? 41), g = Number(p.gpt ?? 22);
+    const lvl = c >= 90 ? 'crit' : (c >= 80 ? 'warn' : '');
+    // build → [libellé, icône, classe]
+    const B = { ok: ['Build réussi · il y a 4 min', 'cube', ''], run: ['Build en cours · 2 sur 3 cibles', 'refresh', 'tx-running'], bad: ['Build en échec · 3 erreurs', 'alert', 'tx-danger'] };
+    const b = B[p.build ?? 'ok'] || B.ok;
+    return {
+      buildLabel: b[0], buildIcon: b[1], buildCls: b[2],
+      agentsLabel: n === 0 ? 'Aucun agent actif' : (n === 1 ? '1 agent actif' : n + ' agents actifs'),
+      agentsDot: n > 0 ? 'ui-dot--running' : '',
+      hasWaiting: w > 0, waitingLabel: w === 1 ? '1 attend ta décision' : w + ' attendent ta décision',
+      offline: !!(p.offline ?? false),
+      claude: c, claudeW: Math.min(c, 100) + '%', claudeCls: lvl ? 'ui-meter--' + lvl : '',
+      claudeLevel: !!lvl, claudeDot: lvl === 'crit' ? 'ui-dot--danger' : 'ui-dot--drift',
+      claudeValCls: lvl === 'crit' ? 'tx-danger t-semibold' : (lvl === 'warn' ? 'tx-drift t-semibold' : ''),
+      claudeAria: 'Abonnement Claude Ultra, limite de la semaine : ' + c + ' pour cent' + (lvl === 'crit' ? ', seuil critique' : (lvl === 'warn' ? ', seuil d’alerte' : '')),
+      gpt: g, gptAria: 'Forfait ChatGPT, part allouée à Zyvro : ' + g + ' pour cent',
+      api: p.api ?? '312 $'
+    };
+  }
+}
+</script>
+</body>
+</html>

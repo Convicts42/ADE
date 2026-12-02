@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZTitleBar</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<header class="ui ui-tbm" style="width: 100%">
+  <div class="ui-tbm__start">
+    <button type="button" class="ui-tbm-app" aria-haspopup="menu" aria-label="Menu Zyvro : fichier, affichage, agents, aide (Alt)" title="Menu Zyvro · Alt">
+      <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><linearGradient id="zgZTitle" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3EE5F8"></stop><stop offset=".55" stop-color="#2E7CFF"></stop><stop offset="1" stop-color="#8A33FF"></stop></linearGradient></defs><rect x=".25" y=".25" width="31.5" height="31.5" rx="8" fill="#14161C" stroke="#2A2F3A" stroke-width=".5"></rect><path d="M7.5 7.5H24.5V10.4L12.6 21.1H16V24H7.5V21.4L19.2 10.4H7.5Z" fill="#fff"></path><circle cx="21.7" cy="21.3" r="3.4" fill="none" stroke="url(#zgZTitle)" stroke-width="2.8"></circle></svg>
+      <dc-import name="ZIcon" icon="chevron-down" size="12" hint-size="12px,12px"></dc-import>
+    </button>
+    <div role="tablist" aria-label="Projets ouverts" class="ui-tbm-projects">
+      <sc-for list="{{tabs}}" as="t" hint-placeholder-count="2">
+        <button type="button" role="tab" class="ui-tbm-project {{t.cls}}" aria-selected="{{t.on}}" onClick="{{t.pick}}">
+          <span class="ui-dot ui-dot--sm {{t.dot}}" role="img" aria-label="{{t.stateLabel}}"></span>
+          <span>{{t.name}}</span>
+          <sc-if value="{{t.hasBadge}}" hint-placeholder-val="{{ false }}"><span class="ui-badge" aria-label="{{t.badgeAria}}">{{t.badge}}</span></sc-if>
+        </button>
+      </sc-for>
+    </div>
+    <dc-import name="ZButton" label="Ouvrir un projet" variant="ghost" size="sm" icon="plus" icon-only="{{yes}}" hint-size="24px,24px"></dc-import>
+  </div>
+  <button type="button" class="ui-tbm-search" aria-keyshortcuts="Control+K" onClick="{{openPalette}}">
+    <dc-import name="ZIcon" icon="search" size="14" hint-size="14px,14px"></dc-import>
+    <span class="t-ell" style="flex: 1">Rechercher, commander, rejoindre un agent</span>
+    <span class="ui-kbd-group" aria-hidden="true"><kbd class="ui-kbd">Ctrl</kbd><kbd class="ui-kbd">K</kbd></span>
+  </button>
+  <div class="ui-tbm__end">
+    <dc-import name="ZButton" label="{{bellLabel}}" variant="ghost" size="sm" icon="{{bell}}" icon-only="{{yes}}" hint-size="24px,24px"></dc-import>
+    <button type="button" class="ui-tbm-avatar" aria-label="Ton profil et ton équipe" title="Ton profil et ton équipe"><dc-import name="ZMark" kind="human" initials="MD" size="sm" hint-size="20px,20px"></dc-import></button>
+    <span class="ui-vdivider" style="height: 16px; align-self: center; margin: 0 6px"></span>
+    <div class="ui-tbm-win">
+      <button type="button" aria-label="Réduire"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M1 5h8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path></svg></button>
+      <button type="button" aria-label="Agrandir"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><rect x="1" y="1" width="8" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.2"></rect></svg></button>
+      <button type="button" class="is-close" aria-label="Fermer"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path></svg></button>
+    </div>
+  </div>
+</header>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"waiting":{"editor":"int","default":2,"min":0,"max":20},"dnd":{"editor":"boolean","default":false},"onPalette":{"editor":null},"$preview":{"width":1440,"height":44}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const st = this.state || {};
+    const w = Number(p.waiting ?? 0);
+    const active = st.tab ?? 0;
+    // Sans menus d’OS (regroupés derrière le logo), projets en piste, recherche centrée, contrôles de fenêtre discrets.
+    const P = [
+      { name: 'atlas-engine', dot: 'ui-dot--running', stateLabel: 'agents actifs', badge: w },
+      { name: 'atlas-pipeline', dot: '', stateLabel: 'au repos', badge: 0 }
+    ];
+    const dnd = !!(p.dnd ?? false);
+    return {
+      yes: true,
+      bell: dnd ? 'bell-off' : 'bell',
+      bellLabel: dnd ? 'Ne pas déranger est actif' : 'Notifications : seulement quand on a besoin de toi',
+      openPalette: () => { if (typeof p.onPalette === 'function') p.onPalette(); },
+      tabs: P.map((t, i) => ({
+        name: t.name, dot: t.dot, stateLabel: t.stateLabel,
+        on: i === active, cls: i === active ? 'is-on' : '',
+        hasBadge: t.badge > 0, badge: t.badge, badgeAria: t.badge + ' décisions t’attendent',
+        pick: () => this.setState({ tab: i })
+      }))
+    };
+  }
+}
+</script>
+</body>
+</html>

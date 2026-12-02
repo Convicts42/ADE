@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZManagerEntry</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<article class="ui ui-card {{cls}}" style="padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; width: 100%">
+  <header class="t-xs t-tertiary" style="display: flex; align-items: center; gap: 8px; min-width: 0; height: 18px">
+    <dc-import name="ZMark" kind="gpt" size="xs" who="Manager" hint-size="16px,16px"></dc-import>
+    <time class="t-num" style="flex: none">{{time}}</time>
+    <span class="t-mono t-ell" style="font-size: var(--text-2xs)">{{tool}}</span>
+    <sc-if value="{{hasTag}}" hint-placeholder-val="{{ true }}"><span class="ui-pill ui-pill--sm {{tagCls}}" style="margin-left: auto">{{tag}}</span></sc-if>
+  </header>
+  <p class="t-sm" style="line-height: 1.5; padding-left: 24px">{{text}}</p>
+  <sc-if value="{{canUndo}}" hint-placeholder-val="{{ false }}"><div style="display: flex; padding-left: 16px"><dc-import name="ZButton" label="Annuler cette décision" variant="ghost" size="sm" icon="undo" kbd="" on-press="{{undo}}" hint-size="170px,24px"></dc-import></div></sc-if>
+</article>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"time":{"editor":"text","default":"10:14"},"tool":{"editor":"text","default":"zyvro_permission_decide"},"text":{"editor":"text","default":"Autorise le build de render_streaming pour texture-streamer : règle « build dans le worktree »."},"authority":{"editor":"enum","options":["none","alone","escalated","validated"],"default":"alone"},"undoable":{"editor":"boolean","default":true},"onUndo":{"editor":null},"$preview":{"width":380,"height":120}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    // autorité → [pastille, libellé, bordure]
+    const A = { none: ['', '', ''], alone: ['ui-pill--success', 'Décidé seul', ''], escalated: ['ui-pill--attention', 'Remonté à toi', 'ui-card--attention'], validated: ['ui-pill--accent', 'Validé par toi', ''] };
+    const auth = A[p.authority] ? p.authority : (p.authority === undefined ? 'alone' : 'none');
+    const a = A[auth];
+    return {
+      time: p.time ?? '10:14', tool: p.tool ?? 'zyvro_permission_decide',
+      text: p.text ?? 'Autorise le build de render_streaming pour texture-streamer : règle « build dans le worktree ».',
+      tagCls: a[0], tag: a[1], hasTag: !!a[1], cls: a[2],
+      canUndo: auth === 'alone' && !!(p.undoable ?? true),
+      undo: () => { if (typeof p.onUndo === 'function') p.onUndo(); }
+    };
+  }
+}
+</script>
+</body>
+</html>

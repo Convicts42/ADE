@@ -102,7 +102,7 @@ fn map_view(map: Option<&ProjectMap>, scroll: Option<&ScrollHandle>, now: u64) -
 }
 
 /// Les onglets de la Mémoire, avec ce que chacun contient ; le soulignement
-/// cuivre dit lequel est ouvert.
+/// bleu dit lequel est ouvert.
 fn tabs(current: ProjectTab, counts: [usize; 2], cx: &Context<Workspace>) -> impl IntoElement + use<> {
     let tab = |id: &'static str, tab: ProjectTab, label: &'static str, count: Option<usize>| {
         ui::tab(id, label, current == tab, count).on_click(cx.listener(move |this, _, w, cx| this.set_project_tab(tab, w, cx)))
@@ -379,7 +379,7 @@ fn editor_card(editor: &Editor, focused: Option<Field>, cx: &Context<Workspace>)
         .px(u(sp::S8))
         .py(u(sp::S8))
         .shadow(theme::shadow(2))
-        .child(ui::serif(heading, text::LG))
+        .child(ui::display(heading, text::LG))
         .when(editor.id.is_none(), |c| {
             c.child(ui::field(
                 "Type",

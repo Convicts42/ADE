@@ -1,11 +1,13 @@
-//! L'identité « Atelier » de Zyvro (maquettes : `design/atelier/`), traduite
-//! pour GPUI.
+//! Le Zyvro Design System (ZDS, `design/zyvro/zds.css`), traduit pour GPUI.
 //!
-//! Graphite chaud, texte ivoire, cuivre réservé à l'action et à la sélection,
-//! états aux teintes de pigments naturels (safran, ardoise, sauge, brique,
-//! bruyère). Les zones se séparent par le ton des surfaces, pas par des
-//! bordures. Titres éditoriaux en Instrument Serif, interface en Inter, code
-//! en JetBrains Mono : polices embarquées, licence OFL (`assets/fonts`).
+//! « Une passerelle calme entre des agents et un humain » : un seul thème
+//! sombre, dense, pensé pour le clavier. Gris graphite légèrement froids ; la
+//! couleur ne sert qu'à dire un état (ambre en losange : attend, cyan en
+//! anneau : tourne, vert : réussi, violet : revue, orange en triangle : dérive,
+//! rouge en carré : échec), le bleu à l'action et à la sélection. La
+//! profondeur vient des bordures ; les ombres sont réservées à ce qui flotte.
+//! Inter pour lire l'interface, JetBrains Mono pour tout ce qui se copie :
+//! polices embarquées, licence OFL (`assets/fonts`).
 //!
 //! Les composants ne lisent que ces valeurs sémantiques et ces échelles :
 //! aucune couleur ni taille « à la main » hors de ce fichier. Toutes les
@@ -16,7 +18,7 @@
 
 use std::borrow::Cow;
 
-use gpui_kit::{BoxShadow, FontFeatures, Hsla, LinearColorStop, Rems, Rgba, linear_color_stop, linear_gradient, point, px, rems, rgb, rgba};
+use gpui_kit::{BoxShadow, FontFeatures, Hsla, Rems, Rgba, point, px, rems, rgb, rgba};
 
 /// Taille du rem à 100 % de zoom, en pixels.
 pub const REM_PX: f32 = 16.0;
@@ -30,10 +32,10 @@ pub fn u(px: f32) -> Rems {
 // Polices
 // ---------------------------------------------------------------------------
 
-/// L'interface.
+/// L'interface (`--font-sans`).
 pub const FONT_SANS: &str = "Inter";
-/// Les titres éditoriaux (titre du fil, des écrans, grands chiffres).
-pub const FONT_SERIF: &str = "Instrument Serif";
+/// Les titres : la même famille, en demi-gras ; la taille fait la hiérarchie.
+pub const FONT_DISPLAY: &str = "Inter";
 
 /// Les polices embarquées, à donner au système de texte au démarrage. Les
 /// octets restent dans l'exécutable (pas de copie en mémoire).
@@ -49,7 +51,6 @@ pub fn embedded_fonts() -> Vec<Cow<'static, [u8]>> {
         font!("Inter-Medium.ttf"),
         font!("Inter-SemiBold.ttf"),
         font!("Inter-Bold.ttf"),
-        font!("InstrumentSerif-Regular.ttf"),
         font!("JetBrainsMono-Regular.ttf"),
         font!("JetBrainsMono-Medium.ttf"),
         font!("JetBrainsMono-SemiBold.ttf"),
@@ -58,7 +59,7 @@ pub fn embedded_fonts() -> Vec<Cow<'static, [u8]>> {
 
 static MONO: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
-/// La police à chasse fixe : JetBrains Mono (embarquée), Consolas en dernier recours.
+/// La police à chasse fixe (`--font-mono`) : JetBrains Mono (embarquée), Consolas en dernier recours.
 pub fn font_mono() -> &'static str {
     MONO.get().copied().unwrap_or("JetBrains Mono")
 }
@@ -78,36 +79,36 @@ pub fn tabular() -> FontFeatures {
 // Échelles
 // ---------------------------------------------------------------------------
 
-/// L'échelle typographique (px à 100 %). Rien sous 11,5 px.
+/// L'échelle typographique (px à 100 %), celle du ZDS.
 pub mod text {
-    /// Compteurs, touches, légendes de graphique.
-    pub const XXS: f32 = 11.5;
-    /// Méta, libellés de section (petites capitales), détails de ligne.
-    pub const XS: f32 = 12.0;
-    /// Corps secondaire, aides.
-    pub const SM: f32 = 13.0;
-    /// Libellés de contrôle (boutons, lignes de liste).
-    pub const CONTROL: f32 = 14.0;
-    /// Corps de texte.
-    pub const BASE: f32 = 14.0;
-    /// Titres de carte et de section.
-    pub const MD: f32 = 16.0;
-    /// Titres de panneau (en serif).
-    pub const LG: f32 = 24.0;
-    /// Chiffres clés, titres d'écran (en serif).
-    pub const XL: f32 = 32.0;
-    /// Le titre du fil (en serif).
-    pub const DISPLAY: f32 = 40.0;
+    /// `--text-2xs` : touches clavier, compteurs.
+    pub const XXS: f32 = 10.5;
+    /// `--text-xs` : notes, légendes, libellés en capitales.
+    pub const XS: f32 = 11.0;
+    /// `--text-sm` : méta, lignes denses, code.
+    pub const SM: f32 = 12.0;
+    /// `--text-control` : libellés de boutons et de contrôles.
+    pub const CONTROL: f32 = 12.5;
+    /// `--text-md` : le texte courant, la base.
+    pub const BASE: f32 = 13.0;
+    /// `--text-lg` (`t-title`) : titres de carte, de dialogue, de panneau.
+    pub const MD: f32 = 15.0;
+    /// `t-title` aussi : titres de section et de dialogue.
+    pub const LG: f32 = 15.0;
+    /// `--text-2xl` : chiffres clés.
+    pub const XL: f32 = 28.0;
+    /// `--text-xl` (`t-heading`) : titre d'écran, titre du fil.
+    pub const DISPLAY: f32 = 20.0;
 }
 
 /// Interlignes.
 pub mod leading {
-    pub const TIGHT: f32 = 1.2;
+    pub const TIGHT: f32 = 1.25;
     pub const NORMAL: f32 = 1.45;
     pub const RELAXED: f32 = 1.6;
 }
 
-/// L'échelle d'espacement (px à 100 %), sur une grille de 2 et 4.
+/// L'échelle d'espacement (px à 100 %), sur une grille de 4 (et ses demis).
 pub mod sp {
     pub const S1: f32 = 2.0;
     pub const S2: f32 = 4.0;
@@ -120,26 +121,37 @@ pub mod sp {
     pub const S9: f32 = 24.0;
     pub const S10: f32 = 32.0;
     pub const S11: f32 = 40.0;
-    pub const S12: f32 = 56.0;
+    pub const S12: f32 = 48.0;
 }
 
-/// Rayons : doux, comme des pièces posées sur l'établi.
+/// Rayons : des formes sobres.
 pub mod radius {
-    pub const XS: f32 = 4.0;
-    pub const SM: f32 = 6.0;
-    pub const MD: f32 = 8.0;
-    pub const LG: f32 = 10.0;
-    pub const XL: f32 = 14.0;
+    /// Barrières.
+    pub const XS: f32 = 3.0;
+    /// Touches, étiquettes.
+    pub const SM: f32 = 4.0;
+    /// Boutons, champs.
+    pub const MD: f32 = 6.0;
+    /// Cartes.
+    pub const LG: f32 = 8.0;
+    /// Dialogues, palette.
+    pub const XL: f32 = 12.0;
 }
 
 /// Hauteurs des contrôles et des lignes.
 pub mod size {
-    pub const CONTROL_SM: f32 = 28.0;
-    pub const CONTROL: f32 = 36.0;
-    pub const CONTROL_LG: f32 = 40.0;
-    pub const ROW_COMPACT: f32 = 30.0;
-    pub const ROW: f32 = 36.0;
-    pub const ROW_TALL: f32 = 46.0;
+    /// `--control-sm` : listes denses, barres.
+    pub const CONTROL_SM: f32 = 24.0;
+    /// `--control-md` : par défaut.
+    pub const CONTROL: f32 = 28.0;
+    /// `--control-lg` : l'action d'un écran.
+    pub const CONTROL_LG: f32 = 34.0;
+    /// `--row-compact`.
+    pub const ROW_COMPACT: f32 = 32.0;
+    /// Une ligne de navigation (barre latérale, menu).
+    pub const ROW: f32 = 32.0;
+    /// `--row-comfortable` : deux lignes de texte.
+    pub const ROW_TALL: f32 = 48.0;
     /// Largeur maximale d'une colonne de lecture (fil, accueil).
     pub const READING: f32 = 760.0;
     /// Largeur maximale d'un écran.
@@ -148,316 +160,315 @@ pub mod size {
 
 /// Durées des transitions, en millisecondes.
 pub mod motion {
+    /// Survol, interrupteur, couleur de bordure.
     pub const FAST: u64 = 120;
+    /// Menu, info-bulle, toast qui entre.
     pub const BASE: u64 = 180;
+    /// Palette, dialogue, panneau qui se replie.
     pub const SLOW: u64 = 240;
 }
 
 // ---------------------------------------------------------------------------
-// Surfaces : graphite chaud, du plus profond au plus haut
+// Primitives : gris graphite, 13 pas (`--zds-gray-*`)
 // ---------------------------------------------------------------------------
 
-/// Le cadre : barre de titre, barre d'état.
-pub fn bg_chrome() -> Rgba { rgb(0x110F0D) }
-/// Barre latérale, panneaux latéraux.
-pub fn bg_panel() -> Rgba { rgb(0x171512) }
-/// Le plan de travail : le fil, les écrans.
-pub fn bg_app() -> Rgba { rgb(0x1D1A17) }
-/// Les cartes.
-pub fn bg_raised() -> Rgba { rgb(0x25211D) }
-/// Survol, champs de saisie.
-pub fn bg_hover() -> Rgba { rgb(0x2E2924) }
-/// Pressé, rails.
-pub fn bg_active() -> Rgba { rgb(0x3A342D) }
-/// Le puits : code, commandes, pistes.
-pub fn bg_inset() -> Rgba { rgb(0x141210) }
-/// Une ligne sélectionnée (le liseré cuivre dit la sélection, ce fond la porte).
-pub fn bg_selected() -> Rgba { rgb(0x2A2520) }
-pub fn bg_overlay() -> Rgba { rgba(0x0A0806B8) }
+mod gray {
+    pub const G0: u32 = 0x07080B;
+    pub const G1: u32 = 0x0B0C10;
+    pub const G2: u32 = 0x111319;
+    pub const G3: u32 = 0x161921;
+    pub const G4: u32 = 0x1D212B;
+    pub const G5: u32 = 0x242934;
+    pub const G6: u32 = 0x343A47;
+    pub const G7: u32 = 0x4A5161;
+    pub const G8: u32 = 0x6B7383;
+    pub const G9: u32 = 0x8C94A3;
+    pub const G10: u32 = 0xAEB5C2;
+    pub const G11: u32 = 0xCDD2DB;
+    pub const G12: u32 = 0xE8EBF1;
+}
+
+// ---------------------------------------------------------------------------
+// Sémantique : fonds
+// ---------------------------------------------------------------------------
+
+/// Le cadre : barre de titre (`--bg-app`, bordée d'un trait).
+pub fn bg_chrome() -> Rgba { rgb(gray::G1) }
+/// Panneaux, barres, colonne de contexte (`--bg-panel`).
+pub fn bg_panel() -> Rgba { rgb(gray::G2) }
+/// La fenêtre, le plan de travail (`--bg-app`).
+pub fn bg_app() -> Rgba { rgb(gray::G1) }
+/// Cartes, menus (`--bg-raised`).
+pub fn bg_raised() -> Rgba { rgb(gray::G3) }
+/// Survol, bouton secondaire (`--bg-hover`).
+pub fn bg_hover() -> Rgba { rgb(gray::G4) }
+/// Pressé, sélection forte (`--bg-active`).
+pub fn bg_active() -> Rgba { rgb(gray::G5) }
+/// Champs, code, terminal (`--bg-inset`).
+pub fn bg_inset() -> Rgba { rgb(0x0A0B0F) }
+/// Ligne sélectionnée : bleu discret (`--bg-selected`).
+pub fn bg_selected() -> Rgba { rgba(0x4D8DFF24) }
+/// Sous la palette, les dialogues (`--bg-overlay`).
+pub fn bg_overlay() -> Rgba { rgba(0x050609A3) }
 pub fn transparent() -> Rgba { rgba(0x00000000) }
 
 // Texte
-/// Ivoire.
-pub fn text_primary() -> Rgba { rgb(0xF2EBDF) }
-/// Lin.
-pub fn text_secondary() -> Rgba { rgb(0xC4B9A8) }
-/// Taupe.
-pub fn text_tertiary() -> Rgba { rgb(0x93887A) }
-/// Cendre.
-pub fn text_disabled() -> Rgba { rgb(0x675E53) }
-pub fn text_link() -> Rgba { rgb(0xE8955F) }
-pub fn text_code() -> Rgba { rgb(0xE6D9C6) }
-/// Le texte posé sur le cuivre : une encre sombre, pas du blanc.
-pub fn text_on_solid() -> Rgba { rgb(0x1C120B) }
-pub fn text_on_attention() -> Rgba { rgb(0x1C140A) }
+pub fn text_primary() -> Rgba { rgb(gray::G12) }
+pub fn text_secondary() -> Rgba { rgb(gray::G10) }
+/// Méta, labels : reste au-dessus de 4,5:1 même à 11 px.
+pub fn text_tertiary() -> Rgba { rgb(gray::G9) }
+/// Inactif, jamais seul.
+pub fn text_disabled() -> Rgba { rgb(gray::G7) }
+/// Lien, onglet actif.
+pub fn text_link() -> Rgba { rgb(0x86B4FF) }
+pub fn text_code() -> Rgba { rgb(0xD5DAE3) }
+/// Sur le bouton principal bleu.
+pub fn text_on_solid() -> Rgba { rgb(0xFFFFFF) }
+/// Sur l'aplat ambre (compteur, bouton « attend »).
+pub fn text_on_attention() -> Rgba { rgb(0x1B1405) }
 
-// Bordures (rares) et focus
-pub fn border_subtle() -> Rgba { rgb(0x2A2622) }
-pub fn border_default() -> Rgba { rgb(0x3A342D) }
-pub fn border_strong() -> Rgba { rgb(0x4D453C) }
-/// Le liseré clair du haut d'une carte, comme une arête qui prend la lumière.
-pub fn edge_light() -> Rgba { rgba(0xFFF0DC0A) }
-/// Bordure discrète posée sur un aplat de couleur (touche dans un bouton primaire).
-pub fn border_on_solid() -> Rgba { rgba(0x1C120B40) }
-pub fn focus_ring() -> Rgba { rgb(0xE8955F) }
+// Bordures et focus
+/// Cartes, séparateurs.
+pub fn border_subtle() -> Rgba { rgb(gray::G5) }
+/// Champs, boutons.
+pub fn border_default() -> Rgba { rgb(gray::G6) }
+/// Survol d'un champ.
+pub fn border_strong() -> Rgba { rgb(gray::G7) }
+/// Pas de liseré clair : la profondeur vient des bordures.
+pub fn edge_light() -> Rgba { rgba(0x00000000) }
+/// Bordure d'une touche posée sur le bouton principal.
+pub fn border_on_solid() -> Rgba { rgba(0xFFFFFF61) }
+/// L'anneau de focus : 2 px, à 2 px du bord, toujours.
+pub fn focus_ring() -> Rgba { rgb(0x86B4FF) }
 
-// Action : le cuivre
-pub fn action_primary() -> Rgba { rgb(0xDA7F4A) }
-pub fn action_primary_hover() -> Rgba { rgb(0xE8955F) }
-pub fn action_primary_active() -> Rgba { rgb(0xB8642F) }
-/// Lavis cuivre : fond d'une sélection forte, d'un bouton cuivre discret.
-pub fn copper_wash() -> Rgba { rgba(0xDA7F4A24) }
+// Action : le bleu
+pub fn action_primary() -> Rgba { rgb(0x2F6BEA) }
+pub fn action_primary_hover() -> Rgba { rgb(0x3D78F2) }
+pub fn action_primary_active() -> Rgba { rgb(0x2A61D6) }
+/// Lavis bleu : fond d'une sélection, d'un élément recommandé.
+pub fn accent_wash() -> Rgba { rgba(0x4D8DFF24) }
 
-/// Le dégradé d'un bouton primaire (du clair vers le cuivre, de haut en bas).
-pub fn copper_gradient() -> gpui_kit::Background {
-    gradient(action_primary_hover(), action_primary())
+/// L'aplat du bouton principal : bleu plein, sans dégradé.
+pub fn primary_fill() -> gpui_kit::Background {
+    action_primary().into()
 }
 
-/// Le dégradé d'un bouton primaire survolé.
-pub fn copper_gradient_hover() -> gpui_kit::Background {
-    gradient(rgb(0xF0A672), action_primary_hover())
+/// L'aplat du bouton principal survolé.
+pub fn primary_fill_hover() -> gpui_kit::Background {
+    action_primary_hover().into()
 }
 
-fn gradient(top: Rgba, bottom: Rgba) -> gpui_kit::Background {
-    let stops: [LinearColorStop; 2] = [linear_color_stop(Hsla::from(top), 0.), linear_color_stop(Hsla::from(bottom), 1.)];
-    linear_gradient(180., stops[0], stops[1])
-}
-
-// Infobulles : une carte sombre et nette.
-pub fn tooltip_bg() -> Rgba { rgb(0x34302A) }
-pub fn tooltip_fg() -> Rgba { rgb(0xF2EBDF) }
-pub fn tooltip_key_border() -> Rgba { rgba(0xFFF0DC1F) }
+// Info-bulles : claires sur le sombre, comme dans le ZDS.
+pub fn tooltip_bg() -> Rgba { rgb(gray::G11) }
+pub fn tooltip_fg() -> Rgba { rgb(gray::G1) }
+pub fn tooltip_key_border() -> Rgba { rgba(0x00000033) }
 
 // Diff
-pub fn diff_add_bg() -> Rgba { rgba(0x93BF7F1F) }
-pub fn diff_add_strong() -> Rgba { rgba(0x93BF7F4D) }
-pub fn diff_del_bg() -> Rgba { rgba(0xE3675A1F) }
-pub fn diff_del_strong() -> Rgba { rgba(0xE3675A4D) }
+pub fn diff_add_bg() -> Rgba { rgba(0x3DBE7E1C) }
+pub fn diff_add_strong() -> Rgba { rgba(0x3DBE7E4D) }
+pub fn diff_del_bg() -> Rgba { rgba(0xF0565E1C) }
+pub fn diff_del_strong() -> Rgba { rgba(0xF0565E4D) }
 
-// Identité
-pub fn identity_human() -> Rgba { rgb(0x3A3129) }
-/// Les initiales de l'humain : un cuivre pâle sur l'ardoise.
-pub fn identity_human_fg() -> Rgba { rgb(0xF0C9A8) }
+// Identité de l'humain : l'ardoise.
+pub fn identity_human() -> Rgba { rgb(0x33415E) }
+pub fn identity_human_fg() -> Rgba { rgb(gray::G12) }
 
 /// Qui fait le travail : chaque fournisseur garde sa marque sur tous les écrans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Identity {
-    /// Claude Code : les sessions.
+    /// Claude Code : les sessions (argile).
     Claude,
-    /// Codex (GPT) : le manager et la relecture.
+    /// Codex (GPT) : le manager et la relecture (jade).
     Gpt,
-    /// Zyvro lui-même : les vérifications, les fusions.
+    /// Zyvro lui-même : les vérifications, les fusions (bleu d'action).
     Zyvro,
 }
 
 impl Identity {
     pub fn bg(self) -> Rgba {
         match self {
-            Identity::Claude => rgb(0x3A2A22),
-            Identity::Gpt => rgb(0x2C2B29),
-            Identity::Zyvro => copper_wash(),
+            Identity::Claude => rgb(0x2A1F18),
+            Identity::Gpt => rgb(0x14261F),
+            Identity::Zyvro => Tone::Accent.subtle(),
         }
     }
     pub fn border(self) -> Rgba {
         match self {
             Identity::Claude => rgb(0x5A3B28),
-            Identity::Gpt => rgb(0x45423D),
+            Identity::Gpt => rgb(0x2B4E40),
             Identity::Zyvro => Tone::Accent.border(),
         }
     }
     pub fn fg(self) -> Rgba {
         match self {
-            Identity::Claude => rgb(0xEDA77F),
-            Identity::Gpt => rgb(0xE4DDD1),
-            Identity::Zyvro => rgb(0xE8955F),
+            Identity::Claude => rgb(0xF0B08A),
+            Identity::Gpt => rgb(0x8FD9B6),
+            Identity::Zyvro => Tone::Accent.text(),
         }
     }
 }
 
-/// Élévations : 1 pour les cartes posées, 2 pour les menus et toasts, 3 pour
-/// les dialogues. Chacune garde l'arête claire du haut et une ombre chaude.
+fn drop(alpha: u32, y: f32, blur: f32) -> BoxShadow {
+    BoxShadow { color: Hsla::from(rgba(alpha)), offset: point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(0.), inset: false }
+}
+
+/// Le trait d'un pixel autour de ce qui flotte (`0 0 0 1px --border-default`).
+fn ring() -> BoxShadow {
+    BoxShadow { color: Hsla::from(border_default()), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.), inset: false }
+}
+
+/// Élévations : 0 pour les panneaux posés, 1 pour les cartes, 2 pour les
+/// menus, toasts et info-bulles, 3 pour la palette et les dialogues.
 pub fn shadow(level: u8) -> Vec<BoxShadow> {
-    let edge = |alpha: u32| BoxShadow {
-        color: Hsla::from(rgba(0xFFF0DC00 | alpha)),
-        offset: point(px(0.), px(1.)),
-        blur_radius: px(0.),
-        spread_radius: px(0.),
-        inset: true,
-    };
-    let drop = |alpha: u32, y: f32, blur: f32, spread: f32| BoxShadow {
-        color: Hsla::from(rgba(alpha)),
-        offset: point(px(0.), px(y)),
-        blur_radius: px(blur),
-        spread_radius: px(spread),
-        inset: false,
-    };
     match level {
         0 => Vec::new(),
-        1 => vec![edge(0x08), drop(0x00000059, 1., 2., 0.)],
-        2 => vec![edge(0x0A), drop(0x0000008C, 8., 24., -8.), drop(0x0000004D, 2., 4., 0.)],
-        _ => vec![edge(0x0D), drop(0x000000B3, 20., 48., -12.), drop(0x00000059, 4., 10., 0.)],
+        1 => vec![drop(0x0000004D, 1., 0.)],
+        2 => vec![drop(0x00000073, 8., 24.), ring()],
+        _ => vec![drop(0x00000099, 24., 64.), ring()],
     }
 }
 
-/// L'ombre chaude sous un bouton cuivre.
-pub fn copper_glow() -> Vec<BoxShadow> {
-    vec![
-        BoxShadow {
-            color: Hsla::from(rgba(0xFFE1C859)),
-            offset: point(px(0.), px(1.)),
-            blur_radius: px(0.),
-            spread_radius: px(0.),
-            inset: true,
-        },
-        BoxShadow {
-            color: Hsla::from(rgba(0xDA7F4A73)),
-            offset: point(px(0.), px(4.)),
-            blur_radius: px(14.),
-            spread_radius: px(-4.),
-            inset: false,
-        },
-    ]
+/// Le relief du bouton principal : celui d'une carte, pas de halo.
+pub fn primary_shadow() -> Vec<BoxShadow> {
+    shadow(1)
 }
 
 // ---------------------------------------------------------------------------
-// Avancement et revue (chantier C)
+// Avancement et revue
 // ---------------------------------------------------------------------------
 
-/// Le remplissage d'une jauge cuivre (budget d'une session) : du cuivre éteint
-/// vers le cuivre clair, de gauche à droite.
-pub fn copper_fill() -> gpui_kit::Background {
-    let stops: [LinearColorStop; 2] = [linear_color_stop(Hsla::from(rgb(0x9C7259)), 0.), linear_color_stop(Hsla::from(rgb(0xE3A07A)), 1.)];
-    linear_gradient(90., stops[0], stops[1])
+/// Le remplissage d'une jauge sous son seuil : gris (`--text-tertiary`). Les
+/// jauges ne prennent la couleur qu'au-delà d'un seuil.
+pub fn meter_fill() -> gpui_kit::Background {
+    text_tertiary().into()
 }
 
-/// Le filet safran en haut d'une carte « Ton tour » : plein à gauche, il
-/// s'efface aux deux tiers.
+/// Le filet d'attente en haut d'une carte « Ton tour » : ambre plein.
 pub fn attention_rule() -> gpui_kit::Background {
-    let solid = Hsla::from(Tone::Attention.solid());
-    let clear = Hsla { a: 0., ..solid };
-    linear_gradient(90., linear_color_stop(solid, 0.), linear_color_stop(clear, 0.7))
+    Tone::Attention.solid().into()
 }
 
-/// Le lavis sauge d'une ligne « fusionnée » : à peine teinté.
-pub fn success_wash() -> Rgba { rgba(0x93BF7F0F) }
+/// Le lavis d'une ligne « fusionnée » : à peine teinté.
+pub fn success_wash() -> Rgba { rgba(0x3DBE7E0F) }
 
-/// L'anneau discret d'une carte « Ton tour » (safran à 22 %).
-pub fn attention_ring() -> Rgba { rgba(0xE9BC5B38) }
+/// L'anneau intérieur d'une carte qui attend (`inset 0 0 0 1px --status-attention-subtle`).
+pub fn attention_ring() -> Rgba { Tone::Attention.subtle() }
 
-/// Le halo d'un point d'état (anneau « en cours » de la chaîne) : sa teinte à 18 %.
+/// Le halo d'un point d'état : sa teinte à 20 %.
 pub fn halo_color(color: Rgba) -> Hsla {
-    Hsla { a: 0.18, ..Hsla::from(color) }
+    Hsla { a: 0.2, ..Hsla::from(color) }
 }
 
-/// Les états : chacun a une teinte de pigment, une forme et un mot (jamais la
-/// couleur seule). Le cuivre (`Accent`) reste réservé à l'action.
+/// Les états : un rôle, une teinte, une forme, un mot. La liste est fermée.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
+    /// Rien à signaler : disque gris.
     Neutral,
-    /// Un humain est attendu : safran.
+    /// Un humain est attendu : ambre, losange.
     Attention,
-    /// Ça tourne : ardoise bleue.
+    /// Un agent travaille : cyan, anneau.
     Running,
-    /// Réussi : sauge.
+    /// C'est fait et vérifié : vert, disque.
     Success,
-    /// Échec : brique.
+    /// Il faut agir : rouge, carré.
     Danger,
-    /// Un seuil est franchi : rouille.
+    /// Un seuil est franchi : orange, triangle.
     Drift,
-    /// En relecture : bruyère.
+    /// Prêt à être relu ou fusionné : violet, disque.
     Review,
-    /// L'action, la sélection : cuivre.
+    /// Information, sélection, recommandé : bleu, disque.
     Accent,
 }
 
 impl Tone {
     pub fn solid(self) -> Rgba {
         match self {
-            Tone::Neutral => rgb(0x93887A),
-            Tone::Attention => rgb(0xE9BC5B),
-            Tone::Running => rgb(0x84AAD6),
-            Tone::Success => rgb(0x93BF7F),
-            Tone::Danger => rgb(0xE3675A),
-            Tone::Drift => rgb(0xD0865E),
-            Tone::Review => rgb(0xB79AE0),
-            Tone::Accent => rgb(0xDA7F4A),
+            Tone::Neutral => rgb(gray::G8),
+            Tone::Attention => rgb(0xF2B23E),
+            Tone::Running => rgb(0x3CC8EA),
+            Tone::Success => rgb(0x3DBE7E),
+            Tone::Danger => rgb(0xF0565E),
+            Tone::Drift => rgb(0xEE8438),
+            Tone::Review => rgb(0xA27CFF),
+            Tone::Accent => rgb(0x2F6BEA),
         }
     }
 
     pub fn text(self) -> Rgba {
         match self {
-            Tone::Neutral => rgb(0xC4B9A8),
-            Tone::Attention => rgb(0xF0CB7A),
-            Tone::Running => rgb(0xA3C1E3),
-            Tone::Success => rgb(0xACD09B),
-            Tone::Danger => rgb(0xF08A7F),
-            Tone::Drift => rgb(0xE3A37F),
-            Tone::Review => rgb(0xCBB5EC),
-            Tone::Accent => rgb(0xE8955F),
+            Tone::Neutral => rgb(gray::G10),
+            Tone::Attention => rgb(0xF6C463),
+            Tone::Running => rgb(0x75DAF2),
+            Tone::Success => rgb(0x6AD69E),
+            Tone::Danger => rgb(0xFF8A8F),
+            Tone::Drift => rgb(0xF7A365),
+            Tone::Review => rgb(0xBFA4FF),
+            Tone::Accent => rgb(0x86B4FF),
         }
     }
 
     pub fn subtle(self) -> Rgba {
         match self {
-            Tone::Neutral => rgba(0x93887A1F),
-            Tone::Attention => rgba(0xE9BC5B21),
-            Tone::Running => rgba(0x84AAD621),
-            Tone::Success => rgba(0x93BF7F1F),
-            Tone::Danger => rgba(0xE3675A21),
-            Tone::Drift => rgba(0xD0865E21),
-            Tone::Review => rgba(0xB79AE021),
-            Tone::Accent => rgba(0xDA7F4A24),
+            Tone::Neutral => rgba(0x8C94A31F),
+            Tone::Attention => rgba(0xF2B23E21),
+            Tone::Running => rgba(0x3CC8EA1F),
+            Tone::Success => rgba(0x3DBE7E21),
+            Tone::Danger => rgba(0xF0565E21),
+            Tone::Drift => rgba(0xEE843821),
+            Tone::Review => rgba(0xA27CFF24),
+            Tone::Accent => rgba(0x4D8DFF24),
         }
     }
 
-    /// Bordure d'une surface teintée (carte, bandeau, toast) : visible sans crier.
+    /// Bordure d'une surface teintée (carte, bandeau, toast).
     pub fn border(self) -> Rgba {
         match self {
-            Tone::Neutral => rgb(0x3A342D),
-            Tone::Attention => rgb(0x5E4C27),
-            Tone::Running => rgb(0x34465C),
-            Tone::Success => rgb(0x3B4D33),
-            Tone::Danger => rgb(0x5E2C27),
-            Tone::Drift => rgb(0x5A3A2B),
-            Tone::Review => rgb(0x4A3E5C),
-            Tone::Accent => rgb(0x6B4128),
+            Tone::Neutral => rgb(gray::G6),
+            Tone::Attention => rgb(0x6B5220),
+            Tone::Running => rgb(0x1F5F6F),
+            Tone::Success => rgb(0x1F5C40),
+            Tone::Danger => rgb(0x73303A),
+            Tone::Drift => rgb(0x6E4024),
+            Tone::Review => rgb(0x4C3C7A),
+            Tone::Accent => rgb(0x2C4E92),
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// Fil d'intention (chantier B)
+// Fil d'intention
 // ---------------------------------------------------------------------------
 
-/// Les initiales de l'humain : un médaillon brun chaud, des lettres pêche.
-pub fn avatar_human_bg() -> Rgba { rgb(0x3B2E25) }
-pub fn avatar_human_fg() -> Rgba { rgb(0xF0C9A8) }
+/// Les initiales de l'humain : l'ardoise.
+pub fn avatar_human_bg() -> Rgba { identity_human() }
+pub fn avatar_human_fg() -> Rgba { identity_human_fg() }
 
-/// Le code en ligne dans un message : pêche sur un lavis cuivre très léger.
-pub fn code_inline_fg() -> Rgba { rgb(0xEDB892) }
-pub fn code_inline_bg() -> Rgba { rgba(0xDA7F4A1A) }
+/// Le code en ligne dans un message.
+pub fn code_inline_fg() -> Rgba { text_code() }
+pub fn code_inline_bg() -> Rgba { bg_hover() }
 
-/// Coloration des blocs de code : mots-clés cuivrés, types en paille, chaînes en sauge.
-pub fn syntax_keyword() -> Rgba { rgb(0xE39A6B) }
-pub fn syntax_type() -> Rgba { rgb(0xD8C38E) }
-pub fn syntax_string() -> Rgba { rgb(0xACD09B) }
+/// Coloration syntaxique (`--code-*`).
+pub fn syntax_keyword() -> Rgba { rgb(0xC59BFF) }
+pub fn syntax_type() -> Rgba { rgb(0x75DAF2) }
+pub fn syntax_string() -> Rgba { rgb(0xA3DB93) }
 
-/// Le filet presque invisible entre deux lignes d'une carte.
-pub fn hairline() -> Rgba { rgba(0xFFF0DC0B) }
+/// Le filet entre deux lignes d'une carte.
+pub fn hairline() -> Rgba { border_subtle() }
 
-/// Le liseré safran en haut de la carte « Ton tour » : il s'éteint vers la droite.
+/// Le liseré en haut de la carte « Ton tour ».
 pub fn turn_rule() -> gpui_kit::Background {
-    linear_gradient(90., linear_color_stop(Hsla::from(Tone::Attention.solid()), 0.), linear_color_stop(Hsla::from(rgba(0xE9BC5B00)), 0.7))
+    attention_rule()
 }
 
-/// L'anneau discret de la carte « Ton tour ».
-pub fn turn_ring() -> Rgba { rgba(0xE9BC5B38) }
+/// La bordure de la carte « Ton tour » (`ui-card--attention`).
+pub fn turn_ring() -> Rgba { Tone::Attention.solid() }
 
 /// Le bas de la zone qui défile se fond dans le plan de travail.
 pub fn fade_to_app() -> gpui_kit::Background {
-    linear_gradient(180., linear_color_stop(Hsla::from(rgba(0x1D1A1700)), 0.), linear_color_stop(Hsla::from(bg_app()), 1.))
+    let app = Hsla::from(bg_app());
+    gpui_kit::linear_gradient(180., gpui_kit::linear_color_stop(Hsla { a: 0., ..app }, 0.), gpui_kit::linear_color_stop(app, 1.))
 }
 
 /// Recherche dans le fil : les occurrences, et celle où l'on est.
-pub fn find_match() -> Rgba { rgba(0xE9BC5B38) }
-pub fn find_current() -> Rgba { rgba(0xE9BC5B8C) }
+pub fn find_match() -> Rgba { rgba(0xF2B23E38) }
+pub fn find_current() -> Rgba { rgba(0xF2B23E8C) }

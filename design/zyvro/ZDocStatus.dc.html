@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Statuts et identité</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 1000px; padding: 56px 72px; display: flex; flex-direction: column; gap: 28px; overflow: hidden">
+  <header style="display: flex; flex-direction: column; gap: 10px">
+    <span class="doc-eyebrow">Composants de base · 4</span>
+    <h1 class="doc-h1">Statuts et identité</h1>
+    <p class="doc-lead">Ce qui dit où en est une chose, et qui la fait. Les états suivent le cycle d’une tâche ; l’identité distingue Claude Code, le manager GPT et les humains.</p>
+  </header>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Cycle d’une tâche</h2><span class="doc-token">ZPill · state · label · size · bare</span></div>
+    <div class="doc-stage" style="padding: 22px 24px; display: flex; flex-direction: column; gap: 18px">
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+        <sc-for list="{{flow}}" as="f" hint-placeholder-count="7">
+          <span style="display: inline-flex; align-items: center; gap: 10px">
+            <dc-import name="ZPill" state="{{f.state}}" hint-size="96px,20px"></dc-import>
+            <sc-if value="{{f.arrow}}" hint-placeholder-val="{{ true }}"><dc-import name="ZIcon" icon="chevron-right" size="14" color="var(--text-tertiary)" hint-size="14px,14px"></dc-import></sc-if>
+          </span>
+        </sc-for>
+      </div>
+      <div style="display: flex; align-items: center; gap: 24px; flex-wrap: wrap">
+        <span class="t-label">Hors du chemin</span>
+        <span style="display: inline-flex; align-items: center; gap: 8px"><dc-import name="ZPill" state="waiting" hint-size="140px,20px"></dc-import><span class="doc-caption">une décision t’attend</span></span>
+        <span style="display: inline-flex; align-items: center; gap: 8px"><dc-import name="ZPill" state="blocked" hint-size="80px,20px"></dc-import><span class="doc-caption">une dépendance manque</span></span>
+        <span style="display: inline-flex; align-items: center; gap: 8px"><dc-import name="ZPill" state="interrupted" hint-size="100px,20px"></dc-import><span class="doc-caption">arrêtée par un seuil ou par toi</span></span>
+        <span style="display: inline-flex; align-items: center; gap: 8px"><dc-import name="ZPill" state="failed" hint-size="70px,20px"></dc-import><span class="doc-caption">échec répété</span></span>
+      </div>
+    </div>
+  </section>
+
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px">
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Points</h2><span class="doc-token">ui-dot</span></div>
+      <div class="doc-stage" style="padding: 18px 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+        <span class="t-sm" style="display: flex; align-items: center; gap: 8px"><span class="ui-dot ui-dot--attention"></span>losange · attend</span>
+        <span class="t-sm" style="display: flex; align-items: center; gap: 8px"><span class="ui-dot ui-dot--running"></span>anneau · tourne</span>
+        <span class="t-sm" style="display: flex; align-items: center; gap: 8px"><span class="ui-dot ui-dot--success"></span>disque · fait</span>
+        <span class="t-sm" style="display: flex; align-items: center; gap: 8px"><span class="ui-dot ui-dot--review"></span>disque · revue</span>
+        <span class="t-sm" style="display: flex; align-items: center; gap: 8px"><span class="ui-dot ui-dot--drift"></span>triangle · dérive</span>
+        <span class="t-sm" style="display: flex; align-items: center; gap: 8px"><span class="ui-dot ui-dot--danger"></span>carré · échec</span>
+        <span class="t-sm" style="display: flex; align-items: center; gap: 8px"><span class="ui-dot ui-dot--accent"></span>disque · prête</span>
+        <span class="t-sm" style="display: flex; align-items: center; gap: 8px"><span class="ui-dot"></span>disque · neutre</span>
+      </div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Compteurs</h2><span class="doc-token">ui-badge</span></div>
+      <div class="doc-stage" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 12px">
+        <span class="t-sm" style="display: flex; align-items: center; gap: 10px"><span class="ui-badge">3</span>décisions qui attendent quelqu’un</span>
+        <span class="t-sm" style="display: flex; align-items: center; gap: 10px"><span class="ui-badge ui-badge--neutral">12</span>simple décompte</span>
+        <span class="t-sm" style="display: flex; align-items: center; gap: 10px"><span class="ui-badge ui-badge--danger">1</span>échec non traité</span>
+        <p class="doc-caption">Un compteur ambre n’apparaît que s’il y a quelqu’un d’attendu. Zéro ne s’affiche jamais.</p>
+      </div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Étiquettes</h2><span class="doc-token">ui-tag</span></div>
+      <div class="doc-stage" style="padding: 18px 20px; display: flex; flex-wrap: wrap; gap: 8px; align-content: flex-start">
+        <span class="ui-tag">Sonnet 5.5 · medium</span>
+        <span class="ui-tag ui-tag--solid">Abonnement Claude</span>
+        <span class="ui-tag t-mono">worktree-t-142</span>
+        <span class="ui-tag"><span class="t-mono t-tertiary">T-142</span> File d’E/S asynchrone</span>
+        <button type="button" class="ui-tag">Permissions : Manual</button>
+        <button type="button" class="ui-tag is-hover">Effort medium</button>
+        <p class="doc-caption" style="width: 100%">Une étiquette bouton ouvre un menu de choix ; une étiquette simple ne fait qu’informer.</p>
+      </div>
+    </section>
+  </div>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Identité : qui travaille</h2><span class="doc-token">ZMark · kind · who · detail · initials · size (xs, sm, md, lg) · withName</span></div>
+    <div class="doc-stage" style="padding: 20px 24px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px">
+      <sc-for list="{{idents}}" as="i" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 12px; min-width: 0">
+          <span class="t-label">{{i.title}}</span>
+          <div style="display: flex; gap: 12px; align-items: center">
+            <dc-import name="ZMark" kind="{{i.kind}}" initials="{{i.initials}}" size="xs" hint-size="16px,16px"></dc-import>
+            <dc-import name="ZMark" kind="{{i.kind}}" initials="{{i.initials}}" size="sm" hint-size="20px,20px"></dc-import>
+            <dc-import name="ZMark" kind="{{i.kind}}" initials="{{i.initials}}" size="md" hint-size="24px,24px"></dc-import>
+            <dc-import name="ZMark" kind="{{i.kind}}" initials="{{i.initials}}" size="lg" hint-size="32px,32px"></dc-import>
+          </div>
+          <dc-import name="ZMark" kind="{{i.kind}}" initials="{{i.initials}}" with-name="{{yes}}" who="{{i.who}}" detail="{{i.detail}}" hint-size="220px,32px"></dc-import>
+          <span class="doc-caption">{{i.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+    <p class="doc-caption">Pictos sur la grille de 16, une teinte par fournisseur : argile pour Claude, jade pour GPT et Codex. Tailles : xs dans une étiquette ou une ligne de méta, sm dans le fil, md par défaut, lg en tête d’écran.</p>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const F = ['draft', 'ready', 'running', 'verifying', 'review', 'approved', 'merged'];
+    return {
+      yes: true, flow: F.map((state, i) => ({ state, arrow: i < F.length - 1 })),
+      idents: [
+        { title: 'Claude Code', kind: 'claude-code', initials: '', who: 'texture-streamer', detail: 'Sonnet 5.5 · abonnement Ultra', note: 'Invite de terminal : une session qui code.' },
+        { title: 'Manager GPT', kind: 'gpt', initials: '', who: 'Manager', detail: 'GPT-6 Luna · forfait ChatGPT Go', note: 'Nœud de coordination : il répartit, il ne code pas.' },
+        { title: 'Codex CLI, en option', kind: 'codex', initials: '', who: 'Relecture croisée', detail: 'si ton forfait ouvre la CLI', note: 'Chevrons de code : relit ce que Claude a écrit.' },
+        { title: 'Humain', kind: 'human', initials: 'MD', who: 'Toi', detail: 'lead · décide et fusionne', note: 'Initiales ; en xs, un picto les remplace.' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

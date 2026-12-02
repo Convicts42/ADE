@@ -1,0 +1,562 @@
+{
+  "artboards": [
+    {
+      "file": "ZCover.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "Zyvro Design System — vue d'ensemble",
+      "page": "fondations"
+    },
+    {
+      "file": "ZColors.dc.html",
+      "x": 1520,
+      "y": 0,
+      "w": 1440,
+      "h": 1560,
+      "title": "Couleurs",
+      "page": "fondations"
+    },
+    {
+      "file": "ZType.dc.html",
+      "x": 3040,
+      "y": 0,
+      "w": 1440,
+      "h": 1040,
+      "title": "Typographie",
+      "page": "fondations"
+    },
+    {
+      "file": "ZSpace.dc.html",
+      "x": 4560,
+      "y": 0,
+      "w": 1440,
+      "h": 1040,
+      "title": "Espace, grille et densité",
+      "page": "fondations"
+    },
+    {
+      "file": "ZShape.dc.html",
+      "x": 6080,
+      "y": 0,
+      "w": 1440,
+      "h": 860,
+      "title": "Rayons, bordures, élévation, mouvement",
+      "page": "fondations"
+    },
+    {
+      "file": "ZIcons.dc.html",
+      "x": 7600,
+      "y": 0,
+      "w": 1440,
+      "h": 1040,
+      "title": "Icônes",
+      "page": "fondations"
+    },
+    {
+      "file": "ZDocButtons.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 1000,
+      "title": "Boutons et touches",
+      "page": "composants"
+    },
+    {
+      "file": "ZDocFields.dc.html",
+      "x": 1520,
+      "y": 0,
+      "w": 1440,
+      "h": 1000,
+      "title": "Champs",
+      "page": "composants"
+    },
+    {
+      "file": "ZDocSelection.dc.html",
+      "x": 3040,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "Sélection : case, choix, interrupteur, segments, onglets",
+      "page": "composants"
+    },
+    {
+      "file": "ZDocStatus.dc.html",
+      "x": 4560,
+      "y": 0,
+      "w": 1440,
+      "h": 1000,
+      "title": "Statuts et identité",
+      "page": "composants"
+    },
+    {
+      "file": "ZDocIndicators.dc.html",
+      "x": 0,
+      "y": 1300,
+      "w": 1440,
+      "h": 900,
+      "title": "Indicateurs : jauge, barrières, KPI",
+      "page": "composants"
+    },
+    {
+      "file": "ZDocFeedback.dc.html",
+      "x": 1520,
+      "y": 1300,
+      "w": 1440,
+      "h": 1000,
+      "title": "Retours : toast, bandeau, info-bulle, vide, chargement",
+      "page": "composants"
+    },
+    {
+      "file": "ZDocSurfaces.dc.html",
+      "x": 3040,
+      "y": 1300,
+      "w": 1440,
+      "h": 1000,
+      "title": "Surfaces : carte, liste, menu, dialogue",
+      "page": "composants"
+    },
+    {
+      "file": "ZDocDecision.dc.html",
+      "x": 0,
+      "y": 2600,
+      "w": 1440,
+      "h": 1300,
+      "title": "Décision",
+      "page": "composants",
+      "is_interactive": true
+    },
+    {
+      "file": "ZDocAgents.dc.html",
+      "x": 1520,
+      "y": 2600,
+      "w": 1440,
+      "h": 1100,
+      "title": "Agents et manager",
+      "page": "composants"
+    },
+    {
+      "file": "ZDocTasks.dc.html",
+      "x": 3040,
+      "y": 2600,
+      "w": 1440,
+      "h": 1000,
+      "title": "Tâches",
+      "page": "composants"
+    },
+    {
+      "file": "ZDocSession.dc.html",
+      "x": 4560,
+      "y": 2600,
+      "w": 1440,
+      "h": 1300,
+      "title": "Session, code et diagnostics",
+      "page": "composants"
+    },
+    {
+      "file": "ZDocShell.dc.html",
+      "x": 6080,
+      "y": 2600,
+      "w": 1440,
+      "h": 1000,
+      "title": "Coque : barre de titre, rail, barre d'état, palette",
+      "page": "composants"
+    },
+    {
+      "file": "ZIcon.dc.html",
+      "x": 0,
+      "y": 4360,
+      "w": 64,
+      "h": 64,
+      "title": "ZIcon",
+      "page": "composants"
+    },
+    {
+      "file": "ZButton.dc.html",
+      "x": 144,
+      "y": 4360,
+      "w": 240,
+      "h": 64,
+      "title": "ZButton",
+      "page": "composants"
+    },
+    {
+      "file": "ZPill.dc.html",
+      "x": 464,
+      "y": 4360,
+      "w": 180,
+      "h": 64,
+      "title": "ZPill",
+      "page": "composants"
+    },
+    {
+      "file": "ZMark.dc.html",
+      "x": 724,
+      "y": 4360,
+      "w": 64,
+      "h": 64,
+      "title": "ZMark",
+      "page": "composants"
+    },
+    {
+      "file": "ZField.dc.html",
+      "x": 868,
+      "y": 4360,
+      "w": 320,
+      "h": 96,
+      "title": "ZField",
+      "page": "composants",
+      "is_interactive": true
+    },
+    {
+      "file": "ZSwitch.dc.html",
+      "x": 1268,
+      "y": 4360,
+      "w": 320,
+      "h": 64,
+      "title": "ZSwitch",
+      "page": "composants",
+      "is_interactive": true
+    },
+    {
+      "file": "ZSegmented.dc.html",
+      "x": 1668,
+      "y": 4360,
+      "w": 200,
+      "h": 64,
+      "title": "ZSegmented",
+      "page": "composants",
+      "is_interactive": true
+    },
+    {
+      "file": "ZTabs.dc.html",
+      "x": 1948,
+      "y": 4360,
+      "w": 420,
+      "h": 64,
+      "title": "ZTabs",
+      "page": "composants",
+      "is_interactive": true
+    },
+    {
+      "file": "ZMeter.dc.html",
+      "x": 0,
+      "y": 4820,
+      "w": 320,
+      "h": 80,
+      "title": "ZMeter",
+      "page": "composants"
+    },
+    {
+      "file": "ZGates.dc.html",
+      "x": 400,
+      "y": 4820,
+      "w": 200,
+      "h": 64,
+      "title": "ZGates",
+      "page": "composants"
+    },
+    {
+      "file": "ZKpi.dc.html",
+      "x": 680,
+      "y": 4820,
+      "w": 220,
+      "h": 150,
+      "title": "ZKpi",
+      "page": "composants"
+    },
+    {
+      "file": "ZToast.dc.html",
+      "x": 980,
+      "y": 4820,
+      "w": 400,
+      "h": 96,
+      "title": "ZToast",
+      "page": "composants"
+    },
+    {
+      "file": "ZBanner.dc.html",
+      "x": 1460,
+      "y": 4820,
+      "w": 720,
+      "h": 72,
+      "title": "ZBanner",
+      "page": "composants"
+    },
+    {
+      "file": "ZEmpty.dc.html",
+      "x": 2260,
+      "y": 4820,
+      "w": 480,
+      "h": 220,
+      "title": "ZEmpty",
+      "page": "composants"
+    },
+    {
+      "file": "ZMenu.dc.html",
+      "x": 2820,
+      "y": 4820,
+      "w": 280,
+      "h": 220,
+      "title": "ZMenu",
+      "page": "composants",
+      "is_interactive": true
+    },
+    {
+      "file": "ZDecisionCard.dc.html",
+      "x": 0,
+      "y": 5420,
+      "w": 760,
+      "h": 360,
+      "title": "ZDecisionCard",
+      "page": "composants",
+      "is_interactive": true
+    },
+    {
+      "file": "ZDecisionRow.dc.html",
+      "x": 840,
+      "y": 5420,
+      "w": 880,
+      "h": 72,
+      "title": "ZDecisionRow",
+      "page": "composants"
+    },
+    {
+      "file": "ZAgentRow.dc.html",
+      "x": 1800,
+      "y": 5420,
+      "w": 880,
+      "h": 64,
+      "title": "ZAgentRow",
+      "page": "composants"
+    },
+    {
+      "file": "ZSessionCard.dc.html",
+      "x": 2760,
+      "y": 5420,
+      "w": 280,
+      "h": 280,
+      "title": "ZSessionCard",
+      "page": "composants"
+    },
+    {
+      "file": "ZSubagentCard.dc.html",
+      "x": 3120,
+      "y": 5420,
+      "w": 340,
+      "h": 110,
+      "title": "ZSubagentCard",
+      "page": "composants"
+    },
+    {
+      "file": "ZManagerEntry.dc.html",
+      "x": 3540,
+      "y": 5420,
+      "w": 380,
+      "h": 120,
+      "title": "ZManagerEntry",
+      "page": "composants"
+    },
+    {
+      "file": "ZTaskCard.dc.html",
+      "x": 4000,
+      "y": 5420,
+      "w": 260,
+      "h": 220,
+      "title": "ZTaskCard",
+      "page": "composants"
+    },
+    {
+      "file": "ZMessage.dc.html",
+      "x": 0,
+      "y": 6180,
+      "w": 720,
+      "h": 96,
+      "title": "ZMessage",
+      "page": "composants"
+    },
+    {
+      "file": "ZToolCalls.dc.html",
+      "x": 800,
+      "y": 6180,
+      "w": 600,
+      "h": 160,
+      "title": "ZToolCalls",
+      "page": "composants",
+      "is_interactive": true
+    },
+    {
+      "file": "ZCheckpoint.dc.html",
+      "x": 1480,
+      "y": 6180,
+      "w": 820,
+      "h": 56,
+      "title": "ZCheckpoint",
+      "page": "composants"
+    },
+    {
+      "file": "ZDiff.dc.html",
+      "x": 2380,
+      "y": 6180,
+      "w": 720,
+      "h": 260,
+      "title": "ZDiff",
+      "page": "composants"
+    },
+    {
+      "file": "ZDiagnostic.dc.html",
+      "x": 3180,
+      "y": 6180,
+      "w": 880,
+      "h": 56,
+      "title": "ZDiagnostic",
+      "page": "composants"
+    },
+    {
+      "file": "ZTitleBar.dc.html",
+      "x": 0,
+      "y": 6820,
+      "w": 1440,
+      "h": 44,
+      "title": "ZTitleBar",
+      "page": "composants",
+      "is_interactive": true
+    },
+    {
+      "file": "ZStatusBar.dc.html",
+      "x": 0,
+      "y": 6984,
+      "w": 1440,
+      "h": 40,
+      "title": "ZStatusBar",
+      "page": "composants"
+    },
+    {
+      "file": "ZRail.dc.html",
+      "x": 1520,
+      "y": 6820,
+      "w": 52,
+      "h": 820,
+      "title": "ZRail",
+      "page": "composants",
+      "is_interactive": true
+    },
+    {
+      "file": "ZPalette.dc.html",
+      "x": 1652,
+      "y": 6820,
+      "w": 640,
+      "h": 420,
+      "title": "ZPalette",
+      "page": "composants",
+      "is_interactive": true
+    }
+  ],
+  "annotations": [
+    {
+      "id": "t_fond",
+      "x": 0,
+      "y": -260,
+      "w": 240,
+      "maxW": 8000,
+      "text": "Zyvro Design System · Fondations",
+      "kind": "title1",
+      "page": "fondations"
+    },
+    {
+      "id": "t_base",
+      "x": 0,
+      "y": -260,
+      "w": 240,
+      "maxW": 6000,
+      "text": "Composants de base",
+      "kind": "title1",
+      "page": "composants"
+    },
+    {
+      "id": "t_mol",
+      "x": 0,
+      "y": 1060,
+      "w": 240,
+      "maxW": 4480,
+      "text": "Indicateurs, retours, surfaces",
+      "kind": "title1",
+      "page": "composants"
+    },
+    {
+      "id": "t_zy",
+      "x": 0,
+      "y": 2360,
+      "w": 240,
+      "maxW": 7520,
+      "text": "Composants Zyvro",
+      "kind": "title1",
+      "page": "composants"
+    },
+    {
+      "id": "t_mast",
+      "x": 0,
+      "y": 4100,
+      "w": 240,
+      "maxW": 2368,
+      "text": "Masters de base — un fichier par composant",
+      "kind": "title1",
+      "page": "composants"
+    },
+    {
+      "id": "t_mind",
+      "x": 0,
+      "y": 4560,
+      "w": 240,
+      "maxW": 3100,
+      "text": "Masters indicateurs, retours, surfaces",
+      "kind": "title1",
+      "page": "composants"
+    },
+    {
+      "id": "t_mastz",
+      "x": 0,
+      "y": 5160,
+      "w": 240,
+      "maxW": 4260,
+      "text": "Masters Zyvro",
+      "kind": "title1",
+      "page": "composants"
+    },
+    {
+      "id": "t_msess",
+      "x": 0,
+      "y": 5920,
+      "w": 240,
+      "maxW": 4060,
+      "text": "Masters session",
+      "kind": "title1",
+      "page": "composants"
+    },
+    {
+      "id": "t_mcoque",
+      "x": 0,
+      "y": 6560,
+      "w": 240,
+      "maxW": 2292,
+      "text": "Masters coque",
+      "kind": "title1",
+      "page": "composants"
+    }
+  ],
+  "launch": {
+    "view": "canvas",
+    "page": "fondations"
+  },
+  "pages": [
+    {
+      "id": "fondations",
+      "name": "Design system · Fondations"
+    },
+    {
+      "id": "composants",
+      "name": "Design system · Composants"
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZMenu</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="ui ui-popover ui-menu" role="menu" aria-label="{{label}}" style="width: 100%">
+  <sc-if value="{{hasTitle}}" hint-placeholder-val="{{ true }}"><span class="t-label ui-menu__title" role="presentation">{{title}}</span></sc-if>
+  <sc-for list="{{items}}" as="it" hint-placeholder-count="4">
+    <sc-if value="{{it.sep}}" hint-placeholder-val="{{ false }}"><span class="ui-menu__sep" role="separator"></span></sc-if>
+    <sc-if value="{{it.item}}" hint-placeholder-val="{{ true }}">
+      <button type="button" role="menuitem" class="ui-menu__item {{it.cls}}" tabindex="{{it.tab}}" aria-keyshortcuts="{{it.shortcut}}" onClick="{{it.pick}}">
+        <sc-if value="{{it.hasIcon}}" hint-placeholder-val="{{ true }}"><span class="ui-menu__icon"><dc-import name="ZIcon" icon="{{it.icon}}" size="14" hint-size="14px,14px"></dc-import></span></sc-if>
+        <span class="t-ell" style="flex: 1">{{it.text}}</span>
+        <sc-if value="{{it.hasKbd}}" hint-placeholder-val="{{ true }}"><span class="ui-kbd-group" aria-hidden="true"><sc-for list="{{it.keys}}" as="k" hint-placeholder-count="1"><kbd class="ui-kbd">{{k.k}}</kbd></sc-for></span></sc-if>
+      </button>
+    </sc-if>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"title":{"editor":"text","default":"Permission · Shell"},"items":{"editor":"text","default":"check:Autoriser une fois:A|layers:Pour cette session:S|eye:Afficher la commande:C|---|!close:Refuser avec un message:R"},"value":{"editor":"int","default":0,"min":-1,"max":12},"label":{"editor":"text","default":"Actions"},"onSelect":{"editor":null},"$preview":{"width":280,"height":220}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const st = this.state || {};
+    const sel = st.sel !== undefined ? st.sel : Number(p.value ?? 0);
+    const title = p.title ?? '';
+    // Syntaxe : « icône:libellé:touche », « --- » pour un séparateur, « ! » en tête pour une action destructrice.
+    const raw = String(p.items ?? 'check:Autoriser une fois:A|layers:Pour cette session:S|eye:Afficher la commande:C|---|!close:Refuser avec un message:R').split('|');
+    let idx = -1;
+    const items = raw.map((r) => {
+      if (r.trim() === '---') return { sep: true, item: false };
+      idx += 1;
+      const i = idx;
+      const danger = r.startsWith('!');
+      const parts = (danger ? r.slice(1) : r).split(':');
+      const kbd = (parts[2] || '').trim();
+      const keys = kbd ? kbd.split(/\s+/) : [];
+      return {
+        sep: false, item: true, icon: parts[0], hasIcon: !!parts[0], text: parts[1] || '',
+        keys: keys.map((k) => ({ k })), hasKbd: keys.length > 0,
+        shortcut: keys.length === 1 ? keys[0] : null,
+        cls: [i === sel ? 'is-selected' : '', danger ? 'ui-menu__item--danger' : ''].filter(Boolean).join(' '),
+        tab: i === Math.max(sel, 0) ? 0 : -1,
+        pick: () => { this.setState({ sel: i }); if (typeof p.onSelect === 'function') p.onSelect(i); }
+      };
+    });
+    return { title, hasTitle: !!title, label: p.label ?? (title || 'Actions'), items };
+  }
+}
+</script>
+</body>
+</html>

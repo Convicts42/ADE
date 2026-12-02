@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZMeter</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="ui" style="display: flex; flex-direction: column; gap: {{gap}}; width: 100%; min-width: 0">
+  <div class="ui-meter-head {{headCls}}">
+    <span class="ui-meter-head__label t-ell">{{label}}</span>
+    <span class="ui-meter-head__value {{valCls}}"><sc-if value="{{hasLevel}}" hint-placeholder-val="{{ false }}"><span class="ui-dot ui-dot--sm {{dotCls}}" aria-hidden="true"></span></sc-if>{{value}}</span>
+  </div>
+  <span class="ui-meter {{meterCls}}" role="meter" aria-label="{{label}}" aria-valuemin="0" aria-valuemax="{{max}}" aria-valuenow="{{now}}" aria-valuetext="{{valueText}}"><i style="width: {{w}}"></i><sc-if value="{{hasMark}}" hint-placeholder-val="{{ true }}"><b style="left: {{mk}}"></b></sc-if></span>
+  <sc-if value="{{hasNote}}" hint-placeholder-val="{{ true }}"><span class="t-xs t-ell {{noteCls}}">{{note}}</span></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"label":{"editor":"text","default":"Claude Ultra · semaine"},"value":{"editor":"text","default":"41 %"},"pct":{"editor":"range","default":41,"min":0,"max":130,"unit":"%"},"note":{"editor":"text","default":"réinitialisée jeudi à 09:00"},"threshold":{"editor":"int","default":80,"min":0,"max":100},"critical":{"editor":"int","default":90,"min":0,"max":100},"tone":{"editor":"enum","options":["auto","attention","accent","success","running"],"default":"auto"},"size":{"editor":"enum","options":["md","lg"],"default":"lg"},"compact":{"editor":"boolean","default":false},"$preview":{"width":320,"height":80}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const pct = Math.max(0, Number(p.pct ?? 0));
+    const th = Number(p.threshold ?? 80);
+    const crit = Number(p.critical ?? 90);
+    const tone = p.tone ?? 'auto';
+    const note = p.note ?? '';
+    const compact = !!(p.compact ?? false);
+    // Neutre sous le seuil d’alerte, orange (triangle) au-delà, rouge (carré) au seuil critique.
+    const level = tone === 'auto' ? (pct >= crit ? 'crit' : (pct >= th ? 'warn' : '')) : '';
+    const fill = tone === 'auto' ? (level ? 'ui-meter--' + level : '') : 'ui-meter--' + tone;
+    const label = p.label ?? '';
+    const value = p.value ?? Math.round(pct) + ' %';
+    return {
+      label, value, note, hasNote: !!note,
+      gap: compact ? '4px' : '6px',
+      headCls: compact ? 't-xs' : 't-sm',
+      valCls: level ? 'is-' + level : '',
+      hasLevel: !!level, dotCls: level === 'crit' ? 'ui-dot--danger' : 'ui-dot--drift',
+      meterCls: [fill, (p.size ?? 'lg') === 'lg' ? 'ui-meter--lg' : ''].filter(Boolean).join(' '),
+      w: Math.min(pct, 100) + '%', mk: th + '%', hasMark: tone === 'auto' && th > 0 && th < 100,
+      noteCls: level === 'crit' ? 't-del' : 't-tertiary',
+      now: Math.round(pct), max: Math.max(100, Math.round(pct)),
+      valueText: value + (level === 'crit' ? ', seuil critique franchi' : (level === 'warn' ? ', seuil d’alerte franchi' : ''))
+    };
+  }
+}
+</script>
+</body>
+</html>

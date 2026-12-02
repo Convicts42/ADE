@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZSubagentCard</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<article class="ui ui-card {{cls}}" aria-label="{{aria}}" style="padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; width: 100%">
+  <div style="display: flex; align-items: center; gap: 8px; min-width: 0; height: 20px">
+    <span style="width: 8px; display: flex; justify-content: center; flex: none"><span class="ui-dot {{dot}}" role="img" aria-label="{{stateLabel}}"></span></span>
+    <span class="t-sm t-semibold" style="flex: none">{{role}}</span>
+    <span class="ui-tag ui-tag--sm">{{model}}</span>
+    <sc-if value="{{readonly}}" hint-placeholder-val="{{ false }}"><span class="ui-tag ui-tag--sm" title="Ne modifie aucun fichier">lecture seule</span></sc-if>
+    <span class="t-xs t-tertiary t-num t-ell" style="margin-left: auto">{{meta}}</span>
+  </div>
+  <p class="t-xs t-secondary" style="line-height: 1.5; padding-left: 16px">{{text}}</p>
+  <sc-if value="{{running}}" hint-placeholder-val="{{ false }}"><span class="ui-meter ui-meter--running" role="progressbar" aria-label="Avancement" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{progressNum}}" style="margin: 4px 0 0 16px"><i style="width: {{progress}}"></i></span></sc-if>
+</article>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"role":{"editor":"enum","options":["explorer","implementer","reviewer","build-fixer"],"default":"explorer"},"model":{"editor":"text","default":"Haiku 5.5"},"state":{"editor":"enum","options":["running","done","planned"],"default":"done"},"text":{"editor":"text","default":"14 appelants de RequestMip, tous sur le thread de rendu. Aucun n’attend le résultat, sauf EditorPreview."},"meta":{"editor":"text","default":"7 tours · 18 k lus · 0,04 $"},"progress":{"editor":"range","default":40,"min":0,"max":100,"unit":"%"},"$preview":{"width":340,"height":110}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const role = p.role ?? 'explorer';
+    const state = p.state ?? 'done';
+    // état → [point, bordure de carte, mot]
+    const S = { running: ['ui-dot--running', 'ui-card--running', 'en cours'], done: ['ui-dot--success', '', 'terminé'], planned: ['', 'ui-card--dashed', 'prévu'] };
+    const s = S[state] || S.done;
+    const progress = Math.max(0, Math.min(100, Number(p.progress ?? 40)));
+    return {
+      role, model: p.model ?? 'Haiku 5.5', readonly: role === 'explorer' || role === 'reviewer',
+      dot: s[0], cls: s[1], stateLabel: 'Sous-agent ' + s[2], aria: 'Sous-agent ' + role + ', ' + s[2],
+      text: p.text ?? '14 appelants de RequestMip, tous sur le thread de rendu. Aucun n’attend le résultat, sauf EditorPreview.',
+      meta: p.meta ?? '7 tours · 18 k lus · 0,04 $',
+      running: state === 'running', progress: progress + '%', progressNum: progress
+    };
+  }
+}
+</script>
+</body>
+</html>

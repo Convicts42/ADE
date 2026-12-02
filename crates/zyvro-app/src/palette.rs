@@ -180,7 +180,7 @@ impl Palette {
 }
 
 /// Une ligne de la palette : la sélection (clavier ou pointeur) prend le fond
-/// en relief et le liseré cuivre, posé sur le bord de la palette.
+/// bleu discret (`--bg-selected`).
 fn palette_row(id: impl Into<gpui_kit::ElementId>, on: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
         .id(id)
@@ -194,11 +194,7 @@ fn palette_row(id: impl Into<gpui_kit::ElementId>, on: bool) -> gpui_kit::Statef
         .rounded(u(radius::MD))
         .cursor_pointer()
         .text_size(u(text::CONTROL))
-        .when(on, |d| {
-            d.bg(theme::bg_hover()).child(
-                div().absolute().left(u(-ROW_INSET)).top(u(sp::S4)).bottom(u(sp::S4)).w(u(3.)).rounded_r(u(3.)).bg(theme::action_primary()),
-            )
-        })
+        .when(on, |d| d.bg(theme::bg_selected()))
         .active(|s| s.bg(theme::bg_active()))
 }
 

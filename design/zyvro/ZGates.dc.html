@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZGates</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<span class="ui" style="display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; row-gap: 6px">
+  <span class="ui-gates" role="img" aria-label="{{aria}}" title="{{aria}}">
+    <sc-for list="{{gates}}" as="g" hint-placeholder-count="6"><span class="ui-gate {{g.c}} {{sizeCls}}">{{g.l}}</span></sc-for>
+  </span>
+  <sc-if value="{{labels}}" hint-placeholder-val="{{ false }}">
+    <span class="t-xs t-secondary" aria-hidden="true" style="display: inline-flex; gap: 12px; flex-wrap: wrap">
+      <sc-for list="{{gates}}" as="g" hint-placeholder-count="6"><span style="display: inline-flex; gap: 4px; align-items: baseline"><span class="t-mono t-tertiary" style="font-size: var(--text-2xs)">{{g.l}}</span>{{g.name}}</span></sc-for>
+    </span>
+  </sc-if>
+</span>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"states":{"editor":"text","default":"oooow-"},"size":{"editor":"enum","options":["md","sm"],"default":"md"},"labels":{"editor":"boolean","default":false},"$preview":{"width":200,"height":64}}'>
+class Component extends DCLogic {
+  renderVals() {
+    // Une lettre par barrière ; un code par état : o passée, r en cours, x échec, w t’attend, - à venir.
+    const s = String(this.props.states ?? '------').padEnd(6, '-');
+    const C = { o: 'ui-gate--success', r: 'ui-gate--running', x: 'ui-gate--danger', w: 'ui-gate--attention', '-': '' };
+    const W = { o: 'passée', r: 'en cours', x: 'en échec', w: 'attend ta décision', '-': 'à venir' };
+    const N = ['Build', 'Tests', 'Format', 'Revue', 'Approbation', 'Fusion'];
+    const L = ['B', 'T', 'F', 'R', 'H', 'M'];
+    return {
+      gates: L.map((l, i) => ({ l, c: C[s[i]] || '', name: N[i].toLowerCase() })),
+      aria: 'Barrières : ' + N.map((n, i) => n + ' ' + (W[s[i]] || 'à venir')).join(', '),
+      sizeCls: (this.props.size ?? 'md') === 'sm' ? 'ui-gate--sm' : '',
+      labels: !!(this.props.labels ?? false)
+    };
+  }
+}
+</script>
+</body>
+</html>

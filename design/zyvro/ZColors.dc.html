@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Couleurs</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 1560px; padding: 64px 72px; display: flex; flex-direction: column; gap: 40px; overflow: hidden">
+  <header style="display: flex; flex-direction: column; gap: 10px">
+    <span class="doc-eyebrow">Fondations · 1</span>
+    <h1 class="doc-h1">Couleurs</h1>
+    <p class="doc-lead">Deux niveaux. Les primitives sont des valeurs brutes ; les tokens sémantiques disent à quoi elles servent. Un composant ne lit jamais une primitive.</p>
+  </header>
+
+  <section style="display: flex; flex-direction: column; gap: 14px">
+    <div style="display: flex; align-items: baseline; gap: 12px"><h2 class="doc-h2">Gris graphite</h2><span class="doc-caption">13 pas, légèrement froids. Les fonds vivent de 1 à 5, les bordures de 5 à 7, le texte de 9 à 12.</span></div>
+    <ul style="display: grid; grid-template-columns: repeat(13, minmax(0, 1fr)); gap: 6px">
+      <sc-for list="{{grays}}" as="g" hint-placeholder-count="13">
+        <li style="display: flex; flex-direction: column; gap: 6px">
+          <span style="height: 72px; border-radius: 8px; background: {{g.hex}}; border: 1px solid {{g.edge}}"></span>
+          <span class="doc-token">{{g.step}}</span>
+          <span class="doc-caption t-mono">{{g.hex}}</span>
+        </li>
+      </sc-for>
+    </ul>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 14px">
+    <div style="display: flex; align-items: baseline; gap: 12px"><h2 class="doc-h2">Teintes</h2><span class="doc-caption">Chaque teinte a quatre pas : fond discret, bordure, plein, texte. Toutes passent 4,5:1 en texte sur les fonds sombres.</span></div>
+    <ul style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px">
+      <sc-for list="{{hues}}" as="h" hint-placeholder-count="7">
+        <li class="doc-panel" style="padding: 12px; display: flex; flex-direction: column; gap: 8px">
+          <span style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; height: 44px">
+            <span style="border-radius: 5px; background: {{h.subtle}}; border: 1px solid var(--border-subtle)"></span>
+            <span style="border-radius: 5px; background: {{h.border}}"></span>
+            <span style="border-radius: 5px; background: {{h.solid}}"></span>
+            <span style="border-radius: 5px; background: {{h.text}}"></span>
+          </span>
+          <span class="t-semibold t-sm">{{h.name}}</span>
+          <span class="doc-token">--zds-{{h.key}}-*</span>
+          <span class="doc-caption">{{h.role}}</span>
+        </li>
+      </sc-for>
+    </ul>
+  </section>
+
+  <section style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <h2 class="doc-h2">Fonds</h2>
+      <ul style="display: flex; flex-direction: column; gap: 6px">
+        <sc-for list="{{bgs}}" as="b" hint-placeholder-count="8">
+          <li style="display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 10px; align-items: center">
+            <span style="height: 28px; border-radius: 6px; background: {{b.v}}; border: 1px solid var(--border-default)"></span>
+            <span style="display: flex; flex-direction: column; min-width: 0"><span class="doc-token" style="color: var(--text-primary)">{{b.t}}</span><span class="doc-caption">{{b.use}}</span></span>
+            <span class="doc-caption t-mono">{{b.ref}}</span>
+          </li>
+        </sc-for>
+      </ul>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <h2 class="doc-h2">Texte</h2>
+      <ul style="display: flex; flex-direction: column; gap: 6px">
+        <sc-for list="{{texts}}" as="t" hint-placeholder-count="6">
+          <li class="doc-panel" style="padding: 8px 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center">
+            <span style="display: flex; flex-direction: column; min-width: 0"><span style="color: {{t.v}}; font-weight: 500">{{t.sample}}</span><span class="doc-token">{{t.t}}</span></span>
+            <span class="t-num t-sm t-secondary">{{t.ratio}}</span>
+          </li>
+        </sc-for>
+      </ul>
+      <p class="doc-caption">Contrastes mesurés sur --bg-panel. Le texte tertiaire reste au-dessus de 4,5:1, même à 11 px.</p>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <h2 class="doc-h2">Bordures et focus</h2>
+      <ul style="display: flex; flex-direction: column; gap: 10px">
+        <li style="display: flex; align-items: center; gap: 12px"><span style="width: 120px; height: 36px; border-radius: 8px; border: 1px solid var(--border-subtle); background: var(--bg-raised)"></span><span style="display: flex; flex-direction: column"><span class="doc-token" style="color: var(--text-primary)">--border-subtle</span><span class="doc-caption">cartes, séparateurs</span></span></li>
+        <li style="display: flex; align-items: center; gap: 12px"><span style="width: 120px; height: 36px; border-radius: 8px; border: 1px solid var(--border-default); background: var(--bg-raised)"></span><span style="display: flex; flex-direction: column"><span class="doc-token" style="color: var(--text-primary)">--border-default</span><span class="doc-caption">champs, boutons</span></span></li>
+        <li style="display: flex; align-items: center; gap: 12px"><span style="width: 120px; height: 36px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg-raised)"></span><span style="display: flex; flex-direction: column"><span class="doc-token" style="color: var(--text-primary)">--border-strong</span><span class="doc-caption">survol d’un champ</span></span></li>
+        <li style="display: flex; align-items: center; gap: 12px"><span style="width: 120px; height: 36px; border-radius: 8px; border: 1px solid var(--border-default); background: var(--bg-raised); outline: 2px solid var(--focus-ring); outline-offset: 2px"></span><span style="display: flex; flex-direction: column"><span class="doc-token" style="color: var(--text-primary)">--focus-ring</span><span class="doc-caption">2 px, à 2 px du bord, toujours</span></span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 14px">
+    <div style="display: flex; align-items: baseline; gap: 12px"><h2 class="doc-h2">États</h2><span class="doc-caption">Un rôle, une teinte, une forme, un mot. La liste est fermée : on n’ajoute pas d’état sans ajouter de forme.</span></div>
+    <div role="table" aria-label="Tokens d’état" style="display: flex; flex-direction: column">
+      <div role="row" style="display: grid; grid-template-columns: 200px 150px 110px minmax(0, 1fr) minmax(0, 1.3fr); gap: 16px; padding: 8px 12px; border-bottom: 1px solid var(--border-default)">
+        <span role="columnheader" class="t-label">Token</span><span role="columnheader" class="t-label">Pastille</span><span role="columnheader" class="t-label">Forme</span><span role="columnheader" class="t-label">Signifie</span><span role="columnheader" class="t-label">Exemples</span>
+      </div>
+      <sc-for list="{{states}}" as="s" hint-placeholder-count="8">
+        <div role="row" style="display: grid; grid-template-columns: 200px 150px 110px minmax(0, 1fr) minmax(0, 1.3fr); gap: 16px; padding: 8px 12px; align-items: center; border-bottom: 1px solid var(--border-subtle)">
+          <span role="cell" class="doc-token" style="color: var(--text-primary)">--status-{{s.key}}</span>
+          <span role="cell"><span class="ui-pill {{s.pill}}">{{s.label}}</span></span>
+          <span role="cell" class="t-sm t-secondary">{{s.shape}}</span>
+          <span role="cell" class="t-sm">{{s.means}}</span>
+          <span role="cell" class="t-sm t-secondary">{{s.examples}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div class="doc-panel doc-do" style="padding: 16px; display: flex; flex-direction: column; gap: 6px"><span class="doc-h3" style="color: var(--status-success-text)">À faire</span><p class="doc-body t-sm">Laisser un écran entièrement neutre quand rien n’attend personne. La couleur doit rester une information.</p></div>
+    <div class="doc-panel doc-dont" style="padding: 16px; display: flex; flex-direction: column; gap: 6px"><span class="doc-h3" style="color: var(--status-danger-text)">À éviter</span><p class="doc-body t-sm">L’ambre pour décorer un titre, le rouge pour un simple bouton secondaire, une teinte d’état sur un graphique de série.</p></div>
+    <div class="doc-panel" style="padding: 16px; display: flex; align-items: center; gap: 16px">
+      <span style="width: 120px; height: 40px; border-radius: 8px; background: linear-gradient(135deg, var(--zds-brand-cyan), var(--zds-brand-blue) 55%, var(--zds-brand-violet)); flex: none"></span>
+      <p class="doc-body t-sm">Le dégradé de marque n’existe que dans le nœud du logo.</p>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1560}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const G = ['#07080B', '#0B0C10', '#111319', '#161921', '#1D212B', '#242934', '#343A47', '#4A5161', '#6B7383', '#8C94A3', '#AEB5C2', '#CDD2DB', '#E8EBF1'];
+    return {
+      grays: G.map((hex, i) => ({ step: 'gray-' + i, hex, edge: i < 4 ? '#242934' : 'transparent' })),
+      hues: [
+        { key: 'blue', name: 'Bleu', role: 'action, sélection, focus', subtle: 'var(--zds-blue-subtle)', border: 'var(--zds-blue-border)', solid: 'var(--zds-blue-solid)', text: 'var(--zds-blue-text)' },
+        { key: 'amber', name: 'Ambre', role: 'attend un humain', subtle: 'var(--zds-amber-subtle)', border: 'var(--zds-amber-border)', solid: 'var(--zds-amber-solid)', text: 'var(--zds-amber-text)' },
+        { key: 'cyan', name: 'Cyan', role: 'un agent tourne', subtle: 'var(--zds-cyan-subtle)', border: 'var(--zds-cyan-border)', solid: 'var(--zds-cyan-solid)', text: 'var(--zds-cyan-text)' },
+        { key: 'green', name: 'Vert', role: 'réussi, fusionné', subtle: 'var(--zds-green-subtle)', border: 'var(--zds-green-border)', solid: 'var(--zds-green-solid)', text: 'var(--zds-green-text)' },
+        { key: 'orange', name: 'Orange', role: 'dérive, seuil franchi', subtle: 'var(--zds-orange-subtle)', border: 'var(--zds-orange-border)', solid: 'var(--zds-orange-solid)', text: 'var(--zds-orange-text)' },
+        { key: 'red', name: 'Rouge', role: 'échec, critique', subtle: 'var(--zds-red-subtle)', border: 'var(--zds-red-border)', solid: 'var(--zds-red-solid)', text: 'var(--zds-red-text)' },
+        { key: 'violet', name: 'Violet', role: 'revue, fusion', subtle: 'var(--zds-violet-subtle)', border: 'var(--zds-violet-border)', solid: 'var(--zds-violet-solid)', text: 'var(--zds-violet-text)' }
+      ],
+      bgs: [
+        { t: '--bg-app', v: 'var(--bg-app)', ref: 'gray-1', use: 'fenêtre' },
+        { t: '--bg-panel', v: 'var(--bg-panel)', ref: 'gray-2', use: 'panneaux, barres' },
+        { t: '--bg-raised', v: 'var(--bg-raised)', ref: 'gray-3', use: 'cartes, menus' },
+        { t: '--bg-hover', v: 'var(--bg-hover)', ref: 'gray-4', use: 'survol, bouton secondaire' },
+        { t: '--bg-active', v: 'var(--bg-active)', ref: 'gray-5', use: 'pressé, sélection forte' },
+        { t: '--bg-inset', v: 'var(--bg-inset)', ref: '#0A0B0F', use: 'champs, code, terminal' },
+        { t: '--bg-selected', v: 'var(--bg-selected)', ref: 'blue-subtle', use: 'ligne sélectionnée' },
+        { t: '--bg-overlay', v: 'var(--bg-overlay)', ref: 'noir 64 %', use: 'sous la palette, les dialogues' }
+      ],
+      texts: [
+        { t: '--text-primary', v: 'var(--text-primary)', sample: 'Texte principal', ratio: '15,4:1' },
+        { t: '--text-secondary', v: 'var(--text-secondary)', sample: 'Texte secondaire', ratio: '8,9:1' },
+        { t: '--text-tertiary', v: 'var(--text-tertiary)', sample: 'Méta, labels', ratio: '6,0:1' },
+        { t: '--text-link', v: 'var(--text-link)', sample: 'Lien, onglet actif', ratio: '8,7:1' },
+        { t: '--text-disabled', v: 'var(--text-disabled)', sample: 'Inactif, jamais seul', ratio: '2,5:1' },
+        { t: '--text-on-solid', v: '#fff', sample: 'Sur bouton principal', ratio: '4,8:1' }
+      ],
+      states: [
+        { key: 'attention', pill: 'ui-pill--attention', label: 'Attend', shape: 'losange', means: 'Un humain est attendu', examples: 'permission, question, revue à faire, quota' },
+        { key: 'running', pill: 'ui-pill--running', label: 'En cours', shape: 'anneau', means: 'Un agent travaille', examples: 'tâche en cours, vérification, barrière en cours' },
+        { key: 'success', pill: 'ui-pill--success', label: 'Réussi', shape: 'disque', means: 'C’est fait et vérifié', examples: 'barrière passée, tâche fusionnée' },
+        { key: 'review', pill: 'ui-pill--review', label: 'Revue', shape: 'disque', means: 'Prêt à être relu ou fusionné', examples: 'revue, approuvée, file de fusion' },
+        { key: 'drift', pill: 'ui-pill--drift', label: 'Dérive', shape: 'triangle', means: 'Un seuil est franchi', examples: 'contexte qui gonfle, budget à 80 %, interrompue' },
+        { key: 'danger', pill: 'ui-pill--danger', label: 'Échec', shape: 'carré', means: 'Il faut agir', examples: 'échec répété, conflit, quota critique' },
+        { key: 'accent', pill: 'ui-pill--accent', label: 'Prête', shape: 'disque', means: 'Information, sélection', examples: 'tâche prête, recommandé' },
+        { key: 'neutral', pill: '', label: 'Brouillon', shape: 'disque', means: 'Rien à signaler', examples: 'brouillon, inactif, à venir' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

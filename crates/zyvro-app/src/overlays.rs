@@ -2,7 +2,7 @@
 //! (ce qui t'attend, partout), les menus contextuels, les messages éphémères,
 //! les confirmations et l'indice de dépôt d'un dossier.
 //!
-//! Tous suivent l'Atelier : surfaces en relief (`bg_raised`) sans bordure,
+//! Tous suivent le ZDS : surfaces levées (`bg_raised`) cernées d'un trait,
 //! ombres 2 (menus, toasts) ou 3 (dialogues), coins doux, petites capitales
 //! pour les groupes.
 
@@ -133,7 +133,7 @@ impl Workspace {
                         .px(u(sp::S4))
                         .pt(u(sp::S3))
                         .pb(u(sp::S4))
-                        .child(ui::serif("Zyvro", text::LG))
+                        .child(ui::display("Zyvro", text::LG))
                         .child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(format!("version {}", env!("CARGO_PKG_VERSION")))),
                 )
                 .children(items),
@@ -480,7 +480,7 @@ impl Workspace {
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static>;
 
 /// Un dialogue de confirmation : voile, carte en relief (ombre 3), titre en
-/// serif, une phrase, « Annuler » (Échap) et l'action qui détruit (Entrée).
+/// une phrase, « Annuler » (Échap) et l'action qui détruit (Entrée).
 fn confirm_dialog(
     id: &'static str,
     title: String,
@@ -520,7 +520,7 @@ fn confirm_dialog(
                         .flex()
                         .flex_col()
                         .gap(u(sp::S4))
-                        .child(ui::serif(title, text::LG))
+                        .child(ui::display(title, text::LG))
                         .child(div().text_size(u(text::SM)).line_height(relative(leading::NORMAL)).text_color(theme::text_secondary()).child(body)),
                 )
                 .child(
@@ -538,7 +538,7 @@ fn confirm_dialog(
         .into_any_element()
 }
 
-/// Pendant qu'un dossier est glissé au-dessus de la fenêtre : un voile cuivre
+/// Pendant qu'un dossier est glissé au-dessus de la fenêtre : un voile bleu
 /// et une phrase qui dit ce qui va se passer. Invisible le reste du temps, et
 /// transparent aux clics.
 pub(crate) fn file_drop_hint() -> impl IntoElement {

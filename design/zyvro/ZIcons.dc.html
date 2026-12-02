@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Icônes</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 1040px; padding: 64px 72px; display: flex; flex-direction: column; gap: 32px; overflow: hidden">
+  <header style="display: flex; align-items: flex-end; gap: 40px">
+    <div style="display: flex; flex-direction: column; gap: 10px; flex: 1">
+      <span class="doc-eyebrow">Fondations · 5</span>
+      <h1 class="doc-h1">Icônes</h1>
+      <p class="doc-lead">Un trait de 1,5 sur une grille de 16, extrémités arrondies, couleur héritée du texte. Un seul composant, <span class="doc-token" style="font-size: 15px">ZIcon</span>, avec un nom.</p>
+    </div>
+    <div class="doc-panel" style="padding: 16px 18px; display: flex; align-items: flex-end; gap: 22px">
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 6px"><dc-import name="ZIcon" icon="agents" size="14" hint-size="14px,14px"></dc-import><span class="doc-caption">14 · dense</span></span>
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 6px"><dc-import name="ZIcon" icon="agents" size="16" hint-size="16px,16px"></dc-import><span class="doc-caption">16 · défaut</span></span>
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 6px"><dc-import name="ZIcon" icon="agents" size="20" hint-size="20px,20px"></dc-import><span class="doc-caption">20 · rail</span></span>
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 6px"><dc-import name="ZIcon" icon="agents" size="24" hint-size="24px,24px"></dc-import><span class="doc-caption">24 · vide</span></span>
+    </div>
+  </header>
+
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 24px">
+    <sc-for list="{{groups}}" as="g" hint-placeholder-count="6">
+      <section style="display: flex; flex-direction: column; gap: 10px">
+        <h2 class="doc-h3">{{g.title}}</h2>
+        <ul style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px">
+          <sc-for list="{{g.icons}}" as="i" hint-placeholder-count="10">
+            <li class="doc-panel" style="height: 72px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border-radius: 8px">
+              <dc-import name="ZIcon" icon="{{i.n}}" size="20" hint-size="20px,20px"></dc-import>
+              <span class="doc-caption t-mono" style="font-size: 10.5px">{{i.n}}</span>
+            </li>
+          </sc-for>
+        </ul>
+      </section>
+    </sc-for>
+  </div>
+
+  <section style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div class="doc-panel doc-do" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px"><span class="doc-h3" style="color: var(--status-success-text)">Avec un libellé</span><p class="doc-body t-sm">Une icône seule dans un bouton porte un nom accessible : <span class="t-mono">label="Ajouter"</span>.</p></div>
+    <div class="doc-panel doc-do" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px"><span class="doc-h3" style="color: var(--status-success-text)">Couleur du texte</span><p class="doc-body t-sm">L’icône prend la couleur de son texte ; elle ne porte jamais seule un état.</p></div>
+    <div class="doc-panel doc-dont" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px"><span class="doc-h3" style="color: var(--status-danger-text)">Pas d’emoji</span><p class="doc-body t-sm">Ni emoji, ni icône pleine, ni logo de marque tierce dans l’interface.</p></div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1040}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const g = (title, names) => ({ title, icons: names.map((n) => ({ n })) });
+    return {
+      groups: [
+        g('Navigation', ['dashboard', 'inbox', 'kanban', 'agents', 'gauge', 'book', 'sliders', 'search', 'bell', 'bell-off']),
+        g('Décisions', ['shell', 'edit', 'web', 'question', 'eye', 'merge', 'coins', 'alert', 'lock', 'sparkle']),
+        g('Pilotage d’un agent', ['steer', 'stop', 'compact', 'release', 'undo', 'play', 'pause', 'send', 'message', 'layers']),
+        g('Code et build', ['branch', 'cube', 'flask', 'file', 'folder', 'terminal', 'graph', 'cpu', 'keyboard', 'copy']),
+        g('Actions', ['plus', 'close', 'check', 'chevron-right', 'chevron-down', 'more', 'external', 'filter', 'refresh', 'minus']),
+        g('Système', ['clock', 'user', 'offline', 'info', 'square'])
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

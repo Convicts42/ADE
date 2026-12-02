@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Boutons et touches</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 1000px; padding: 56px 72px; display: flex; flex-direction: column; gap: 28px; overflow: hidden">
+  <header style="display: flex; align-items: flex-end; gap: 32px">
+    <div style="display: flex; flex-direction: column; gap: 10px; flex: 1">
+      <span class="doc-eyebrow">Composants de base · 1</span>
+      <h1 class="doc-h1">Boutons et touches</h1>
+      <p class="doc-lead">Le libellé dit l’action, la touche dit comment la faire au clavier. Un seul bouton principal par carte.</p>
+    </div>
+    <div class="doc-panel" style="padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; max-width: 440px">
+      <span class="doc-token" style="color: var(--text-primary)">ZButton</span>
+      <span class="doc-caption t-mono">label · variant · size · icon · iconOnly · kbd · state · href · onPress</span>
+    </div>
+  </header>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <h2 class="doc-h2">Variantes et états</h2>
+    <div class="doc-stage" style="padding: 16px 20px; display: grid; grid-template-columns: 140px repeat(5, minmax(0, 1fr)); gap: 14px 16px; align-items: center">
+      <span></span>
+      <sc-for list="{{states}}" as="s" hint-placeholder-count="5"><span class="t-label">{{s.label}}</span></sc-for>
+      <sc-for list="{{rows}}" as="r" hint-placeholder-count="5">
+        <span style="display: flex; flex-direction: column; gap: 2px"><span class="t-sm t-semibold">{{r.title}}</span><span class="doc-caption">{{r.use}}</span></span>
+        <sc-for list="{{r.cells}}" as="c" hint-placeholder-count="5">
+          <span><dc-import name="ZButton" label="{{c.label}}" variant="{{c.variant}}" state="{{c.state}}" kbd="{{c.kbd}}" hint-size="150px,28px"></dc-import></span>
+        </sc-for>
+      </sc-for>
+    </div>
+  </section>
+
+  <div style="display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 24px">
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <h2 class="doc-h2">Tailles, icônes</h2>
+      <div class="doc-stage" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 16px">
+        <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+          <dc-import name="ZButton" label="Petit" variant="secondary" size="sm" kbd="" hint-size="60px,24px"></dc-import>
+          <dc-import name="ZButton" label="Moyen" variant="secondary" size="md" kbd="" hint-size="70px,28px"></dc-import>
+          <dc-import name="ZButton" label="Confier au manager" variant="primary" size="lg" kbd="Ctrl ⏎" hint-size="220px,34px"></dc-import>
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+          <dc-import name="ZButton" label="Orienter" variant="secondary" icon="steer" kbd="/" hint-size="110px,28px"></dc-import>
+          <dc-import name="ZButton" label="Interrompre" variant="secondary" icon="stop" kbd="Échap" hint-size="150px,28px"></dc-import>
+          <dc-import name="ZButton" label="Relâcher" variant="primary" icon="release" kbd="Ctrl R" hint-size="150px,28px"></dc-import>
+          <dc-import name="ZButton" label="Ajouter" variant="ghost" icon="plus" icon-only="{{yes}}" hint-size="28px,28px"></dc-import>
+          <dc-import name="ZButton" label="Fermer" variant="ghost" icon="close" icon-only="{{yes}}" size="sm" hint-size="24px,24px"></dc-import>
+        </div>
+      </div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <h2 class="doc-h2">Touches</h2>
+      <div class="doc-stage" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap" class="t-sm t-secondary">
+          <span class="ui-kbd-group"><span class="ui-kbd">A</span></span>
+          <span class="ui-kbd-group"><span class="ui-kbd">Ctrl</span><span class="ui-kbd">K</span></span>
+          <span class="ui-kbd-group"><span class="ui-kbd">G</span> puis <span class="ui-kbd">N</span></span>
+          <span class="ui-kbd-group"><span class="ui-kbd">Échap</span></span>
+          <span class="ui-kbd-group"><span class="ui-kbd">Ctrl</span><span class="ui-kbd">⏎</span></span>
+        </div>
+        <p class="doc-body t-sm">Classe <span class="t-mono">ui-kbd</span>, mono 10,5 px. Les séquences s’écrivent « G puis N », les combinaisons côte à côte. Dans un bouton, la touche passe en trait fin, sans relief, pour ne pas concurrencer le libellé ; le bouton porte aussi <span class="t-mono">aria-keyshortcuts</span>.</p>
+      </div>
+    </section>
+  </div>
+
+  <section style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+    <div class="doc-panel doc-do" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px"><span class="doc-h3" style="color: var(--status-success-text)">Un verbe</span><p class="doc-body t-sm">« Autoriser une fois », « Ouvrir la revue ». Jamais « OK » ni « Valider » seuls.</p></div>
+    <div class="doc-panel doc-do" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px"><span class="doc-h3" style="color: var(--status-success-text)">Ambre = aller décider</span><p class="doc-body t-sm">La variante attention mène à une décision qui attend. Elle ne sert à rien d’autre.</p></div>
+    <div class="doc-panel doc-dont" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px"><span class="doc-h3" style="color: var(--status-danger-text)">Pas de rouge plein</span><p class="doc-body t-sm">Refuser, interrompre, arrêter : texte rouge sur fond transparent, pour ne pas crier.</p></div>
+    <div class="doc-panel doc-dont" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px"><span class="doc-h3" style="color: var(--status-danger-text)">Pas deux principaux</span><p class="doc-body t-sm">Deux boutons bleus côte à côte : l’humain ne sait plus lequel est attendu.</p></div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const S = ['default', 'hover', 'active', 'focus', 'disabled'];
+    const row = (variant, title, use, label, kbd) => ({ title, use, cells: S.map((state) => ({ variant, state, label, kbd })) });
+    return {
+      yes: true,
+      states: [{ label: 'Repos' }, { label: 'Survol' }, { label: 'Pressé' }, { label: 'Focus clavier' }, { label: 'Inactif' }],
+      rows: [
+        row('primary', 'Principal', 'l’action attendue', 'Autoriser', 'A'),
+        row('secondary', 'Secondaire', 'les autres actions', 'Pour la session', 'S'),
+        row('ghost', 'Discret', 'plus tard, annuler', 'Plus tard', 'L'),
+        row('danger', 'Danger', 'refuser, interrompre', 'Refuser', 'R'),
+        row('attention', 'Attention', 'aller décider', 'Décider', 'D')
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

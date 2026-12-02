@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZDiagnostic</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="ui ui-row ui-row--compact" style="gap: 10px; width: 100%; min-height: 36px">
+  <span style="width: 8px; display: flex; justify-content: center; flex: none"><span class="ui-dot {{dot}}" role="img" aria-label="{{severity}}"></span></span>
+  <span class="ui-tag ui-tag--sm t-mono" style="flex: none; min-width: 48px; justify-content: center">{{source}}</span>
+  <span class="t-mono {{codeCls}}" style="font-size: var(--text-xs); flex: none; min-width: 60px">{{code}}</span>
+  <span class="t-sm t-ell" style="flex: 1" title="{{text}}">{{text}}</span>
+  <span class="t-mono t-tertiary t-ell" style="font-size: var(--text-xs); flex: 0 1 auto; max-width: 200px">{{where}}</span>
+  <span style="width: 32px; display: flex; justify-content: flex-end; flex: none"><sc-if value="{{hasCount}}" hint-placeholder-val="{{ true }}"><span class="ui-badge ui-badge--neutral" aria-label="{{countAria}}">×{{count}}</span></sc-if></span>
+  <dc-import name="ZButton" label="{{action}}" variant="ghost" size="sm" kbd="" on-press="{{act}}" hint-size="150px,24px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"severity":{"editor":"enum","options":["erreur","avertissement"],"default":"erreur"},"source":{"editor":"enum","options":["MSVC","clang","rustc","lien","CMake"],"default":"MSVC"},"code":{"editor":"text","default":"C2665"},"text":{"editor":"text","default":"std::span : aucune des 2 surcharges ne peut convertir tous les types d’arguments"},"where":{"editor":"text","default":"io_queue.cpp:49"},"count":{"editor":"int","default":3,"min":1,"max":999},"action":{"editor":"text","default":"Confier à build-fixer"},"onAction":{"editor":null},"$preview":{"width":880,"height":56}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const err = (p.severity ?? 'erreur') === 'erreur';
+    const count = Number(p.count ?? 3);
+    return {
+      severity: err ? 'Erreur' : 'Avertissement', dot: err ? 'ui-dot--danger' : 'ui-dot--drift',
+      codeCls: err ? 'tx-danger' : 'tx-drift',
+      source: p.source ?? 'MSVC', code: p.code ?? 'C2665',
+      text: p.text ?? 'std::span : aucune des 2 surcharges ne peut convertir tous les types d’arguments',
+      where: p.where ?? 'io_queue.cpp:49',
+      count, hasCount: count > 1, countAria: count + ' occurrences regroupées',
+      action: p.action ?? 'Confier à build-fixer',
+      act: () => { if (typeof p.onAction === 'function') p.onAction(p.code); }
+    };
+  }
+}
+</script>
+</body>
+</html>

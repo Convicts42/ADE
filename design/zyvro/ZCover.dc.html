@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Zyvro Design System</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 900px; padding: 64px 72px; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 56px; overflow: hidden">
+  <div style="display: flex; flex-direction: column; gap: 36px">
+    <div style="display: flex; flex-direction: column; gap: 20px">
+      <div style="display: flex; align-items: center; gap: 14px">
+        <svg width="44" height="44" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="zgCover" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3EE5F8"/><stop offset=".55" stop-color="#2E7CFF"/><stop offset="1" stop-color="#8A33FF"/></linearGradient></defs><rect x=".25" y=".25" width="31.5" height="31.5" rx="7" fill="#14161C" stroke="#2A2F3A" stroke-width=".5"/><path d="M7.5 7.5H24.5V10.4L12.6 21.1H16V24H7.5V21.4L19.2 10.4H7.5Z" fill="#fff"/><circle cx="21.7" cy="21.3" r="3.4" fill="none" stroke="url(#zgCover)" stroke-width="2.8"/></svg>
+        <span class="doc-eyebrow">Zyvro Design System · v2.0 · 30 novembre 2026</span>
+      </div>
+      <h1 class="doc-h1" style="font-size: 52px">Une passerelle calme entre des agents et un humain.</h1>
+      <p class="doc-lead">Le système qui dessine Zyvro : un seul thème sombre, dense, pensé pour le clavier et pour des journées de dix heures. La couleur ne sert qu’à dire un état ; quand rien ne bouge, tout va bien.</p>
+    </div>
+
+    <section style="display: flex; flex-direction: column; gap: 14px" aria-labelledby="cov-principles">
+      <h2 id="cov-principles" class="doc-eyebrow">Cinq principes</h2>
+      <ol style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+        <li class="doc-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 6px"><span class="t-num t-tertiary t-sm">01</span><h3 class="doc-h3">Le calme veut dire que tout va bien</h3><p class="doc-body t-sm">Neutre par défaut. Seul ce qui demande quelqu’un, ou qui dérive, prend de la couleur.</p></li>
+        <li class="doc-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 6px"><span class="t-num t-tertiary t-sm">02</span><h3 class="doc-h3">Un état, une teinte, une forme, un mot</h3><p class="doc-body t-sm">Ambre en losange pour « attend », cyan en anneau pour « tourne ». Jamais la couleur seule.</p></li>
+        <li class="doc-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 6px"><span class="t-num t-tertiary t-sm">03</span><h3 class="doc-h3">Le clavier d’abord</h3><p class="doc-body t-sm">Chaque action montre son raccourci. Le focus se voit toujours.</p></li>
+        <li class="doc-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 6px"><span class="t-num t-tertiary t-sm">04</span><h3 class="doc-h3">Les coûts comme un compteur de vitesse</h3><p class="doc-body t-sm">Des jauges grises qui ne prennent la couleur qu’au-delà d’un seuil.</p></li>
+        <li class="doc-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 6px; grid-column: 1 / -1"><span class="t-num t-tertiary t-sm">05</span><h3 class="doc-h3">Ce que voit l’humain, un agent sait le faire</h3><p class="doc-body t-sm">Chaque composant affiche une opération du cœur de Zyvro, typée et appelable par un agent. L’interface n’invente rien qu’elle seule saurait faire.</p></li>
+      </ol>
+    </section>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 24px">
+    <section class="doc-panel" style="padding: 20px 22px; display: flex; flex-direction: column; gap: 14px" aria-labelledby="cov-levels">
+      <h2 id="cov-levels" class="doc-eyebrow">Trois niveaux</h2>
+      <ol style="display: flex; flex-direction: column; gap: 12px">
+        <li style="display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px"><span class="ui-mark">1</span><span style="display: flex; flex-direction: column; gap: 2px"><b class="t-semibold">Tokens</b><span class="doc-body t-sm">Primitives (<span class="doc-token">--zds-gray-6</span>) puis sémantique (<span class="doc-token">--border-default</span>). Les composants ne lisent que la sémantique.</span></span></li>
+        <li style="display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px"><span class="ui-mark">2</span><span style="display: flex; flex-direction: column; gap: 2px"><b class="t-semibold">Composants</b><span class="doc-body t-sm">De base (bouton, champ, pastille) puis propres à Zyvro (décision, agent, tâche, session). Un fichier maître par composant, importé partout.</span></span></li>
+        <li style="display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px"><span class="ui-mark">3</span><span style="display: flex; flex-direction: column; gap: 2px"><b class="t-semibold">Écrans</b><span class="doc-body t-sm">Assemblés uniquement à partir des composants. Viendront après.</span></span></li>
+      </ol>
+    </section>
+
+    <section class="doc-panel" style="padding: 20px 22px; display: flex; flex-direction: column; gap: 14px" aria-labelledby="cov-index">
+      <h2 id="cov-index" class="doc-eyebrow">Sommaire</h2>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <span class="doc-h3">Fondations</span>
+          <ul class="doc-body t-sm" style="display: flex; flex-direction: column; gap: 4px">
+            <li>Couleurs</li><li>Typographie</li><li>Espace, grille et densité</li><li>Rayons, élévation, mouvement</li><li>Icônes</li>
+          </ul>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <span class="doc-h3">Composants</span>
+          <ul class="doc-body t-sm" style="display: flex; flex-direction: column; gap: 4px">
+            <li>Boutons et touches</li><li>Champs et sélection</li><li>Statuts et identité</li><li>Indicateurs, retours, surfaces</li><li>Décision, agent, tâche, session, coque</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="doc-stage" style="padding: 22px; display: flex; flex-direction: column; gap: 14px" aria-label="Aperçu">
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+        <button type="button" class="ui-btn ui-btn--primary" style="font-family: var(--font-sans)">Autoriser une fois <span class="ui-kbd">A</span></button>
+        <button type="button" class="ui-btn" style="font-family: var(--font-sans)">Pour la session <span class="ui-kbd">S</span></button>
+        <span class="ui-pill ui-pill--attention">Attend</span>
+        <span class="ui-pill ui-pill--running">En cours</span>
+        <span class="ui-pill ui-pill--success">Fusionnée</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 5px; max-width: 360px">
+        <span class="t-sm" style="display: flex; justify-content: space-between"><span class="t-secondary">Claude Ultra · semaine</span><span class="t-num t-secondary">41 %</span></span>
+        <span class="ui-meter ui-meter--lg" aria-hidden="true"><i style="width: 41%"></i><b style="left: 80%"></b></span>
+      </div>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

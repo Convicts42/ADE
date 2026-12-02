@@ -156,7 +156,7 @@ fn cell(width: Option<f32>, end: bool) -> Div {
     }
 }
 
-/// Un tableau Atelier : en-tête en petites capitales, lignes aérées qui
+/// Un tableau : en-tête en capitales, lignes aérées qui
 /// s'éclairent au survol, aucun filet.
 fn table(header: impl IntoIterator<Item = Div>, rows: impl IntoIterator<Item = Div>) -> Div {
     ui::card()
@@ -252,7 +252,7 @@ fn limit_name(p: Provider, window: &str) -> Div {
 fn limit_placeholder(p: Provider, window: &str, body: &str) -> Div {
     limit_shell()
         .child(limit_name(p, window))
-        .child(ui::serif("—", text::DISPLAY).text_color(theme::text_disabled()))
+        .child(ui::display("—", text::XL).text_color(theme::text_disabled()))
         .child(gauge(0, theme::bg_active(), 0.))
         .child(div().text_size(u(text::SM)).text_color(theme::text_tertiary()).line_height(relative(leading::NORMAL)).child(body.to_owned()))
 }
@@ -307,7 +307,7 @@ fn limit_card(limit: &UsageLimit, accepted: Option<bool>, seen: u64, now: u64, o
                 .flex()
                 .items_baseline()
                 .gap(u(sp::S3))
-                .child(ui::serif(limit.percent.to_string(), text::DISPLAY).when_some(tone, |d, t| d.text_color(t.text())))
+                .child(ui::display(limit.percent.to_string(), text::XL).when_some(tone, |d, t| d.text_color(t.text())))
                 .child(div().text_size(u(text::MD)).text_color(theme::text_tertiary()).child("% utilisés")),
         )
         .child(gauge(limit.percent, fill, warn_mark()))
@@ -450,7 +450,7 @@ fn days_section(ledger: &Ledger, now: u64) -> Div {
                             .flex()
                             .items_baseline()
                             .gap(u(sp::S4))
-                            .child(ui::serif(format_tokens(fortnight), text::XL))
+                            .child(ui::display(format_tokens(fortnight), text::XL))
                             .child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).child("jetons en deux semaines")),
                     )
                     .child(div().flex().gap(u(sp::S7)).pb(u(sp::S2)).child(legend(Provider::Claude)).child(legend(Provider::Codex))),

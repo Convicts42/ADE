@@ -88,7 +88,7 @@ fn main() {
         }
         let installed = cx.text_system().all_font_names();
         if cfg!(debug_assertions) {
-            println!("polices   {}", installed.iter().filter(|f| f.contains("Inter") || f.contains("Instrument") || f.contains("JetBrains")).cloned().collect::<Vec<_>>().join(", "));
+            println!("polices   {}", installed.iter().filter(|f| f.starts_with("Geist")).cloned().collect::<Vec<_>>().join(", "));
         }
         theme::pick_fonts(&installed);
         apply_base_theme(cx);

@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZDecisionCard</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<article class="ui ui-card {{cardCls}}" style="padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; width: 100%" aria-labelledby="{{titleId}}">
+  <header style="display: flex; align-items: center; gap: 8px; min-width: 0">
+    <span class="ui-tile {{tileCls}}"><dc-import name="ZIcon" icon="{{icon}}" size="14" hint-size="14px,14px"></dc-import></span>
+    <span class="t-label {{toneCls}}" style="flex: none">{{kindLabel}}</span>
+    <span style="display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow: hidden">
+      <sc-if value="{{hasAgent}}" hint-placeholder-val="{{ true }}"><span class="ui-tag ui-tag--ident" style="flex: 0 1 auto"><dc-import name="ZMark" kind="{{agentKind}}" size="xs" hint-size="16px,16px"></dc-import><span class="t-ell">{{agent}}</span></span></sc-if>
+      <sc-if value="{{hasTask}}" hint-placeholder-val="{{ true }}"><span class="ui-tag" style="flex: 0 1 auto"><span class="t-mono t-tertiary" style="font-size: var(--text-2xs)">{{taskId}}</span><span class="t-ell">{{taskTitle}}</span></span></sc-if>
+    </span>
+    <span class="t-xs t-tertiary" style="flex: none">{{age}}</span>
+  </header>
+
+  <div style="display: flex; flex-direction: column; gap: 6px">
+    <h3 id="{{titleId}}" class="t-title">{{title}}</h3>
+    <sc-if value="{{hasBody}}" hint-placeholder-val="{{ false }}"><p class="t-sm t-secondary" style="line-height: 1.55; max-width: 72ch">{{body}}</p></sc-if>
+  </div>
+
+  <sc-if value="{{hasFacts}}" hint-placeholder-val="{{ true }}">
+    <dl class="ui-facts" style="grid-template-columns: {{factCols}}">
+      <sc-for list="{{facts}}" as="f" hint-placeholder-count="3">
+        <div style="min-width: 0">
+          <dt class="t-label">{{f.label}}</dt>
+          <dd>
+            <sc-if value="{{f.hasPill}}" hint-placeholder-val="{{ false }}"><span class="ui-pill ui-pill--sm {{f.pillCls}}">{{f.pill}}</span></sc-if>
+            <span>{{f.text}}</span>
+          </dd>
+        </div>
+      </sc-for>
+    </dl>
+  </sc-if>
+
+  <sc-if value="{{hasMeter}}" hint-placeholder-val="{{ false }}"><dc-import name="ZMeter" label="{{meterLabel}}" value="{{meterValue}}" pct="{{meterPct}}" note="" size="lg" hint-size="100%,32px"></dc-import></sc-if>
+
+  <sc-if value="{{hasCode}}" hint-placeholder-val="{{ false }}">
+    <div class="ui-codeblock"><span class="t-del" style="font-weight: 600; flex: none">{{codeId}}</span><span class="t-ell" style="flex: 1">{{codeText}}</span><span class="t-tertiary" style="flex: none">{{codeCount}}</span></div>
+  </sc-if>
+
+  <sc-if value="{{hasItems}}" hint-placeholder-val="{{ false }}">
+    <ul class="ui-card ui-card--inset" style="overflow: hidden">
+      <sc-for list="{{items}}" as="it" hint-placeholder-count="3">
+        <li class="ui-row ui-row--compact {{it.rowCls}}" style="gap: 10px">
+          <span class="ui-tile ui-tile--sm {{it.tile}}" role="img" aria-label="{{it.stateLabel}}"><dc-import name="ZIcon" icon="{{it.icon}}" size="12" hint-size="12px,12px"></dc-import></span>
+          <span class="t-mono t-tertiary" style="font-size: var(--text-xs); flex: none">{{it.id}}</span>
+          <span class="t-sm t-ell" style="flex: 1">{{it.title}}</span>
+          <span class="t-xs {{it.noteCls}}" style="flex: none">{{it.note}}</span>
+        </li>
+      </sc-for>
+    </ul>
+  </sc-if>
+
+  <sc-if value="{{hasGates}}" hint-placeholder-val="{{ false }}"><dc-import name="ZGates" states="{{gates}}" labels="{{yes}}" hint-size="100%,18px"></dc-import></sc-if>
+
+  <sc-if value="{{hasOptions}}" hint-placeholder-val="{{ false }}">
+    <div role="group" aria-label="Réponses possibles" style="display: grid; grid-template-columns: {{optCols}}; gap: 8px">
+      <sc-for list="{{options}}" as="o" hint-placeholder-count="3">
+        <button type="button" class="ui-card ui-card--interactive ui-option {{o.cls}}" aria-pressed="{{o.rec}}" aria-keyshortcuts="{{o.key}}" onClick="{{o.run}}">
+          <span class="ui-option__head"><kbd class="ui-kbd">{{o.key}}</kbd><span class="t-sm t-semibold">{{o.label}}</span><sc-if value="{{o.rec}}" hint-placeholder-val="{{ false }}"><span class="ui-pill ui-pill--accent ui-pill--bare ui-pill--sm" style="margin-left: auto">Recommandé</span></sc-if></span>
+          <span class="t-xs t-secondary" style="line-height: 1.45">{{o.text}}</span>
+        </button>
+      </sc-for>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{hasCommand}}" hint-placeholder-val="{{ true }}">
+    <details class="ui-disclosure">
+      <summary><dc-import name="ZIcon" icon="chevron-right" size="14" hint-size="14px,14px"></dc-import>Afficher la commande exacte</summary>
+      <div class="ui-codeblock" style="margin-top: 8px; white-space: pre-wrap; word-break: break-all">{{command}}</div>
+    </details>
+  </sc-if>
+
+  <footer style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding-top: 2px">
+    <sc-for list="{{actions}}" as="a" hint-placeholder-count="3">
+      <dc-import name="ZButton" label="{{a.label}}" variant="{{a.variant}}" kbd="{{a.key}}" href="{{a.href}}" on-press="{{a.run}}" hint-size="140px,28px"></dc-import>
+    </sc-for>
+    <sc-if value="{{hasBy}}" hint-placeholder-val="{{ false }}"><span class="t-xs t-tertiary" style="margin-left: auto">{{by}}</span></sc-if>
+  </footer>
+</article>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"kind":{"editor":"enum","options":["perm-shell","perm-edit","perm-web","question","review","merge","budget","fail","quota"],"default":"perm-shell"},"focused":{"editor":"boolean","default":true},"label":{"editor":null},"agentKind":{"editor":null},"agent":{"editor":null},"taskId":{"editor":null},"taskTitle":{"editor":null},"age":{"editor":null},"title":{"editor":null},"body":{"editor":null},"facts":{"editor":null},"command":{"editor":null},"options":{"editor":null},"meter":{"editor":null},"code":{"editor":null},"items":{"editor":null},"gates":{"editor":null},"actions":{"editor":null},"by":{"editor":null},"onAction":{"editor":null},"$preview":{"width":760,"height":380}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    // genre → [libellé, teinte, icône]
+    const K = {
+      'perm-shell': ['Permission · Shell', 'attention', 'shell'], 'perm-edit': ['Permission · Édition', 'attention', 'edit'], 'perm-web': ['Permission · Web', 'attention', 'web'],
+      question: ['Question', 'attention', 'question'], review: ['Revue à faire', 'review', 'eye'], merge: ['Fusion à approuver', 'review', 'merge'],
+      budget: ['Budget dépassé', 'drift', 'coins'], fail: ['Échec répété', 'danger', 'alert'], quota: ['Usage Claude', 'attention', 'gauge']
+    };
+    const kind = K[p.kind] ? p.kind : 'perm-shell';
+    const k = K[kind];
+    // Exemple complet quand rien n’est fourni (le master, et la première carte de la planche).
+    const D = p.title === undefined ? {
+      agentKind: 'claude-code', agent: 'jobsys-leaks › build-fixer · Sonnet 5.5', taskId: 'T-137', taskTitle: 'Fuites du job system',
+      age: 'il y a 2 min · agent à l’arrêt', title: 'Recompiler la cible job_system',
+      facts: [
+        { label: 'Pourquoi', text: 'Compiler le correctif de JobQueue::Drain avant de relancer le test de fuite.' },
+        { label: 'Quoi', text: 'Un build CMake d’une seule cible, en Debug. Durée habituelle : 2 à 3 min.' },
+        { label: 'Risque', pill: 'Faible', pillCls: 'ui-pill--success', text: 'N’écrit que dans build/. Aucun accès réseau.' }
+      ],
+      command: 'cmake --build build/msvc-debug --target job_system -j 12',
+      actions: [{ id: 'once', label: 'Autoriser une fois', key: 'A', variant: 'primary' }, { id: 'session', label: 'Pour la session', key: 'S', variant: 'secondary' }, { id: 'deny', label: 'Refuser…', key: 'R', variant: 'danger' }]
+    } : {};
+    const g = (key) => (p[key] !== undefined ? p[key] : D[key]);
+    const call = (id) => () => { if (typeof p.onAction === 'function') p.onAction(id); };
+    if (!this._uid) this._uid = 'zdc-' + Math.random().toString(36).slice(2, 8);
+    const facts = (g('facts') || []).map((f) => ({ label: f.label, text: f.text || '', hasPill: !!f.pill, pill: f.pill || '', pillCls: f.pillCls || '' }));
+    const options = (g('options') || []).map((o) => ({ key: o.key, label: o.label, text: o.text, rec: !!o.rec, run: call('opt-' + o.key), cls: o.rec ? 'ui-card--selected' : '' }));
+    const actions = (g('actions') || []).map((a) => ({ label: a.label, key: a.key || '', variant: a.variant || 'secondary', href: a.href || '', run: call(a.id) }));
+    const meter = g('meter'); const code = g('code'); const items = g('items') || [];
+    const agent = g('agent'); const taskId = g('taskId'); const by = g('by') || '';
+    const tone = k[1];
+    return {
+      yes: true, titleId: this._uid,
+      kindLabel: g('label') || k[0], icon: k[2],
+      tileCls: 'ui-tile--' + tone, toneCls: 'tx-' + tone,
+      cardCls: [kind === 'quota' ? 'ui-card--attention' : '', (p.focused ?? false) ? 'is-focus-ring' : ''].filter(Boolean).join(' '),
+      agentKind: g('agentKind') || 'claude-code', agent: agent || '', hasAgent: !!agent,
+      taskId: taskId || '', taskTitle: g('taskTitle') || '', hasTask: !!taskId,
+      age: g('age') || '', title: g('title') || '',
+      body: g('body') || '', hasBody: !!g('body'),
+      facts, hasFacts: facts.length > 0, factCols: 'repeat(' + Math.max(facts.length, 1) + ', minmax(0, 1fr))',
+      hasMeter: !!meter, meterLabel: meter ? meter.label : '', meterValue: meter ? meter.value : '', meterPct: meter ? meter.pct : 0,
+      hasCode: !!code, codeId: code ? code.id : '', codeText: code ? code.text : '', codeCount: code ? (code.count || '') : '',
+      items: items.map((it) => ({
+        id: it.id, title: it.title, note: it.note || '',
+        tile: it.ok ? 'ui-tile--success' : 'ui-tile--danger', icon: it.ok ? 'check' : 'alert',
+        stateLabel: it.ok ? 'prête' : 'bloquée', noteCls: it.ok ? 't-tertiary' : 't-del', rowCls: ''
+      })),
+      hasItems: items.length > 0,
+      gates: g('gates') || '', hasGates: !!g('gates'),
+      options, hasOptions: options.length > 0, optCols: 'repeat(' + Math.max(options.length, 1) + ', minmax(0, 1fr))',
+      command: g('command') || '', hasCommand: !!g('command'),
+      actions, by, hasBy: !!by
+    };
+  }
+}
+</script>
+</body>
+</html>

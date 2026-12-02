@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZPalette</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="ui ui-dialog" role="dialog" aria-modal="true" aria-label="Palette de commandes" style="width: 100%; overflow: hidden; display: flex; flex-direction: column">
+  <div style="display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--border-subtle)">
+    <span class="t-tertiary" style="display: flex"><dc-import name="ZIcon" icon="search" size="16" hint-size="16px,16px"></dc-import></span>
+    <input role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="{{listId}}" aria-activedescendant="{{activeId}}" aria-label="Rechercher une commande" value="{{query}}" onChange="{{type}}" placeholder="Rechercher, commander, rejoindre un agent" style="flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; outline: none; color: var(--text-primary); font-size: var(--text-lg)">
+    <kbd class="ui-kbd">Échap</kbd>
+  </div>
+  <div id="{{listId}}" role="listbox" aria-label="Résultats" style="padding: 6px; display: flex; flex-direction: column; gap: 1px; max-height: 300px; overflow: auto">
+    <sc-for list="{{rows}}" as="r" hint-placeholder-count="7">
+      <sc-if value="{{r.isGroup}}" hint-placeholder-val="{{ false }}"><span class="t-label" role="presentation" style="padding: 10px 8px 4px">{{r.label}}</span></sc-if>
+      <sc-if value="{{r.isItem}}" hint-placeholder-val="{{ true }}">
+        <button type="button" id="{{r.id}}" role="option" tabindex="-1" aria-selected="{{r.on}}" class="ui-menu__item {{r.cls}}" onClick="{{r.pick}}" style="height: 34px">
+          <span class="ui-menu__icon"><dc-import name="ZIcon" icon="{{r.icon}}" size="16" hint-size="16px,16px"></dc-import></span>
+          <span style="flex: 1; display: flex; gap: 8px; align-items: baseline; min-width: 0"><span class="t-ell" style="flex: none; max-width: 70%">{{r.label}}</span><span class="t-xs t-tertiary t-ell">{{r.hint}}</span></span>
+          <sc-if value="{{r.hasKbd}}" hint-placeholder-val="{{ true }}"><span class="ui-kbd-group" aria-hidden="true"><sc-for list="{{r.keys}}" as="k" hint-placeholder-count="1"><kbd class="ui-kbd">{{k.k}}</kbd></sc-for></span></sc-if>
+        </button>
+      </sc-if>
+    </sc-for>
+    <sc-if value="{{empty}}" hint-placeholder-val="{{ false }}"><p class="t-sm t-tertiary" style="padding: 16px 8px; text-align: center">Aucune commande ne correspond à « {{query}} ».</p></sc-if>
+  </div>
+  <div class="t-xs t-tertiary" style="display: flex; align-items: center; gap: 16px; height: 34px; padding: 0 14px; border-top: 1px solid var(--border-subtle); background: var(--bg-panel)">
+    <span class="ui-kbd-group"><kbd class="ui-kbd">↑</kbd><kbd class="ui-kbd">↓</kbd><span style="margin-left: 3px">parcourir</span></span>
+    <span class="ui-kbd-group"><kbd class="ui-kbd">⏎</kbd><span style="margin-left: 3px">exécuter</span></span>
+    <span class="ui-kbd-group"><kbd class="ui-kbd">Tab</kbd><span style="margin-left: 3px">affiner</span></span>
+    <span class="t-ell" style="margin-left: auto">Chaque commande est aussi un outil du MCP de Zyvro.</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"query":{"editor":"text","default":""},"value":{"editor":"int","default":0,"min":0,"max":12},"items":{"editor":null},"$preview":{"width":640,"height":420}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const st = this.state || {};
+    if (!this._uid) this._uid = 'zp-' + Math.random().toString(36).slice(2, 8);
+    const query = st.q !== undefined ? st.q : (p.query ?? '');
+    const sel = st.sel !== undefined ? st.sel : Number(p.value ?? 0);
+    const items = p.items ?? [
+      { group: 'Actions', icon: 'release', label: 'Relâcher texture-streamer', hint: 'rendre l’agent à son autonomie', key: 'Ctrl R' },
+      { group: 'Actions', icon: 'eye', label: 'Relire T-128', hint: 'Pool d’allocations par frame', key: 'G R' },
+      { group: 'Actions', icon: 'refresh', label: 'Relancer T-147 avec Opus 5.5', hint: 'échec répété', key: '' },
+      { group: 'Agents', icon: 'terminal', label: 'Rejoindre gpu-budget', hint: 'en revue', key: 'G S' },
+      { group: 'Agents', icon: 'agents', label: 'Parler au manager', hint: 'GPT-6 Luna', key: 'G A' },
+      { group: 'Tâches', icon: 'kanban', label: 'T-140 · Tests de charge du streaming', hint: 'pause · budget', key: '' }
+    ];
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    const q = norm(query).trim();
+    const shown = q ? items.filter((it) => norm(it.label + ' ' + (it.hint || '')).includes(q)) : items;
+    const active = Math.min(sel, Math.max(shown.length - 1, 0));
+    const rows = []; let last = null;
+    shown.forEach((it, idx) => {
+      if (it.group !== last) { rows.push({ isGroup: true, isItem: false, label: it.group }); last = it.group; }
+      rows.push({
+        isGroup: false, isItem: true, id: this._uid + '-' + idx, icon: it.icon, label: it.label, hint: it.hint || '',
+        keys: String(it.key || '').split(' ').filter(Boolean).map((k) => ({ k })), hasKbd: !!it.key,
+        on: idx === active, cls: idx === active ? 'is-selected' : '', pick: () => this.setState({ sel: idx })
+      });
+    });
+    return {
+      query, listId: this._uid + '-l', activeId: shown.length ? this._uid + '-' + active : null,
+      type: (e) => this.setState({ q: e.target.value, sel: 0 }),
+      rows, empty: shown.length === 0
+    };
+  }
+}
+</script>
+</body>
+</html>

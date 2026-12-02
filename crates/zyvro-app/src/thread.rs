@@ -34,15 +34,14 @@ use crate::workspace::{View, Workspace};
 
 /// Marges latérales de la colonne du fil, de son en-tête et du champ (maquette : 48 px).
 const GUTTER: f32 = 48.;
-/// Le médaillon d'un auteur, et l'écart jusqu'à son texte.
-const AUTHOR: f32 = sp::S10;
-const AUTHOR_GAP: f32 = 14.;
+/// ZMessage : deux colonnes fixes pour tout le fil, cadre ou pas. La marque
+/// à 13 px du bord, le texte à 41 px.
+const MSG_PAD: f32 = 13.;
+/// La marque d'un auteur (20 px), et l'écart jusqu'à son nom.
+const AUTHOR: f32 = sp::S8;
+const AUTHOR_GAP: f32 = sp::S4;
 /// Ce qui prolonge un message (plan, événements) s'aligne sur son texte.
-const AUTHOR_COL: f32 = AUTHOR + AUTHOR_GAP;
-/// Le texte de tes messages (maquette : 15 px, un cran au-dessus du corps).
-const HUMAN_TEXT: f32 = 15.;
-/// Une bulle ne s'étire pas sur toute la ligne.
-const BUBBLE_MAX: f32 = 560.;
+const AUTHOR_COL: f32 = MSG_PAD + AUTHOR + AUTHOR_GAP;
 /// Un message plus long que ça (en lignes estimées) se replie.
 const LONG_MESSAGE_LINES: usize = 14;
 /// Ce qu'on montre d'un message replié, en lignes.
@@ -1003,7 +1002,7 @@ impl Workspace {
         noise.clear();
     }
 
-    /// L'en-tête : sur-titre, titre en serif (renommable), statut et chiffres, menu « … ».
+    /// L'en-tête : sur-titre, titre (renommable), statut et chiffres, menu « … ».
     #[allow(clippy::too_many_arguments)]
     fn thread_header(&mut self, intent: &Intent, stats: Stats, archived: bool, working: bool, stacked: bool, now: u64, cx: &mut Context<Self>) -> AnyElement {
         let id = intent.id;
@@ -1044,7 +1043,7 @@ impl Workspace {
                         .bg(theme::bg_raised())
                         .border_1()
                         .border_color(Tone::Accent.border())
-                        .font_family(theme::FONT_SERIF)
+                        .font_family(theme::FONT_DISPLAY)
                         .text_size(u(text::DISPLAY))
                         .line_height(relative(1.15))
                         .child(Input::new(&input)),
@@ -1062,7 +1061,7 @@ impl Workspace {
                     .group(ui::HOVER)
                     .when(!archived, |t| t.cursor_pointer().on_click(cx.listener(move |this, _, w, cx| this.start_rename(id, current.clone(), w, cx))))
                     .tooltip(ui::tooltip(full_text))
-                    .child(ui::serif(title.clone(), text::DISPLAY).min_w_0().truncate())
+                    .child(ui::display(title.clone(), text::DISPLAY).min_w_0().truncate())
                     .when(!archived, |t| t.child(ui::icon_hover(IconName::Edit, 14., theme::transparent(), theme::text_tertiary())))
                     .into_any_element()
             }
@@ -1320,7 +1319,7 @@ impl Workspace {
             .w_full()
             .max_w(u(WELCOME_WIDTH))
             .child(ui::label("Nouvelle intention").text_color(Tone::Accent.solid()))
-            .child(ui::serif("Que veux-tu obtenir ?", text::DISPLAY).mt(u(sp::S5)))
+            .child(ui::display("Que veux-tu obtenir ?", text::DISPLAY).mt(u(sp::S5)))
             .child(
                 div()
                     .mt(u(sp::S5))
@@ -1464,7 +1463,7 @@ impl Workspace {
                 b.cursor_pointer().hover(|s| s.bg(theme::bg_active())).active(|s| s.bg(theme::bg_selected())).on_click(cx.listener(|this, _, w, cx| this.send(w, cx)))
             });
         let tools = div().flex().flex_none().items_center().gap(u(sp::S1)).children(mention).child(attach).child(send);
-        let field = div().flex_1().min_w_0().py(u(sp::S2)).text_size(u(HUMAN_TEXT)).line_height(relative(leading::NORMAL)).child(Textarea::new(input));
+        let field = div().flex_1().min_w_0().py(u(sp::S2)).text_size(u(text::BASE)).line_height(relative(leading::NORMAL)).child(Textarea::new(input));
 
         let frame = div()
             .id("composer")
@@ -1552,77 +1551,57 @@ impl Workspace {
             div().flex_none().when(!shown, |d| d.invisible()).group_hover(group.clone(), |s| s.visible()).child(ui::copy_button(copy_key.clone(), m.text.clone()))
         };
         let when = div().flex_none().text_size(u(text::XS)).font_features(theme::tabular()).text_color(theme::text_disabled()).child(stamp(m.at, now));
-        if human {
-            // Toi : ton médaillon, ta bulle, l'heure à droite.
+        // L'en-tête commun : la marque, le nom, un détail ; l'heure et « Copier » à droite.
+        let head = |mark: AnyElement, name: &'static str, detail: Option<&'static str>| {
             div()
-                .flex()
-                .items_start()
-                .gap(u(AUTHOR_GAP))
-                .group(group)
-                .child(ui::avatar_initials(initials, AUTHOR))
-                .child(
-                    div()
-                        .flex()
-                        .items_end()
-                        .gap(u(sp::S6))
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .max_w(u(BUBBLE_MAX))
-                                .px(u(sp::S7))
-                                .py(u(sp::S6))
-                                .rounded(u(radius::XL))
-                                .rounded_tl(u(radius::XS))
-                                .bg(theme::bg_raised())
-                                .shadow(theme::shadow(1))
-                                .text_size(u(HUMAN_TEXT))
-                                .line_height(relative(1.55))
-                                .text_color(theme::text_primary())
-                                .child(body)
-                                .children(fold),
-                        )
-                        .child(div().flex().flex_col().items_start().gap(u(sp::S2)).pb(u(sp::S2)).child(copy).child(when)),
-                )
-                .into_any_element()
-        } else {
-            // Le manager : sa marque, son nom, l'heure ; son texte en pleine largeur.
-            div()
-                .flex()
-                .items_start()
-                .gap(u(AUTHOR_GAP))
-                .group(group)
-                .child(ui::brand_mark(Identity::Gpt, AUTHOR, 18., true))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
                                 .flex()
                                 .items_center()
-                                .gap(u(sp::S4))
-                                .h(u(sp::S8))
-                                .text_size(u(text::SM))
-                                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text_primary()).child("Manager"))
-                                .child(div().text_color(theme::text_tertiary()).child("· Codex"))
-                                .child(when)
-                                .child(div().flex_1())
-                                .child(copy),
-                        )
-                        .child(
-                            div()
-                                .mt(u(sp::S2))
-                                .text_size(u(text::BASE))
-                                .line_height(relative(leading::RELAXED))
-                                .text_color(theme::text_secondary())
-                                .child(body)
-                                .children(fold),
-                        ),
+                                .gap(u(AUTHOR_GAP))
+                .h(u(sp::S8))
+                .min_w_0()
+                .child(mark)
+                .child(div()
+                        .flex_none()
+                        .text_size(u(text::BASE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .line_height(relative(1.))
+                        .text_color(theme::text_primary()).child(name),
                 )
+                .when_some(detail, |d, t| d.child(div().text_size(u(text::XS)).line_height(relative(1.)).text_color(theme::text_tertiary()).child(t)))
+                .child(div().flex_1())
+                                .child(copy)
+                .child(when)
+        };
+        let body =
+            div().pl(u(AUTHOR + AUTHOR_GAP)).max_w(u(78. * 7.5)).text_size(u(text::BASE))
+                                .line_height(relative(leading::RELAXED)).child(body).children(fold);
+        if human {
+            // Toi : ton message est encadré (`.ui-msg--human`).
+            div()
+                .flex()
+                .flex_col()
+                .gap(u(sp::S3))
+                .pt(u(sp::S5))
+                .pb(u(sp::S6))
+                .px(u(sp::S6))
+                .rounded(u(radius::LG))
+                .bg(theme::bg_raised())
+                .border_1()
+                .border_color(theme::border_subtle())
+                .group(group)
+                .child(head(ui::avatar_initials(initials, AUTHOR).text_size(u(9.)).into_any_element(), "Toi", None))
+                .child(body.text_color(theme::text_primary()))
+                .into_any_element()
+        } else {
+            // Le manager : sa marque, son nom, son texte sans cadre.
+            div()
+                .flex()
+                .flex_col()
+                .gap(u(sp::S3))
+                .px(u(MSG_PAD))
+                .group(group)
+                .child(head(ui::brand_mark(Identity::Gpt, AUTHOR, 12., false).into_any_element(), "Manager", Some("Codex")))
+                .child(body.text_color(theme::text_secondary()))
                 .into_any_element()
         }
     }
@@ -1803,7 +1782,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap(u(sp::S2))
-                .child(ui::serif(value, text::XL).font_features(theme::tabular()))
+                .child(ui::display(value, text::XL).font_features(theme::tabular()))
                 .child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(label.to_owned()))
         };
         let actions = d.actions.iter().map(|a| {
@@ -1846,11 +1825,11 @@ impl Workspace {
                                     .gap(u(sp::S3))
                                     .text_size(u(text::XS))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(Tone::Success.solid())
-                                    .child(ui::icon(IconName::Merge, 14., Tone::Success.solid()))
+                                    .text_color(Tone::Success.text())
+                                    .child(ui::icon(IconName::Merge, 14., Tone::Success.text()))
                                     .child("LIVRAISON · À VALIDER"),
                             )
-                            .child(ui::serif("Le travail est livré", text::XL - sp::S2))
+                            .child(ui::display("Le travail est livré", text::LG))
                             .child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).child("Valide pour clore l’intention, ou écris au manager pour une suite.")),
                     )
                     .child(
@@ -1944,7 +1923,8 @@ fn manager_working(m: &AgentInfo, now: u64) -> AnyElement {
         .flex()
         .items_start()
         .gap(u(AUTHOR_GAP))
-        .child(ui::brand_mark(Identity::Gpt, AUTHOR, 18., true))
+        .px(u(MSG_PAD))
+        .child(ui::brand_mark(Identity::Gpt, AUTHOR, 12., false))
         .child(
             div()
                 .flex()

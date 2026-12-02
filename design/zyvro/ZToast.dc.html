@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZToast</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="ui ui-toast {{cls}}" role="{{role}}">
+  <sc-if value="{{hasCount}}" hint-placeholder-val="{{ false }}"><span class="ui-badge" style="margin-top: 4px">{{count}}</span></sc-if>
+  <sc-if value="{{noCount}}" hint-placeholder-val="{{ true }}"><span class="ui-toast__icon" style="padding-top: 4px"><dc-import name="ZIcon" icon="{{icon}}" size="16" hint-size="16px,16px"></dc-import></span></sc-if>
+  <span style="display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; padding-top: 4px">
+    <span class="t-sm t-semibold" style="line-height: 16px">{{title}}</span>
+    <sc-if value="{{hasText}}" hint-placeholder-val="{{ true }}"><span class="t-xs t-secondary" style="line-height: 1.45">{{text}}</span></sc-if>
+  </span>
+  <span style="display: flex; align-items: center; gap: 2px; flex: none">
+    <sc-if value="{{hasAction}}" hint-placeholder-val="{{ true }}"><dc-import name="ZButton" label="{{action}}" variant="{{actionVariant}}" size="sm" kbd="{{actionKey}}" href="{{href}}" hint-size="90px,24px"></dc-import></sc-if>
+    <sc-if value="{{dismissible}}" hint-placeholder-val="{{ false }}"><dc-import name="ZButton" label="Fermer" variant="ghost" size="sm" icon="close" icon-only="{{yes}}" hint-size="24px,24px"></dc-import></sc-if>
+  </span>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"tone":{"editor":"enum","options":["success","attention","danger","info"],"default":"success"},"title":{"editor":"text","default":"Autorisé une fois"},"text":{"editor":"text","default":"jobsys-leaks reprend son tour."},"count":{"editor":"int","default":0,"min":0,"max":99},"action":{"editor":"text","default":"Annuler"},"actionKey":{"editor":"text","default":"Ctrl Z"},"href":{"editor":"text","default":""},"dismissible":{"editor":"boolean","default":false},"$preview":{"width":400,"height":96}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const tone = p.tone ?? 'success';
+    // teinte → [icône, variante du bouton d’action]
+    const T = { success: ['check', 'ghost'], attention: ['inbox', 'secondary'], danger: ['alert', 'secondary'], info: ['info', 'ghost'] };
+    const t = T[tone] || T.success;
+    const count = Number(p.count ?? 0);
+    const action = p.action ?? '';
+    const text = p.text ?? '';
+    return {
+      yes: true,
+      cls: 'ui-toast--' + (T[tone] ? tone : 'success'),
+      role: tone === 'danger' ? 'alert' : 'status',
+      icon: t[0], actionVariant: t[1],
+      title: p.title ?? '', text, hasText: !!text,
+      count, hasCount: count > 0, noCount: count <= 0,
+      action, hasAction: !!action, actionKey: p.actionKey ?? '', href: p.href ?? '',
+      dismissible: !!(p.dismissible ?? false)
+    };
+  }
+}
+</script>
+</body>
+</html>

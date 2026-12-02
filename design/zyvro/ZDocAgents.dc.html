@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Agents et manager</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 1100px; padding: 56px 72px; display: flex; flex-direction: column; gap: 24px; overflow: hidden">
+  <header style="display: flex; align-items: flex-end; gap: 32px">
+    <div style="display: flex; flex-direction: column; gap: 10px; flex: 1">
+      <span class="doc-eyebrow">Composants Zyvro · 2</span>
+      <h1 class="doc-h1">Agents et manager</h1>
+      <p class="doc-lead">Trois étages, toujours lisibles : le manager GPT coordonne, les sessions Claude Code codent, leurs sous-agents explorent, implémentent et relisent.</p>
+    </div>
+    <div class="doc-panel" style="padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; width: 440px">
+      <span class="doc-token" style="color: var(--text-primary)">ZAgentRow · ZSessionCard · ZSubagentCard · ZManagerEntry</span>
+      <span class="doc-caption">Les données viennent des hooks et des transcripts de Claude Code, jamais du terminal.</span>
+    </div>
+  </header>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Ligne d’agent</h2><span class="doc-token">ZAgentRow · agent</span></div>
+    <div class="ui-card" style="overflow: hidden">
+      <div class="ui-agent-grid" role="presentation" style="height: 32px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-panel)">
+        <span class="t-label">État</span><span class="t-label">Agent</span><span class="t-label">Tâche et activité</span><span class="t-label">Contexte</span><span></span>
+      </div>
+      <sc-for list="{{rows}}" as="r" hint-placeholder-count="4"><dc-import name="ZAgentRow" agent="{{r}}" hint-size="100%,56px"></dc-import></sc-for>
+    </div>
+  </section>
+
+  <div style="display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 24px">
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Carte de session</h2><span class="doc-token">ZSessionCard · session</span></div>
+      <div class="doc-stage" style="padding: 16px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+        <sc-for list="{{sessions}}" as="s" hint-placeholder-count="3"><dc-import name="ZSessionCard" session="{{s}}" hint-size="100%,270px"></dc-import></sc-for>
+      </div>
+      <div style="display: flex; align-items: baseline; gap: 10px; margin-top: 8px"><h2 class="doc-h2">Sous-agent</h2><span class="doc-token">ZSubagentCard · role · model · state · text · meta · progress</span></div>
+      <div class="doc-stage" style="padding: 16px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+        <dc-import name="ZSubagentCard" role="implementer" model="Sonnet 5.5" state="running" text="Écrit les tests de l’anneau : remplissage, débordement, annulation." meta="tour 4 · 22 k" progress="35" hint-size="100%,96px"></dc-import>
+        <dc-import name="ZSubagentCard" hint-size="100%,96px"></dc-import>
+        <dc-import name="ZSubagentCard" role="reviewer" model="Opus 5.5" state="planned" text="Démarre après le build et les tests ciblés." meta="prévu" hint-size="100%,96px"></dc-import>
+      </div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Journal du manager</h2><span class="doc-token">ZManagerEntry</span></div>
+      <div class="doc-stage" style="padding: 16px; display: flex; flex-direction: column; gap: 10px">
+        <dc-import name="ZManagerEntry" time="09:58" tool="zyvro_plan_commit" text="Découpage de « Streaming de textures » en 9 tâches et 10 dépendances." authority="validated" hint-size="100%,72px"></dc-import>
+        <dc-import name="ZManagerEntry" time="10:02" tool="zyvro_session_start" text="Confie T-142 à Claude Code : implementer, Sonnet 5.5, worktree dédié, plafond 800 k jetons." authority="none" hint-size="100%,72px"></dc-import>
+        <dc-import name="ZManagerEntry" hint-size="100%,104px"></dc-import>
+        <dc-import name="ZManagerEntry" time="10:21" tool="zyvro_ask_human" text="Le filtre des mips change la qualité visuelle : je te laisse choisir." authority="escalated" hint-size="100%,72px"></dc-import>
+        <p class="doc-caption">Le manager agit par les mêmes outils que l’interface. Ce qu’il décide seul est marqué, daté et annulable.</p>
+      </div>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1100}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      rows: [
+        { state: 'waiting', name: 'jobsys-leaks', harness: 'claude-code', model: 'Opus 5.5 · high', taskId: 'T-137', task: 'Fuites du job system', activity: 'Attend ta décision : commande shell', ctx: 122, ctxMax: 300, turns: 31 },
+        { state: 'running', name: 'texture-streamer', harness: 'claude-code', model: 'Sonnet 5.5 · medium', taskId: 'T-142', task: 'File d’E/S asynchrone', activity: 'Édite io_queue.cpp ; un implementer écrit les tests', ctx: 96, ctxMax: 300, turns: 23 },
+        { state: 'verifying', name: 'mip-selector', harness: 'claude-code', model: 'Sonnet 5.5 · medium', taskId: 'T-131', task: 'Sélection des niveaux de mip', activity: 'Compile render_streaming, 2 cibles sur 3', ctx: 66, ctxMax: 300, turns: 14 },
+        { state: 'drift', name: 'shader-cache', harness: 'claude-code', model: 'Sonnet 5.5 · medium', taskId: 'T-145', task: 'Cache de shaders compilés', activity: 'Relit 41 fichiers ; contexte +38 % en 20 min', ctx: 252, ctxMax: 300, turns: 22 }
+      ],
+      sessions: [
+        { name: 'texture-streamer', model: 'Sonnet 5.5 · medium', state: 'running', taskId: 'T-142', task: 'File d’E/S asynchrone', ctx: 96, ctxMax: 300, subs: [{ role: 'implementer', model: 'Sonnet 5.5', state: 'running' }, { role: 'explorer', model: 'Haiku 5.5', state: 'done' }] },
+        { name: 'jobsys-leaks', model: 'Opus 5.5 · high', state: 'waiting', taskId: 'T-137', task: 'Fuites du job system', ctx: 122, ctxMax: 300, subs: [{ role: 'build-fixer', model: 'Sonnet 5.5', state: 'planned' }] },
+        { name: 'lead-ombres', model: 'Opus 5.5 · high', state: 'running', taskId: 'OBJ-4', task: 'Ombres en cascade, découpage', ctx: 58, ctxMax: 300, subs: [{ role: 'explorer', model: 'Haiku 5.5', state: 'running' }, { role: 'explorer', model: 'Haiku 5.5', state: 'running' }] }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -19,8 +19,8 @@ use crate::workspace::Workspace;
 
 /// Taille de l'icône d'une ligne d'événement.
 pub(crate) const EVENT_ICON: f32 = 12.;
-/// Rayon des cartes du fil (maquette Atelier : 12 px, entre `LG` et `XL`).
-pub(crate) const CARD_RADIUS: f32 = 12.;
+/// Rayon des cartes du fil (ZDS `--radius-lg`).
+pub(crate) const CARD_RADIUS: f32 = radius::LG;
 /// La colonne des réponses de la carte « Ton tour » (maquette : 176 px, un peu plus
 /// pour « Toujours dans ce projet »).
 const ACTIONS_WIDTH: f32 = 192.;
@@ -28,14 +28,12 @@ const ACTIONS_WIDTH: f32 = 192.;
 const CHOICE_MIN_WIDTH: f32 = 160.;
 /// Au plus autant de faits sous le titre : la carte reste lisible d'un coup d'œil.
 const FACTS_SHOWN: usize = 3;
-/// Le retrait gauche de la carte (maquette : 18 px, le liseré y prend la lumière).
-const CARD_PAD_LEFT: f32 = 18.;
+/// Le retrait gauche de la carte (ZDS : 16 px, comme à droite).
+const CARD_PAD_LEFT: f32 = 16.;
 /// Les flèches du pager (« 2 sur 3 ») : petites, elles tiennent dans la ligne du sur-titre.
 const PAGER_BUTTON: f32 = 22.;
 /// La place gardée à droite d'une commande pour « Copier », qui s'y pose au survol.
 const COPY_ROOM: f32 = 72.;
-/// Le liseré safran du haut de la carte.
-const RULE: f32 = 2.;
 
 /// Une ligne d'événement : petite, discrète, une icône devant. Ce qui s'est
 /// passé (décision tranchée, permissions, travail en cours), pas la conversation.
@@ -341,7 +339,7 @@ impl Workspace {
                     .cursor_pointer()
                     .map(|b| {
                         if c.recommended {
-                            b.border_color(Tone::Accent.border()).bg(theme::copper_wash()).hover(|s| s.border_color(theme::focus_ring()))
+                            b.border_color(Tone::Accent.border()).bg(theme::accent_wash()).hover(|s| s.border_color(theme::focus_ring()))
                         } else {
                             b.border_color(theme::transparent()).bg(theme::bg_hover()).hover(|s| s.bg(theme::bg_active()))
                         }
@@ -500,7 +498,8 @@ fn action_label(d: &Decision, id: &str, label: &str) -> String {
     }
 }
 
-/// Le cadre de la carte : surface surélevée, anneau safran discret et liseré en haut.
+/// Le cadre de la carte (`.ui-card--attention`) : bordure ambre pleine,
+/// anneau intérieur ambre discret ; ancrée sous le fil, elle flotte.
 fn turn_frame(anchored: bool) -> Div {
     div()
         .relative()
@@ -511,8 +510,16 @@ fn turn_frame(anchored: bool) -> Div {
         .rounded(u(CARD_RADIUS))
         .border_1()
         .border_color(theme::turn_ring())
-        .shadow(theme::shadow(if anchored { 2 } else { 1 }))
-        .child(div().absolute().top_0().left_0().right_0().h(u(RULE)).bg(theme::turn_rule()))
+        .when(anchored, |d| {
+            d.shadow(vec![gpui_kit::BoxShadow {
+                color: ui::hsla(theme::bg_overlay()),
+                offset: gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(8.)),
+                blur_radius: gpui_kit::px(24.),
+                spread_radius: gpui_kit::px(0.),
+                inset: false,
+            }])
+        })
+        .child(div().absolute().inset_0().rounded(u(CARD_RADIUS - 1.)).border_1().border_color(theme::attention_ring()))
 }
 
 /// Qui a tranché, en un mot.

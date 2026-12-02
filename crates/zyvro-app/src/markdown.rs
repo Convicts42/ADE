@@ -523,10 +523,10 @@ pub fn find_all(hay: &str, query: &str) -> Vec<Range<usize>> {
 const LIST_GAP: f32 = 3.;
 /// La colonne des puces et des numéros (« 10. » y tient).
 const MARKER_WIDTH: f32 = sp::S7 + sp::S1;
-/// Le losange cuivre d'une puce.
+/// Le repère d'une puce.
 const BULLET: f32 = 6.;
 
-/// La puce (un losange cuivre) ou le numéro d'un élément de liste. Une espace
+/// La puce ou le numéro d'un élément de liste. Une espace
 /// sans chasse donne au repère la hauteur d'une ligne : il s'y centre.
 fn marker_el(marker: Option<&str>) -> Div {
     let base = div().flex().flex_none().items_center().min_w(u(MARKER_WIDTH));
@@ -550,7 +550,9 @@ fn code_view(id: SharedString, lang: Option<&str>, code: &str, opts: &Options, s
         .group(group.clone())
         .min_w_0()
         .bg(theme::bg_inset())
-        .rounded(u(theme::radius::LG))
+        .border_1()
+        .border_color(theme::border_subtle())
+        .rounded(u(theme::radius::MD))
         .pl(u(CODE_PAD_X))
         .pr(u(sp::S12))
         .py(u(sp::S4))

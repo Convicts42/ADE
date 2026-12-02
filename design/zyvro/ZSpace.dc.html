@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Espace, grille et densité</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 1040px; padding: 64px 72px; display: flex; flex-direction: column; gap: 36px; overflow: hidden">
+  <header style="display: flex; flex-direction: column; gap: 10px">
+    <span class="doc-eyebrow">Fondations · 3</span>
+    <h1 class="doc-h1">Espace, grille et densité</h1>
+    <p class="doc-lead">Une grille de 4 px. Une interface dense mais respirable : on gagne de la place sur les marges, jamais sur la taille du texte ou des cibles.</p>
+  </header>
+
+  <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 40px">
+    <section style="display: flex; flex-direction: column; gap: 8px">
+      <h2 class="doc-h2" style="margin-bottom: 8px">Espacements</h2>
+      <sc-for list="{{space}}" as="s" hint-placeholder-count="12">
+        <div style="display: grid; grid-template-columns: 110px 44px minmax(0, 1fr); gap: 12px; align-items: center">
+          <span class="doc-token" style="color: var(--text-primary)">{{s.t}}</span>
+          <span class="doc-caption t-num">{{s.px}}</span>
+          <span style="display: flex; align-items: center; gap: 12px"><span style="height: 12px; width: {{s.w}}; background: var(--status-accent-text); border-radius: 2px; flex: none"></span><span class="doc-caption">{{s.use}}</span></span>
+        </div>
+      </sc-for>
+    </section>
+
+    <div style="display: flex; flex-direction: column; gap: 28px">
+      <section style="display: flex; flex-direction: column; gap: 12px">
+        <h2 class="doc-h2">Contrôles</h2>
+        <div class="doc-stage" style="padding: 20px; display: flex; align-items: flex-end; gap: 28px">
+          <span style="display: flex; flex-direction: column; gap: 8px; align-items: flex-start"><button type="button" class="ui-btn ui-btn--sm" style="font-family: var(--font-sans)">Petit</button><span class="doc-token">--control-sm · 24</span><span class="doc-caption">listes denses, barres</span></span>
+          <span style="display: flex; flex-direction: column; gap: 8px; align-items: flex-start"><button type="button" class="ui-btn" style="font-family: var(--font-sans)">Moyen</button><span class="doc-token">--control-md · 28</span><span class="doc-caption">par défaut</span></span>
+          <span style="display: flex; flex-direction: column; gap: 8px; align-items: flex-start"><button type="button" class="ui-btn ui-btn--lg ui-btn--primary" style="font-family: var(--font-sans)">Grand</button><span class="doc-token">--control-lg · 34</span><span class="doc-caption">action d’un écran</span></span>
+        </div>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: 12px">
+        <h2 class="doc-h2">Lignes</h2>
+        <div class="ui-card" style="overflow: hidden; font-family: var(--font-sans)">
+          <div class="ui-row ui-row--compact"><span class="ui-dot ui-dot--running"></span><span class="t-sm" style="flex: 1">Compacte · 32 px</span><span class="doc-token">--row-compact</span></div>
+          <div class="ui-row"><span class="ui-dot ui-dot--attention"></span><span style="flex: 1">Par défaut · 40 px</span><span class="doc-token">--row-default</span></div>
+          <div class="ui-row" style="min-height: 48px; border-bottom: 0"><span class="ui-dot ui-dot--success"></span><span style="flex: 1">Confortable · 48 px, deux lignes de texte</span><span class="doc-token">--row-comfortable</span></div>
+        </div>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: 12px">
+        <h2 class="doc-h2">Zoom de l’interface</h2>
+        <p class="doc-body t-sm">De 100 à 125 %. Toutes les tailles sont en pixels logiques ; à 125 % sur un écran de 1280 px, la largeur utile tombe à 1024 px et le gabarit passe au mode étroit.</p>
+      </section>
+    </div>
+  </div>
+
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; align-items: baseline; gap: 12px"><h2 class="doc-h2">Gabarit de fenêtre</h2><span class="doc-caption">Barre de titre 44 · rail 52 · marge de contenu 24 · colonne de contexte 320 · barre d’état 24</span></div>
+    <div style="display: grid; grid-template-columns: 320px 400px minmax(0, 1fr); gap: 24px; align-items: end">
+      <sc-for list="{{frames}}" as="f" hint-placeholder-count="3">
+        <figure style="margin: 0; display: flex; flex-direction: column; gap: 8px">
+          <div aria-hidden="true" style="height: {{f.h}}; border: 1px solid var(--border-default); border-radius: 8px; overflow: hidden; display: grid; grid-template-rows: 8px minmax(0, 1fr) 6px; background: var(--bg-app)">
+            <span style="background: var(--bg-panel); border-bottom: 1px solid var(--border-subtle)"></span>
+            <span style="display: grid; grid-template-columns: {{f.cols}}; gap: 4px; padding: 0 4px 4px 0">
+              <span style="background: var(--bg-panel); border-right: 1px solid var(--border-subtle)"></span>
+              <sc-for list="{{f.areas}}" as="a" hint-placeholder-count="2"><span style="margin-top: 4px; border-radius: 3px; background: {{a.bg}}; border: 1px solid var(--border-subtle)"></span></sc-for>
+            </span>
+            <span style="background: var(--bg-panel); border-top: 1px solid var(--border-subtle)"></span>
+          </div>
+          <figcaption style="display: flex; flex-direction: column; gap: 2px"><span class="doc-h3">{{f.title}}</span><span class="doc-caption">{{f.text}}</span></figcaption>
+        </figure>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1040}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const sp = (t, px, use) => ({ t, px: px + ' px', w: (px * 4) + 'px', use });
+    const A = 'var(--bg-raised)', B = 'var(--bg-hover)';
+    return {
+      space: [
+        sp('--space-0-5', 2, 'entre deux pastilles'), sp('--space-1', 4, 'icône et texte serrés'), sp('--space-1-5', 6, 'icône et texte'),
+        sp('--space-2', 8, 'éléments d’un groupe'), sp('--space-3', 12, 'padding de carte'), sp('--space-4', 16, 'cartes dans une liste'),
+        sp('--space-5', 20, 'marge de panneau'), sp('--space-6', 24, 'marge d’écran'), sp('--space-8', 32, 'sections d’un écran'),
+        sp('--space-10', 40, 'grandes sections'), sp('--space-12', 48, 'planches de doc'), sp('--space-16', 64, 'marges de doc')
+      ],
+      frames: [
+        { title: '1280 px · étroit', text: 'Rail et contenu. La colonne de contexte passe en tiroir, ouvert par Ctrl \\.', h: '180px', cols: '10px minmax(0, 1fr)', areas: [{ bg: A }] },
+        { title: '1920 px · référence', text: 'Contenu et colonne de contexte de 320 px.', h: '220px', cols: '10px minmax(0, 1fr) 70px', areas: [{ bg: A }, { bg: B }] },
+        { title: '3440 px · ultra-large', text: 'Le contenu plafonne à 1600 px ; l’espace gagné ouvre deux sessions côte à côte.', h: '220px', cols: '10px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) 70px', areas: [{ bg: A }, { bg: B }, { bg: B }, { bg: B }] }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

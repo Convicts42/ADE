@@ -9,12 +9,13 @@
 
 use std::time::Duration;
 
+use gpui_kit::base::{Scrollbar, ScrollbarMode};
+
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyView, App, Context, Div, ElementId, FontWeight, Hsla, Rgba, ScrollHandle, SharedString, Stateful, Svg, Window,
-    div, img, pulsating_between, relative, svg,
+    Animation, AnimationExt, AnyView, App, Context, Div, ElementId, FontWeight, Hsla, Rgba, ScrollHandle, SharedString, Stateful, Svg, Window, div, img,
+    pulsating_between, relative, svg,
 };
-use gpui_kit::base::{Scrollbar, ScrollbarMode};
 use zyvro_core::IconName;
 use zyvro_core::decision::{DecisionKind, Variant};
 use zyvro_core::work::{Flag, GateKind, GateState, Gates, Stage};
@@ -46,32 +47,28 @@ impl From<Variant> for ButtonKind {
     }
 }
 
-/// Habille un cadre de bouton selon son genre : cuivre en dégradé avec son
-/// ombre chaude, secondaire en relief discret, fantôme, danger en lavis brique.
+/// Habille un cadre de bouton selon son genre (`.ui-btn`) : principal bleu
+/// plein, secondaire gris bordé, fantôme sans fond, danger en texte rouge.
 fn paint(frame: Stateful<Div>, kind: ButtonKind, interactive: bool) -> Stateful<Div> {
     match kind {
         ButtonKind::Primary => frame
-            .bg(theme::copper_gradient())
+            .bg(theme::action_primary())
+            .border_color(theme::transparent())
             .text_color(theme::text_on_solid())
-            .font_weight(FontWeight::SEMIBOLD)
-            .shadow(theme::copper_glow())
-            .when(interactive, |d| {
-                d.hover(|s| s.bg(theme::copper_gradient_hover())).active(|s| s.bg(theme::action_primary_active()))
-            }),
+            .when(interactive, |d| d.hover(|s| s.bg(theme::action_primary_hover())).active(|s| s.bg(theme::action_primary_active()))),
         ButtonKind::Secondary => frame
             .bg(theme::bg_hover())
+            .border_color(theme::border_default())
             .text_color(theme::text_primary())
-            .shadow(theme::shadow(1))
-            .when(interactive, |d| d.hover(|s| s.bg(theme::bg_active())).active(|s| s.bg(theme::bg_selected()))),
+            .when(interactive, |d| d.hover(|s| s.bg(theme::bg_active())).active(|s| s.bg(theme::bg_active()).border_color(theme::border_strong()))),
         ButtonKind::Ghost => frame
+            .border_color(theme::transparent())
             .text_color(theme::text_secondary())
-            .when(interactive, |d| {
-                d.hover(|s| s.bg(theme::bg_hover()).text_color(theme::text_primary())).active(|s| s.bg(theme::bg_active()))
-            }),
-        ButtonKind::Danger => frame
-            .bg(Tone::Danger.subtle())
-            .text_color(Tone::Danger.text())
-            .when(interactive, |d| d.hover(|s| s.bg(Tone::Danger.border())).active(|s| s.bg(Tone::Danger.border()))),
+            .when(interactive, |d| d.hover(|s| s.bg(theme::bg_hover()).text_color(theme::text_primary())).active(|s| s.bg(theme::bg_active()))),
+        ButtonKind::Danger => frame.border_color(theme::border_default()).text_color(Tone::Danger.text()).when(interactive, |d| {
+            d.hover(|s| s.bg(Tone::Danger.subtle()).border_color(Tone::Danger.border()))
+                .active(|s| s.bg(Tone::Danger.subtle()).border_color(Tone::Danger.solid()))
+        }),
     }
 }
 
@@ -92,15 +89,16 @@ fn button_frame(id: impl Into<ElementId>, small: bool) -> Stateful<Div> {
         .flex_none()
         .items_center()
         .justify_center()
-        .gap(u(if small { sp::S3 } else { sp::S4 }))
+        .gap(u(if small { 5. } else { sp::S3 }))
         .h(u(if small { size::CONTROL_SM } else { size::CONTROL }))
-        .px(u(if small { sp::S5 } else { sp::S7 - 2. }))
-        .rounded(u(if small { radius::MD - 1. } else { radius::LG - 1. }))
+        .px(u(if small { sp::S4 } else { sp::S6 }))
+        .rounded(u(if small { 5. } else { radius::MD }))
+        .border_1()
         .text_size(u(if small { text::SM } else { text::CONTROL }))
         .font_weight(FontWeight::MEDIUM)
         .line_height(relative(1.))
         .whitespace_nowrap()
-        .focus_visible(|s| s.border_1().border_color(theme::focus_ring()))
+        .focus_visible(|s| s.border_color(theme::focus_ring()))
 }
 
 /// Un bouton, avec son raccourci affiché dans une touche. `small` : 28 px au lieu de 36.
@@ -197,7 +195,7 @@ impl Render for TooltipView {
                 .max_w(u(420.))
                 .px(u(sp::S4))
                 .py(u(5.))
-                .rounded(u(radius::SM))
+                .rounded(u(5.))
                 .bg(theme::tooltip_bg())
                 .text_color(theme::tooltip_fg())
                 .text_size(u(text::SM))
@@ -280,9 +278,9 @@ pub fn list_row(id: impl Into<ElementId>, lead: Lead, label: impl Into<SharedStr
         .child(div().flex_1().min_w_0().truncate().child(label.into()))
 }
 
-/// Le liseré cuivre au bord gauche d'une ligne sélectionnée.
+/// Le trait bleu au bord gauche d'une ligne sélectionnée (comme le rail du ZDS).
 pub fn notch() -> Div {
-    div().absolute().left(u(-sp::S4 + 1.)).top(u(sp::S5)).bottom(u(sp::S5)).w(u(3.)).rounded_full().bg(theme::action_primary())
+    div().absolute().left(u(-sp::S3)).top(u(sp::S5)).bottom(u(sp::S5)).w(u(2.)).rounded_full().bg(theme::focus_ring())
 }
 
 /// Onglets soulignés (34 px, graisse medium : la largeur ne bouge pas à la sélection).
@@ -330,14 +328,14 @@ pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: boo
         .flex()
         .items_center()
         .justify_center()
-        .h(u(size::CONTROL_SM - 2.))
+        .h(u(22.))
         .px(u(sp::S5))
-        .rounded(u(radius::SM))
+        .rounded(u(5.))
         .text_size(u(text::SM))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .cursor_pointer()
-        .when(on, |d| d.bg(theme::bg_hover()).text_color(theme::text_primary()).shadow(theme::shadow(1)))
+        .when(on, |d| d.bg(theme::bg_hover()).text_color(theme::text_primary()).border_1().border_color(theme::border_default()))
         .when(!on, |d| d.text_color(theme::text_secondary()).hover(|s| s.text_color(theme::text_primary())))
         .child(label.into())
 }
@@ -371,12 +369,14 @@ pub fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
 
 /// Une carte (surface surélevée).
 pub fn card() -> Div {
-    div().bg(theme::bg_raised()).rounded(u(radius::LG)).shadow(theme::shadow(1))
+    div().bg(theme::bg_raised()).border_1().border_color(theme::border_subtle()).rounded(u(radius::LG))
 }
 
 /// Carte bordée d'une teinte d'état (agent en cours, échec, attente).
+/// La bordure dit l'état ; le fond reste neutre. Une carte qui attend prend l'ambre plein.
 pub fn card_tone(tone: Tone) -> Div {
-    div().bg(theme::bg_raised()).border_1().border_color(tone.border()).rounded(u(radius::LG)).shadow(theme::shadow(1))
+    let edge = if tone == Tone::Attention { tone.solid() } else { tone.border() };
+    div().bg(theme::bg_raised()).border_1().border_color(edge).rounded(u(radius::LG))
 }
 
 /// Carte cliquable en entier : survol, pressé, sélection.
@@ -385,18 +385,17 @@ pub fn card_interactive(id: impl Into<ElementId>, selected: bool) -> Stateful<Di
         .id(id)
         .bg(theme::bg_raised())
         .border_1()
-        .border_color(if selected { Tone::Accent.border() } else { theme::transparent() })
+        .border_color(if selected { theme::focus_ring() } else { theme::border_subtle() })
         .rounded(u(radius::LG))
-        .shadow(theme::shadow(1))
         .cursor_pointer()
         .when(selected, |d| d.bg(theme::bg_selected()))
-        .when(!selected, |d| d.hover(|s| s.bg(theme::bg_hover())))
+        .when(!selected, |d| d.hover(|s| s.bg(theme::bg_hover()).border_color(theme::border_default())))
         .active(|s| s.bg(theme::bg_active()))
 }
 
 /// Surface en creux : code, pistes, cadres de saisie.
 pub fn inset() -> Div {
-    div().bg(theme::bg_inset()).rounded(u(radius::MD))
+    div().bg(theme::bg_inset()).border_1().border_color(theme::border_subtle()).rounded(u(radius::MD))
 }
 
 /// Un bandeau : icône teintée, titre, texte, actions à droite.
@@ -421,8 +420,8 @@ pub fn banner(tone: Tone, icon_name: IconName, title: impl Into<SharedString>, b
                 .flex_1()
                 .min_w_0()
                 .gap(u(sp::S1))
-                .child(div().text_size(u(text::BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text_primary()).child(title.into()))
-                .when_some(body, |d, b| d.child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).child(b))),
+                .child(div().text_size(u(text::CONTROL)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text_primary()).child(title.into()))
+                .when_some(body, |d, b| d.child(div().text_size(u(text::XS)).text_color(theme::text_secondary()).child(b))),
         )
 }
 
@@ -441,13 +440,13 @@ pub fn input_frame(focused: bool, invalid: bool) -> Div {
     } else {
         theme::border_subtle()
     };
+    let border = if !focused && !invalid { theme::border_default() } else { border };
     div()
-        .bg(theme::bg_raised())
+        .bg(theme::bg_inset())
         .border_1()
         .border_color(border)
-        .rounded(u(radius::LG))
+        .rounded(u(radius::MD))
         .text_size(u(text::BASE))
-        .shadow(theme::shadow(1))
         .when(!focused && !invalid, |d| d.hover(|s| s.border_color(theme::border_strong())))
 }
 
@@ -466,14 +465,7 @@ pub fn field(label_text: impl Into<SharedString>, input: impl IntoElement, help:
 
 /// Une ligne de tableau ou de réglage (40 px, filet en bas, survol optionnel).
 pub fn row() -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(u(sp::S5))
-        .min_h(u(size::ROW_TALL))
-        .px(u(sp::S6))
-        .border_b_1()
-        .border_color(theme::border_subtle())
+    div().flex().items_center().gap(u(sp::S5)).min_h(u(40.)).px(u(sp::S6)).border_b_1().border_color(theme::border_subtle())
 }
 
 /// En-tête de tableau : libellés en petites capitales.
@@ -696,7 +688,7 @@ pub fn pill(t: impl Into<SharedString>, tone: Option<Tone>, small: bool) -> Div 
         .font_weight(FontWeight::MEDIUM)
         .line_height(relative(1.))
         .whitespace_nowrap()
-        .child(dot(tone, true))
+        .child(dot_text(tone.unwrap_or(Tone::Neutral)))
         .child(t.into())
 }
 
@@ -816,7 +808,7 @@ pub fn icon_hover(name: IconName, s: f32, color: Rgba, hover: Rgba) -> Svg {
     icon(name, s, color).group_hover(HOVER, move |st| st.text_color(hover))
 }
 
-/// Le logo Zyvro (le dégradé de marque lui est réservé).
+/// Le logo Zyvro (le dégradé de marque n'existe que là).
 pub fn logo(s: f32) -> impl IntoElement {
     img(LOGO_PATH).size(u(s)).flex_none()
 }
@@ -828,14 +820,17 @@ pub fn kbd(label_text: impl Into<SharedString>) -> Div {
         .flex_none()
         .items_center()
         .justify_center()
-        .h(u(20.))
-        .min_w(u(20.))
-        .px(u(sp::S3))
-        .rounded(u(5.))
-        .bg(theme::bg_hover())
-        .shadow(theme::shadow(1))
+        .h(u(18.))
+        .min_w(u(18.))
+        .px(u(sp::S2))
+        .rounded(u(radius::SM))
+        .border_1()
+        .border_b_2()
+        .border_color(theme::border_default())
+        .bg(theme::bg_raised())
         .text_color(theme::text_secondary())
-        .text_size(u(text::XS))
+        .font_family(theme::font_mono())
+        .text_size(u(text::XXS))
         .font_weight(FontWeight::MEDIUM)
         .line_height(relative(1.))
         .child(label_text.into())
@@ -853,19 +848,24 @@ pub fn kbd_group(keys: &[&str]) -> Div {
 
 /// Touche discrète, à l'intérieur d'un bouton.
 pub fn kbd_in_button(label_text: &str, on_solid: bool) -> Div {
-    let (bg, color) = if on_solid { (theme::border_on_solid(), theme::text_on_solid()) } else { (theme::bg_active(), theme::text_secondary()) };
+    // Dans un bouton, la touche se fait discrète : trait fin, pas de relief.
+    let (edge, color) = if on_solid { (theme::border_on_solid(), theme::text_on_solid()) } else { (theme::border_default(), theme::text_tertiary()) };
     div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .h(u(18.))
-        .min_w(u(18.))
-        .px(u(5.))
-        .rounded(u(radius::XS))
-        .bg(bg)
+        .h(u(16.))
+        .min_w(u(16.))
+        .px(u(3.))
+        .ml(u(sp::S1))
+        .mr(u(-3.))
+        .rounded(u(radius::SM))
+        .border_1()
+        .border_color(edge)
         .text_color(color)
-        .text_size(u(text::XS))
+        .font_family(theme::font_mono())
+        .text_size(u(10.))
         .font_weight(FontWeight::MEDIUM)
         .line_height(relative(1.))
         .child(label_text.to_string())
@@ -892,6 +892,18 @@ pub fn dot(tone: Option<Tone>, small: bool) -> impl IntoElement {
         Some(Tone::Accent) => disc(s, Tone::Accent.text()).into_any_element(),
         Some(tone) => disc(s, tone.solid()).into_any_element(),
         None => disc(s, Tone::Neutral.solid()).into_any_element(),
+    }
+}
+
+/// Le repère d'une pastille : la forme de l'état, dans la couleur de son texte.
+fn dot_text(tone: Tone) -> gpui_kit::AnyElement {
+    let fg = tone.text();
+    match tone {
+        Tone::Running => div().flex_none().size(u(7.)).rounded_full().border(u(1.5)).border_color(fg).into_any_element(),
+        Tone::Attention => shape(Shape::Diamond, 7., fg).into_any_element(),
+        Tone::Drift => shape(Shape::Triangle, 7., fg).into_any_element(),
+        Tone::Danger => div().flex_none().size(u(6.)).rounded(u(1.)).bg(fg).into_any_element(),
+        _ => disc(6., fg).into_any_element(),
     }
 }
 
@@ -1000,19 +1012,19 @@ pub fn avatar(initials: &str, s: f32) -> Div {
         .child(initials.to_string())
 }
 
-/// Libellé de section : petites capitales grises, légèrement espacées.
+/// Libellé de catégorie (`t-label`) : 11 px, demi-gras, en capitales, gris.
 pub fn label(t: &str) -> Div {
     // GPUI n'a pas d'espacement de lettres : la graisse et les capitales portent le libellé.
     div().text_size(u(text::XS)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text_tertiary()).child(t.to_uppercase())
 }
 
-/// Un titre éditorial en Instrument Serif (titre du fil, d'un écran, d'un panneau, grand chiffre).
-pub fn serif(t: impl Into<SharedString>, size_px: f32) -> Div {
+/// Un titre (`t-heading`, `t-title`, chiffre clé) : Inter en demi-gras.
+pub fn display(t: impl Into<SharedString>, size_px: f32) -> Div {
     div()
-        .font_family(theme::FONT_SERIF)
-        .font_weight(FontWeight::NORMAL)
+        .font_family(theme::FONT_DISPLAY)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_size(u(size_px))
-        .line_height(relative(1.05))
+        .line_height(relative(leading::TIGHT))
         .text_color(theme::text_primary())
         .child(t.into())
 }
@@ -1222,10 +1234,10 @@ pub fn icon_button_keys(id: impl Into<ElementId>, name: IconName, hint: impl Int
         .child(icon_hover(name, 14., theme::text_tertiary(), theme::text_primary()))
 }
 
-/// Surface d'un calque flottant (menu, palette, dialogue) : en relief et
-/// ombrée, sans bordure (l'Atelier sépare par le ton et l'ombre).
+/// Surface d'un calque flottant (`.ui-popover`, `.ui-dialog`) : ombre et
+/// trait d'un pixel ; rayon de 10 pour un menu, 12 pour un dialogue.
 pub fn floating(level: u8) -> Div {
-    div().bg(theme::bg_raised()).rounded(u(radius::XL)).shadow(theme::shadow(level))
+    div().bg(theme::bg_raised()).rounded(u(if level >= 3 { radius::XL } else { 10. })).shadow(theme::shadow(level))
 }
 
 /// Une touche de raccourci et son effet, pour un pied de calque (« ↑↓ parcourir »).
@@ -1238,7 +1250,6 @@ pub fn key_hint(keys: &[&str], t: impl Into<SharedString>) -> Div {
         .child(kbd_group(keys))
         .child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(t.into()))
 }
-
 
 // ---------------------------------------------------------------------------
 // Écrans secondaires : méta, lignes de réglage, puces, états vides compacts
@@ -1364,7 +1375,6 @@ pub fn scroll_y_max(id: impl Into<ElementId>, handle: &ScrollHandle, max_h: f32,
         .child(div().absolute().inset_0().child(Scrollbar::vertical(handle).id(id).mode(ScrollbarMode::Scrolling).viewport_from_layout()))
 }
 
-
 // ---------------------------------------------------------------------------
 // Menus flottants (ajoutés avec le fil d'intention)
 // ---------------------------------------------------------------------------
@@ -1375,9 +1385,9 @@ pub fn menu(children: impl IntoIterator<Item = impl IntoElement>) -> Div {
     div()
         .flex()
         .flex_col()
-        .min_w(u(180.)) // Assez pour « Annuler les fusions » sans retour à la ligne.
-        .p(u(sp::S3))
-        .rounded(u(radius::XL))
+        .min_w(u(200.)) // Assez pour « Annuler les fusions » sans retour à la ligne.
+        .p(u(sp::S2))
+        .rounded(u(10.))
         .bg(theme::bg_raised())
         .shadow(theme::shadow(2))
         .children(children)
@@ -1392,11 +1402,11 @@ pub fn menu_item(id: impl Into<ElementId>, icon_name: IconName, label_text: impl
         .flex()
         .items_center()
         .gap(u(sp::S4))
-        .h(u(size::ROW_COMPACT + sp::S1))
+        .h(u(size::CONTROL))
         .px(u(sp::S4))
-        .rounded(u(radius::MD))
+        .rounded(u(5.))
         .cursor_pointer()
-        .text_size(u(text::CONTROL))
+        .text_size(u(text::BASE))
         .text_color(fg)
         .whitespace_nowrap()
         .hover(move |s| s.bg(if danger { Tone::Danger.subtle() } else { theme::bg_hover() }))
@@ -1423,7 +1433,15 @@ pub fn brand_tile(who: Identity, tile_size: f32, glyph: f32) -> Div {
         .items_center()
         .justify_center()
         .size(u(tile_size))
-        .rounded(u(if tile_size >= 28. { radius::MD } else { radius::SM }))
+        .rounded(u(if tile_size >= 32. {
+            radius::LG
+        } else if tile_size >= 24. {
+            radius::MD
+        } else {
+            5.
+        }))
+        .border_1()
+        .border_color(who.border())
         .bg(who.bg())
         .child(mark)
 }
@@ -1458,8 +1476,8 @@ pub fn step_number(n: usize) -> Div {
         .child(n.to_string())
 }
 
-/// Le cadre d'une carte « Ton tour » : une décision t'attend. Surélevée,
-/// cernée d'un anneau safran discret, un filet safran qui s'efface en haut.
+/// Le cadre d'une carte « Ton tour » (`.ui-card--attention`) : une décision
+/// t'attend. Bordure ambre pleine, anneau intérieur ambre discret.
 /// Le contenu est à ajouter par l'appelant (la carte est en colonne).
 pub fn turn_card() -> Div {
     div()
@@ -1468,14 +1486,13 @@ pub fn turn_card() -> Div {
         .flex_col()
         .overflow_hidden()
         .bg(theme::bg_raised())
-        .rounded(u(radius::XL - 2.))
+        .rounded(u(radius::LG))
         .border_1()
-        .border_color(theme::attention_ring())
-        .shadow(theme::shadow(3))
-        .child(div().absolute().top_0().left_0().right_0().h(u(2.)).bg(theme::attention_rule()))
+        .border_color(theme::turn_ring())
+        .child(div().absolute().inset_0().rounded(u(radius::LG - 1.)).border_1().border_color(theme::attention_ring()))
 }
 
-/// L'en-tête d'une carte « Ton tour » : « TON TOUR · REVUE » en safran.
+/// L'en-tête d'une carte « Ton tour » : « TON TOUR · REVUE » en ambre.
 pub fn turn_eyebrow(icon_name: IconName, kind: &str) -> Div {
     div()
         .flex()
@@ -1484,8 +1501,8 @@ pub fn turn_eyebrow(icon_name: IconName, kind: &str) -> Div {
         .gap(u(sp::S3))
         .text_size(u(text::XS))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(Tone::Attention.solid())
-        .child(icon(icon_name, 14., Tone::Attention.solid()))
+        .text_color(Tone::Attention.text())
+        .child(icon(icon_name, 14., Tone::Attention.text()))
         .child(format!("TON TOUR · {}", kind.to_uppercase()))
 }
 
@@ -1611,7 +1628,6 @@ pub fn copy_path(id: impl Into<ElementId>, value: impl Into<SharedString>) -> St
     copyable(id, value.clone(), path_text(value))
 }
 
-
 // ---------------------------------------------------------------------------
 // Fil d'intention (chantier B) : marques, pastilles d'état, boutons larges, copie
 // ---------------------------------------------------------------------------
@@ -1630,12 +1646,22 @@ pub fn brand_mark(who: Identity, box_size: f32, icon_size: f32, round: bool) -> 
         .justify_center()
         .size(u(box_size))
         .when(round, |d| d.rounded_full())
-        .when(!round, |d| d.rounded(u(if box_size >= 28. { radius::LG - 1. } else { radius::XS + 1. })))
+        .when(!round, |d| {
+            d.rounded(u(if box_size >= 32. {
+                radius::LG
+            } else if box_size >= 24. {
+                radius::MD
+            } else {
+                radius::SM
+            }))
+        })
+        .border_1()
+        .border_color(who.border())
         .bg(who.bg())
         .child(svg().path(path).size(u(icon_size)).flex_none().text_color(who.fg()))
 }
 
-/// Le médaillon de l'humain : ses initiales, pêche sur brun chaud.
+/// Le médaillon de l'humain : ses initiales sur l'ardoise.
 pub fn avatar_initials(initials: &str, s: f32) -> Div {
     div()
         .flex()
@@ -1655,12 +1681,12 @@ pub fn avatar_initials(initials: &str, s: f32) -> Div {
 /// Ce qui précède le mot d'une pastille d'état.
 pub enum PillLead {
     None,
-    /// Un point plein (l'ardoise « en cours » porte son halo).
+    /// Un point plein (« en cours » est un anneau).
     Dot,
     Icon(IconName),
 }
 
-/// Pastille d'état de la maquette Atelier (22 px) : une teinte, un repère, un mot.
+/// Pastille d'état (`.ui-pill`, 20 px) : une teinte, une forme, un mot.
 pub fn state_pill(t: impl Into<SharedString>, tone: Option<Tone>, lead: PillLead) -> Div {
     let tone = tone.unwrap_or(Tone::Neutral);
     let fg = tone.text();
@@ -1669,20 +1695,19 @@ pub fn state_pill(t: impl Into<SharedString>, tone: Option<Tone>, lead: PillLead
         .flex_none()
         .items_center()
         .gap(u(sp::S3))
-        .h(u(22.))
-        .pl(u(sp::S4))
-        .pr(u(9.))
+        .h(u(20.))
+        .pl(u(7.))
+        .pr(u(sp::S4))
         .rounded_full()
         .bg(tone.subtle())
         .text_color(fg)
-        .text_size(u(text::XS))
+        .text_size(u(11.5))
         .font_weight(FontWeight::MEDIUM)
         .line_height(relative(1.))
         .whitespace_nowrap()
         .map(|d| match lead {
             PillLead::None => d,
-            PillLead::Dot if tone == Tone::Running => d.child(div().flex_none().size(u(6.)).rounded_full().bg(fg).border_2().border_color(tone.subtle())),
-            PillLead::Dot => d.child(div().flex_none().size(u(6.)).rounded_full().bg(fg)),
+            PillLead::Dot => d.child(dot_text(tone)),
             PillLead::Icon(name) => d.child(icon(name, 12., fg)),
         })
         .child(t.into())

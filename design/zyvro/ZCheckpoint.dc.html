@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZCheckpoint</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="ui" aria-label="{{aria}}" role="group" style="display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 0 13px">
+  <span class="t-tertiary" style="display: flex; width: 20px; justify-content: center; flex: none"><dc-import name="ZIcon" icon="branch" size="14" hint-size="14px,14px"></dc-import></span>
+  <span class="t-xs t-tertiary t-num t-ell" style="flex: 0 1 auto" title="{{note}}"><span class="t-secondary t-medium">Point de reprise · tour {{turn}}</span> · {{filesLabel}} <span class="t-add">+{{add}}</span> <span class="t-del">−{{del}}</span><sc-if value="{{hasNote}}" hint-placeholder-val="{{ true }}"><span> · {{note}}</span></sc-if></span>
+  <span class="ui-divider ui-divider--dashed" style="flex: 1 1 24px; min-width: 24px"></span>
+  <span style="display: flex; align-items: center; gap: 2px; flex: none">
+    <dc-import name="ZButton" label="Voir le diff" variant="ghost" size="sm" kbd="" href="{{href}}" on-press="{{diff}}" hint-size="90px,24px"></dc-import>
+    <dc-import name="ZButton" label="Annuler ce tour" variant="ghost" size="sm" icon="undo" kbd="" on-press="{{undo}}" hint-size="130px,24px"></dc-import>
+  </span>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"turn":{"editor":"int","default":21},"files":{"editor":"int","default":3},"add":{"editor":"int","default":246},"del":{"editor":"int","default":22},"note":{"editor":"text","default":"instantané git du worktree, shell compris"},"href":{"editor":"text","default":""},"onDiff":{"editor":null},"onUndo":{"editor":null},"$preview":{"width":820,"height":56}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const files = Number(p.files ?? 3);
+    const note = p.note ?? 'instantané git du worktree, shell compris';
+    const turn = p.turn ?? 21;
+    return {
+      turn, add: p.add ?? 246, del: p.del ?? 22,
+      filesLabel: files === 0 ? 'aucun fichier' : (files === 1 ? '1 fichier' : files + ' fichiers'),
+      note, hasNote: !!note, href: p.href ?? '',
+      aria: 'Point de reprise du tour ' + turn,
+      diff: () => { if (typeof p.onDiff === 'function') p.onDiff(turn); },
+      undo: () => { if (typeof p.onUndo === 'function') p.onUndo(turn); }
+    };
+  }
+}
+</script>
+</body>
+</html>

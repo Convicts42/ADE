@@ -7,12 +7,12 @@ use gpui_kit::{Context, Div, ElementId, FontWeight, Stateful, div, relative};
 use zyvro_core::model::{Level, Usage};
 use zyvro_core::{Action, Destination, IconName};
 
-use crate::theme::{self, Identity, Tone, radius, sp, text, u};
+use crate::theme::{self, Identity, Tone, sp, u};
 use crate::ui;
 use crate::workspace::Workspace;
 
 /// Hauteur de la barre (maquette : 30 px).
-const STATUS_BAR_H: f32 = 30.0;
+const STATUS_BAR_H: f32 = 24.0;
 /// Largeur d'une jauge (maquette : 64 px).
 const GAUGE_W: f32 = 64.0;
 /// Un point d'état de la barre (maquette : 7 px).
@@ -25,11 +25,7 @@ fn static_item(id: impl Into<ElementId>) -> Stateful<Div> {
         .flex()
         .flex_none()
         .items_center()
-        .gap(u(7.))
-        .h(u(22.))
-        .px(u(sp::S3))
-        .rounded(u(radius::SM))
-        .whitespace_nowrap()
+        .gap(u(sp::S3)).h_full().px(u(sp::S4)).whitespace_nowrap()
 }
 
 /// Un élément cliquable : survol et pressé.
@@ -71,12 +67,14 @@ impl Workspace {
             .items_center()
             .gap(u(sp::S5))
             .h(u(STATUS_BAR_H))
-            .px(u(sp::S4))
+            .px(u(sp::S2))
             .overflow_hidden()
-            .bg(theme::bg_chrome())
-            .text_size(u(text::XS))
+            .bg(theme::bg_panel())
+            .border_t_1()
+            .border_color(theme::border_subtle())
+            .text_size(u(11.5))
             .line_height(relative(1.))
-            .text_color(theme::text_tertiary())
+            .text_color(theme::text_secondary())
             .font_features(theme::tabular())
             .when_some(snap.branch.clone(), |bar, branch| {
                 bar.child(

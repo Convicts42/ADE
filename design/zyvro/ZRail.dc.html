@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZRail</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<nav class="ui" aria-label="Navigation principale" style="height: 100%; width: 52px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; background: var(--bg-panel); border-right: 1px solid var(--border-subtle)">
+  <sc-for list="{{top}}" as="it" hint-placeholder-count="6">
+    <button type="button" class="ui-rail-item {{it.cls}}" aria-label="{{it.aria}}" aria-current="{{it.current}}" title="{{it.title}}" onClick="{{it.go}}">
+      <dc-import name="ZIcon" icon="{{it.icon}}" size="20" hint-size="20px,20px"></dc-import>
+      <sc-if value="{{it.hasBadge}}" hint-placeholder-val="{{ false }}"><span class="ui-badge" aria-hidden="true">{{it.badge}}</span></sc-if>
+    </button>
+  </sc-for>
+  <span style="flex: 1"></span>
+  <button type="button" class="ui-rail-item {{set.cls}}" aria-label="Réglages (Ctrl virgule)" aria-current="{{set.current}}" title="Réglages · Ctrl ," onClick="{{set.go}}"><dc-import name="ZIcon" icon="sliders" size="20" hint-size="20px,20px"></dc-import></button>
+  <button type="button" class="ui-rail-item" aria-label="Ton profil et ton équipe" title="Ton profil et ton équipe"><dc-import name="ZMark" kind="human" initials="MD" size="md" hint-size="24px,24px"></dc-import></button>
+</nav>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"active":{"editor":"enum","options":["passerelle","needs","taches","agents","couts","savoir","reglages"],"default":"passerelle"},"waiting":{"editor":"int","default":2,"min":0,"max":20},"onNavigate":{"editor":null},"$preview":{"width":52,"height":820}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const st = this.state || {};
+    const active = st.active ?? p.active ?? 'passerelle';
+    const w = Number(p.waiting ?? 0);
+    const go = (id) => () => { this.setState({ active: id }); if (typeof p.onNavigate === 'function') p.onNavigate(id); };
+    const I = [
+      ['passerelle', 'dashboard', 'Passerelle', 'G P'],
+      ['needs', 'inbox', 'Needs you', 'G N'],
+      ['taches', 'kanban', 'Tâches', 'G T'],
+      ['agents', 'agents', 'Agents : le manager et ses sessions', 'G A'],
+      ['couts', 'gauge', 'Coûts et santé', 'G C'],
+      ['savoir', 'book', 'Savoir du projet', 'G B']
+    ];
+    return {
+      top: I.map((x) => {
+        const on = x[0] === active;
+        const badge = x[0] === 'needs' && w > 0;
+        return {
+          icon: x[1], cls: on ? 'is-on' : '', current: on ? 'page' : null,
+          title: x[2] + ' · ' + x[3],
+          aria: x[2] + (badge ? ', ' + w + ' décisions en attente' : '') + ' (' + x[3].replace(' ', ' puis ') + ')',
+          hasBadge: badge, badge: w, go: go(x[0])
+        };
+      }),
+      set: { cls: active === 'reglages' ? 'is-on' : '', current: active === 'reglages' ? 'page' : null, go: go('reglages') }
+    };
+  }
+}
+</script>
+</body>
+</html>

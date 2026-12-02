@@ -776,7 +776,7 @@ impl Workspace {
     }
 
     /// La décision « Ton tour » : quoi, qui le demande et depuis quand à
-    /// gauche ; les réponses empilées à droite, la recommandée en cuivre.
+    /// gauche ; les réponses empilées à droite, la recommandée en bleu.
     fn decision_bar(&self, d: &Decision, task: &Task, now: u64, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (icon, _) = ui::decision_style(d.kind);
         let id = d.id;
@@ -903,7 +903,7 @@ fn header(task: &Task, flag: Option<Flag>, live: Option<&AgentInfo>, panel: bool
                         .child(close),
                 )
                 .child(
-                    ui::serif(task.title.clone(), if panel { text::XL } else { text::DISPLAY })
+                    ui::display(task.title.clone(), text::DISPLAY)
                         .mt(u(sp::S2))
                         .line_height(relative(leading::TIGHT)),
                 )
@@ -1300,7 +1300,7 @@ fn note_box(input: Entity<TextareaState>, focused: bool, cx: &mut Context<Worksp
 // ---------------------------------------------------------------------------
 
 fn changes_title(title: &str) -> Div {
-    div().flex().flex_wrap().items_baseline().gap_x(u(sp::S5)).pt(u(sp::S4)).child(ui::serif(title.to_owned(), text::LG))
+    div().flex().flex_wrap().items_baseline().gap_x(u(sp::S5)).pt(u(sp::S4)).child(ui::display(title.to_owned(), text::LG))
 }
 
 /// Pendant le calcul : la place des changements, en gris.

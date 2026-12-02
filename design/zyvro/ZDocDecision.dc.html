@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Décision</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 1300px; padding: 56px 72px; display: flex; flex-direction: column; gap: 24px; overflow: hidden">
+  <header style="display: flex; align-items: flex-end; gap: 32px">
+    <div style="display: flex; flex-direction: column; gap: 10px; flex: 1">
+      <span class="doc-eyebrow">Composants Zyvro · 1</span>
+      <h1 class="doc-h1">Décision</h1>
+      <p class="doc-lead">Tout ce qui attend un humain prend la même forme : pourquoi, quoi, quel risque, puis des actions en un clic. La réponse est enregistrée et relue par les agents suivants.</p>
+    </div>
+    <div class="doc-panel" style="padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; width: 420px">
+      <span class="doc-token" style="color: var(--text-primary)">ZDecisionCard · ZDecisionRow</span>
+      <span class="doc-caption t-mono">kind · agent · task · title · facts · command · options · meter · code · items · gates · actions · by · onAction</span>
+      <span class="t-sm" style="display: flex; gap: 8px; align-items: center"><span class="t-tertiary">Dernière action :</span><span class="t-mono" style="color: var(--status-accent-text)">{{last}}</span></span>
+    </div>
+  </header>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Ligne compacte</h2><span class="doc-caption">sur la Passerelle, une décision par ligne ; le détail s’ouvre dans Needs you</span></div>
+    <div class="ui-card" style="overflow: hidden">
+      <dc-import name="ZDecisionRow" kind="quota" title="Semaine Claude à 92 % : réinitialisation jeudi à 09:00" meta="le manager propose de passer l’exploration sur l’API, ≈ 6 $ par jour" age="maintenant" primary="Accepter la proposition" key-hint="B" highlight="{{yes}}" hint-size="100%,56px"></dc-import>
+      <dc-import name="ZDecisionRow" kind="perm-shell" hint-size="100%,56px"></dc-import>
+      <dc-import name="ZDecisionRow" kind="review" title="T-128 est prête à relire" meta="toutes les barrières passées, relue par Claude et par GPT" age="9 min" primary="Ouvrir la revue" key-hint="O" hint-size="100%,56px"></dc-import>
+    </div>
+  </section>
+
+  <section style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start">
+    <dc-import name="ZDecisionCard" kind="perm-shell" focused="{{yes}}" on-action="{{act}}" hint-size="100%,300px"></dc-import>
+    <dc-import name="ZDecisionCard" kind="question" focused="{{no}}" agent-kind="gpt" agent="Manager · remonte la question de mip-selector" task-id="T-131" task-title="Sélection des mips" age="il y a 4 min · bloque la tâche" title="Quel filtre pour réduire les niveaux de mip ?" body="La netteté des textures lointaines en dépend, et le temps de cuisson aussi. Mesuré sur 40 textures du jeu de test." options="{{qOptions}}" actions="{{qActions}}" on-action="{{act}}" hint-size="100%,300px"></dc-import>
+    <dc-import name="ZDecisionCard" kind="budget" focused="{{no}}" agent="load-tester · Sonnet 5.5" task-id="T-140" task-title="Tests de charge" age="il y a 6 min · en pause" title="T-140 a dépassé son budget : 4,80 $ sur 4 $" meter="{{bMeter}}" facts="{{bFacts}}" actions="{{bActions}}" on-action="{{act}}" hint-size="100%,300px"></dc-import>
+    <dc-import name="ZDecisionCard" kind="fail" focused="{{no}}" agent="asset-cooker · Sonnet 5.5" task-id="T-147" task-title="Cuisson parallèle" age="il y a 1 min · bloque 2 tâches" title="Trois essais, la même erreur d’édition de liens" code="{{fCode}}" body="L’agent ajoute la source au mauvais CMakeLists à chaque essai. 62 % du budget est consommé." actions="{{fActions}}" on-action="{{act}}" hint-size="100%,260px"></dc-import>
+    <dc-import name="ZDecisionCard" kind="review" focused="{{no}}" agent="frame-alloc · Sonnet 5.5" task-id="T-128" task-title="Pool d’allocations par frame" age="il y a 9 min" title="T-128 est prête à relire" gates="oooow-" body="Reviewer Claude (Opus 5.5) et relecture croisée de GPT : deux remarques mineures, un nom de variable et une assertion d’alignement." actions="{{rActions}}" on-action="{{act}}" hint-size="100%,240px"></dc-import>
+    <dc-import name="ZDecisionCard" kind="merge" focused="{{no}}" agent-kind="gpt" agent="Manager · file de fusion" age="il y a 12 min" title="Deux tâches prêtes, une en conflit" items="{{mItems}}" actions="{{mActions}}" by="décidé par toi ou par Sam" on-action="{{act}}" hint-size="100%,260px"></dc-import>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1300}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const st = this.state || {};
+    return {
+      yes: true, no: false,
+      last: st.last || 'aucune, clique une action',
+      act: (id) => this.setState({ last: id }),
+      qOptions: [
+        { key: '1', label: 'Kaiser', text: 'Le plus net. Temps de cuisson de référence.', rec: true },
+        { key: '2', label: 'Box', text: '4 fois plus rapide ; flou sur les détails fins.' },
+        { key: '3', label: 'Lanczos', text: 'Net, mais des halos sur l’alpha.' }
+      ],
+      qActions: [{ id: 'other', label: 'Autre réponse…', key: '4', variant: 'ghost' }],
+      bMeter: { label: 'Budget de la tâche', value: '4,80 $ / 4 $', pct: 120 },
+      bFacts: [
+        { label: 'Pourquoi', text: 'Le contexte moyen est passé de 58 k à 142 k : l’explorateur a relu six fois les journaux de build.' },
+        { label: 'Ce que propose Zyvro', text: 'Compacter, résumer les sorties de build, puis continuer. Estimé : ≈ 0,60 $ pour finir.' }
+      ],
+      bActions: [{ id: 'compact', label: 'Compacter et continuer', key: 'C', variant: 'primary' }, { id: 'plus', label: '+2 $', key: 'B', variant: 'secondary' }, { id: 'stop', label: 'Arrêter', key: 'X', variant: 'danger' }],
+      fCode: { id: 'LNK2019', text: 'symbole externe non résolu AssetCooker::BakeMips dans cook_main.obj', count: '×3' },
+      fActions: [{ id: 'takeover', label: 'Reprendre dans ton éditeur', key: 'M', variant: 'primary' }, { id: 'retry', label: 'Relancer avec Opus 5.5 et un indice', key: 'E', variant: 'secondary' }, { id: 'interrupt', label: 'Interrompre', key: 'I', variant: 'danger' }],
+      rActions: [{ id: 'open', label: 'Ouvrir la revue', key: 'O', variant: 'primary' }, { id: 'later', label: 'Plus tard', key: 'L', variant: 'ghost' }],
+      mItems: [
+        { ok: true, id: 'T-126', title: 'Compression LZ4 des paquets', note: 'rebase propre' },
+        { ok: true, id: 'T-129', title: 'Statistiques du pool de jobs', note: 'rebase propre' },
+        { ok: false, id: 'T-131', title: 'Sélection des mips', note: 'conflit avec T-133' }
+      ],
+      mActions: [{ id: 'merge2', label: 'Fusionner T-126 et T-129', key: 'F', variant: 'primary' }, { id: 'conflict', label: 'Confier le conflit', key: 'G', variant: 'secondary' }]
+    };
+  }
+}
+</script>
+</body>
+</html>

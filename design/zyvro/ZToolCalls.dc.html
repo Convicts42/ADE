@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZToolCalls</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<section class="ui ui-card ui-card--panel" style="width: 100%; overflow: hidden">
+  <button type="button" onClick="{{toggle}}" aria-expanded="{{open}}" aria-controls="{{listId}}" class="t-sm" style="width: 100%; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 0; background: transparent; cursor: pointer; text-align: left">
+    <span class="t-tertiary" style="display: flex"><dc-import name="ZIcon" icon="{{chev}}" size="14" hint-size="14px,14px"></dc-import></span>
+    <span class="t-secondary t-medium" style="flex: none">{{summary}}</span>
+    <span class="t-tertiary t-ell" style="flex: 1">{{detail}}</span>
+    <span class="t-xs t-tertiary t-num" style="flex: none" title="Contexte ajouté par ces appels">{{cost}}</span>
+  </button>
+  <sc-if value="{{open}}" hint-placeholder-val="{{ true }}">
+    <ul id="{{listId}}" style="border-top: 1px solid var(--border-subtle); padding: 4px 0">
+      <sc-for list="{{items}}" as="it" hint-placeholder-count="3">
+        <li class="ui-row ui-row--flush" style="gap: 8px; min-height: 28px; padding: 0 12px 0 34px">
+          <span class="t-tertiary" style="display: flex"><dc-import name="ZIcon" icon="{{it.icon}}" size="14" hint-size="14px,14px"></dc-import></span>
+          <span class="t-mono t-ell" style="flex: 1">{{it.path}}</span>
+          <span class="t-xs t-num" style="flex: none; display: flex; gap: 6px"><sc-if value="{{it.hasAdd}}" hint-placeholder-val="{{ true }}"><span class="t-add">{{it.add}}</span></sc-if><sc-if value="{{it.hasDel}}" hint-placeholder-val="{{ false }}"><span class="t-del">{{it.del}}</span></sc-if><sc-if value="{{it.hasNote}}" hint-placeholder-val="{{ false }}"><span class="t-tertiary">{{it.note}}</span></sc-if></span>
+        </li>
+      </sc-for>
+    </ul>
+  </sc-if>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"summary":{"editor":"text","default":"3 éditions"},"detail":{"editor":"text","default":"io_queue.h, io_queue.cpp, texture_streamer.cpp"},"cost":{"editor":"text","default":"+4,1 k de contexte"},"open":{"editor":"boolean","default":true},"items":{"editor":null},"$preview":{"width":600,"height":160}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const st = this.state || {};
+    if (!this._uid) this._uid = 'ztc-' + Math.random().toString(36).slice(2, 8);
+    const open = st.open !== undefined ? st.open : !!(p.open ?? true);
+    const items = (p.items ?? [
+      { icon: 'edit', path: 'render/streaming/io_queue.h', add: 86, del: 0 },
+      { icon: 'edit', path: 'render/streaming/io_queue.cpp', add: 142, del: 0 },
+      { icon: 'edit', path: 'render/streaming/texture_streamer.cpp', add: 18, del: 22 }
+    ]).map((it) => ({
+      icon: it.icon || 'file', path: it.path,
+      add: '+' + (it.add || 0), hasAdd: !!it.add, del: '−' + (it.del || 0), hasDel: !!it.del,
+      note: it.note || '', hasNote: !!it.note
+    }));
+    return {
+      summary: p.summary ?? '3 éditions', detail: p.detail ?? 'io_queue.h, io_queue.cpp, texture_streamer.cpp', cost: p.cost ?? '+4,1 k de contexte',
+      open, chev: open ? 'chevron-down' : 'chevron-right', items, listId: this._uid,
+      toggle: () => this.setState({ open: !open })
+    };
+  }
+}
+</script>
+</body>
+</html>

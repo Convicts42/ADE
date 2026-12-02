@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Rayons, élévation, mouvement</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 860px; padding: 64px 72px; display: flex; flex-direction: column; gap: 36px; overflow: hidden">
+  <header style="display: flex; flex-direction: column; gap: 10px">
+    <span class="doc-eyebrow">Fondations · 4</span>
+    <h1 class="doc-h1">Rayons, élévation, mouvement</h1>
+    <p class="doc-lead">Des formes sobres. Sur un fond sombre, la profondeur vient des bordures plus que des ombres ; les ombres sont réservées à ce qui flotte.</p>
+  </header>
+
+  <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px">
+    <section style="display: flex; flex-direction: column; gap: 14px">
+      <h2 class="doc-h2">Rayons</h2>
+      <ul style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px">
+        <sc-for list="{{radii}}" as="r" hint-placeholder-count="6">
+          <li style="display: flex; flex-direction: column; gap: 8px">
+            <span style="height: 72px; background: var(--bg-raised); border: 1px solid var(--border-default); border-radius: {{r.v}}"></span>
+            <span class="doc-token" style="color: var(--text-primary)">{{r.t}}</span>
+            <span class="doc-caption">{{r.use}}</span>
+          </li>
+        </sc-for>
+      </ul>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 14px">
+      <h2 class="doc-h2">Élévation</h2>
+      <ul style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px">
+        <li style="display: flex; flex-direction: column; gap: 8px"><span style="height: 72px; border-radius: 8px; background: var(--bg-panel); border: 1px solid var(--border-subtle)"></span><span class="doc-token" style="color: var(--text-primary)">--shadow-0</span><span class="doc-caption">panneaux posés</span></li>
+        <li style="display: flex; flex-direction: column; gap: 8px"><span style="height: 72px; border-radius: 8px; background: var(--bg-raised); border: 1px solid var(--border-subtle); box-shadow: var(--shadow-1)"></span><span class="doc-token" style="color: var(--text-primary)">--shadow-1</span><span class="doc-caption">cartes</span></li>
+        <li style="display: flex; flex-direction: column; gap: 8px"><span class="ui-popover" style="height: 72px"></span><span class="doc-token" style="color: var(--text-primary)">--shadow-2</span><span class="doc-caption">menus, toasts, info-bulles</span></li>
+        <li style="display: flex; flex-direction: column; gap: 8px"><span class="ui-dialog" style="height: 72px"></span><span class="doc-token" style="color: var(--text-primary)">--shadow-3</span><span class="doc-caption">palette, dialogues, sur voile</span></li>
+      </ul>
+    </section>
+  </div>
+
+  <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px">
+    <section style="display: flex; flex-direction: column; gap: 14px">
+      <h2 class="doc-h2">Mouvement</h2>
+      <p class="doc-body t-sm">Rien ne bouge sans raison. Le mouvement confirme une action ou dit d’où vient un élément ; il ne décore pas. Avec « réduire les animations », tout devient instantané.</p>
+      <div role="table" aria-label="Durées" style="display: flex; flex-direction: column">
+        <sc-for list="{{motion}}" as="m" hint-placeholder-count="5">
+          <div role="row" style="display: grid; grid-template-columns: 200px 90px minmax(0, 1fr); gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); align-items: center">
+            <span role="cell" class="doc-token" style="color: var(--text-primary)">{{m.t}}</span>
+            <span role="cell" class="t-sm t-num t-secondary">{{m.v}}</span>
+            <span role="cell" class="t-sm t-secondary">{{m.use}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 14px">
+      <h2 class="doc-h2">Accessibilité</h2>
+      <ul style="display: flex; flex-direction: column; gap: 10px">
+        <sc-for list="{{a11y}}" as="a" hint-placeholder-count="5">
+          <li class="doc-panel" style="padding: 12px 14px; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; align-items: start">
+            <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true" style="color: var(--status-success-text); margin-top: 2px"><path d="M3 8.5l3 3 7-7"/></svg>
+            <span style="display: flex; flex-direction: column; gap: 2px"><b class="t-semibold t-sm">{{a.t}}</b><span class="doc-body t-sm">{{a.d}}</span></span>
+          </li>
+        </sc-for>
+      </ul>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":860}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      radii: [
+        { t: 'radius-xs · 3', v: '3px', use: 'barrières' },
+        { t: 'radius-sm · 4', v: '4px', use: 'touches, étiquettes' },
+        { t: 'radius-md · 6', v: '6px', use: 'boutons, champs' },
+        { t: 'radius-lg · 8', v: '8px', use: 'cartes' },
+        { t: 'radius-xl · 12', v: '12px', use: 'dialogues, palette' },
+        { t: 'radius-full', v: '999px', use: 'pastilles, compteurs' }
+      ],
+      motion: [
+        { t: '--duration-fast', v: '120 ms', use: 'survol, interrupteur, couleur de bordure' },
+        { t: '--duration-base', v: '180 ms', use: 'menu, info-bulle, toast qui entre' },
+        { t: '--duration-slow', v: '240 ms', use: 'palette, dialogue, panneau qui se replie' },
+        { t: '--ease-standard', v: 'courbe', use: 'cubic-bezier(.2, 0, 0, 1) pour ce qui entre' },
+        { t: '--ease-exit', v: 'courbe', use: 'cubic-bezier(.4, 0, 1, 1) pour ce qui sort' }
+      ],
+      a11y: [
+        { t: 'Contraste AA partout', d: 'Texte à 4,5:1 au minimum, même en 11 px ; bordures de contrôle à 3:1.' },
+        { t: 'Focus toujours visible', d: 'Anneau de 2 px à 2 px du bord. Jamais retiré, même au clic.' },
+        { t: 'Clavier d’abord', d: 'Tout se fait au clavier ; chaque action affiche son raccourci.' },
+        { t: 'Jamais la couleur seule', d: 'Un état a une forme et un mot. Une icône seule a un libellé accessible.' },
+        { t: 'Vrais éléments HTML', d: 'button, a, input, label. Pas de div cliquable.' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

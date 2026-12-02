@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZEmpty</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="ui ui-card {{cardCls}}" role="{{role}}" style="width: 100%; height: 100%; padding: 28px 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 12px">
+  <span class="ui-tile ui-tile--xl {{tileCls}}"><dc-import name="ZIcon" icon="{{icon}}" size="20" hint-size="20px,20px"></dc-import></span>
+  <span style="display: flex; flex-direction: column; align-items: center; gap: 4px">
+    <span class="t-title">{{title}}</span>
+    <span class="t-sm t-secondary" style="max-width: 360px; line-height: 1.5; text-wrap: pretty">{{text}}</span>
+  </span>
+  <sc-if value="{{hasActions}}" hint-placeholder-val="{{ false }}">
+    <span style="display: flex; gap: 8px; margin-top: 4px">
+      <sc-if value="{{hasAction}}" hint-placeholder-val="{{ true }}"><dc-import name="ZButton" label="{{action}}" variant="{{actionVariant}}" size="sm" kbd="{{actionKey}}" hint-size="140px,24px"></dc-import></sc-if>
+      <sc-if value="{{hasSecondary}}" hint-placeholder-val="{{ false }}"><dc-import name="ZButton" label="{{secondary}}" variant="ghost" size="sm" kbd="" hint-size="90px,24px"></dc-import></sc-if>
+    </span>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"kind":{"editor":"enum","options":["calm","empty","loading-error","offline"],"default":"calm"},"icon":{"editor":"text","default":""},"title":{"editor":"text","default":"Rien ne t’attend"},"text":{"editor":"text","default":"Les agents continuent seuls. Tu seras prévenu par une notification groupée dès qu’une décision te revient."},"action":{"editor":"text","default":""},"actionKey":{"editor":"text","default":""},"secondary":{"editor":"text","default":""},"$preview":{"width":480,"height":220}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    // genre → [icône, teinte de la tuile, surface, variante de l’action, rôle]
+    const K = {
+      calm: ['check', 'ui-tile--success', 'ui-card--plain', 'secondary', 'status'],
+      empty: ['sparkle', '', 'ui-card--dashed', 'primary', null],
+      'loading-error': ['alert', 'ui-tile--danger', '', 'secondary', 'alert'],
+      offline: ['offline', 'ui-tile--drift', '', 'secondary', 'status']
+    };
+    const k = K[p.kind ?? 'calm'] || K.calm;
+    const action = p.action ?? '';
+    const secondary = p.secondary ?? '';
+    return {
+      icon: p.icon || k[0], tileCls: k[1], cardCls: k[2], actionVariant: k[3], role: k[4],
+      title: p.title ?? 'Rien ne t’attend',
+      text: p.text ?? 'Les agents continuent seuls. Tu seras prévenu par une notification groupée dès qu’une décision te revient.',
+      action, hasAction: !!action, actionKey: p.actionKey ?? '',
+      secondary, hasSecondary: !!secondary, hasActions: !!action || !!secondary
+    };
+  }
+}
+</script>
+</body>
+</html>

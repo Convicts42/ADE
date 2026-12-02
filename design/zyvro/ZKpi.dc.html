@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZKpi</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="ui ui-card {{cardCls}}" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; width: 100%; height: 100%; min-width: 0">
+  <span class="t-xs t-tertiary t-ell">{{label}}</span>
+  <span class="t-num" style="font-size: var(--text-2xl); font-weight: 600; letter-spacing: -.02em; line-height: 1.1">{{value}}</span>
+  <svg viewBox="0 0 98 28" preserveAspectRatio="none" role="img" aria-label="{{trendAria}}" style="display: block; width: 100%; height: 28px; overflow: visible; color: {{lineColor}}"><polyline points="{{pts}}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></polyline></svg>
+  <span class="t-xs {{noteCls}}" style="display: flex; align-items: center; gap: 6px; min-width: 0">
+    <sc-if value="{{alert}}" hint-placeholder-val="{{ false }}"><span class="ui-dot ui-dot--sm ui-dot--drift" role="img" aria-label="Seuil franchi"></span></sc-if>
+    <span class="t-ell">{{note}}</span>
+  </span>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"label":{"editor":"text","default":"Coût par tâche fusionnée"},"value":{"editor":"text","default":"2,84 $"},"note":{"editor":"text","default":"−12 % sur le mois"},"points":{"editor":"text","default":"0,3.8 14,7.5 28,9.4 42,14.9 56,18.6 70,16.8 84,22.3 98,24.5"},"trend":{"editor":"text","default":"en baisse sur 8 semaines"},"alert":{"editor":"boolean","default":false},"$preview":{"width":220,"height":150}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const alert = !!(p.alert ?? false);
+    return {
+      label: p.label ?? '', value: p.value ?? '', note: p.note ?? '',
+      pts: p.points ?? '0,3.8 14,7.5 28,9.4 42,14.9 56,18.6 70,16.8 84,22.3 98,24.5',
+      trendAria: 'Tendance : ' + (p.trend ?? 'sur 8 semaines'),
+      alert,
+      cardCls: alert ? 'ui-card--drift' : '',
+      noteCls: alert ? '' : 't-tertiary',
+      lineColor: alert ? 'var(--status-drift-text)' : 'var(--text-tertiary)'
+    };
+  }
+}
+</script>
+</body>
+</html>

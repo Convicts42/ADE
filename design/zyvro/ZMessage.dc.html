@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZMessage</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<article class="ui ui-msg {{roleCls}}" aria-label="{{aria}}">
+  <header class="ui-msg__head">
+    <dc-import name="ZMark" kind="{{markKind}}" initials="{{initials}}" size="sm" hint-size="20px,20px"></dc-import>
+    <span class="ui-msg__name">{{author}}</span>
+    <sc-if value="{{hasDetail}}" hint-placeholder-val="{{ true }}"><span class="ui-msg__detail t-ell">{{detail}}</span></sc-if>
+    <sc-if value="{{isSteer}}" hint-placeholder-val="{{ false }}"><span class="ui-pill ui-pill--accent ui-pill--sm" title="Message envoyé pendant un tour : l’agent en tient compte sans repartir de zéro">Orientation</span></sc-if>
+    <span class="ui-msg__meta">
+      <sc-if value="{{isStreaming}}" hint-placeholder-val="{{ false }}"><span class="ui-dot ui-dot--sm ui-dot--running" aria-hidden="true"></span><span class="tx-running">écrit…</span><span aria-hidden="true">·</span></sc-if>
+      <span>{{meta}}</span>
+    </span>
+  </header>
+  <p class="ui-msg__body">{{text}}<sc-if value="{{isStreaming}}" hint-placeholder-val="{{ false }}"><span class="ui-msg__caret" aria-hidden="true"></span></sc-if></p>
+  <sc-if value="{{isInterrupted}}" hint-placeholder-val="{{ false }}"><p class="ui-msg__note"><span class="ui-dot ui-dot--sm ui-dot--drift" aria-hidden="true"></span>Interrompu par toi · le tour reprend à ton prochain message</p></sc-if>
+</article>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"role":{"editor":"enum","options":["agent","human","manager"],"default":"agent"},"intent":{"editor":"enum","options":["message","steer"],"default":"message"},"state":{"editor":"enum","options":["done","streaming","interrupted"],"default":"done"},"author":{"editor":"text","default":"texture-streamer"},"detail":{"editor":"text","default":"Sonnet 5.5 · medium"},"meta":{"editor":"text","default":"tour 21 · 10:14"},"initials":{"editor":"text","default":"MD"},"text":{"editor":"text","default":"J’écris la file avec un anneau de 4 requêtes en vol. EditorPreview garde un chemin synchrone explicite, marqué pour la revue."},"$preview":{"width":720,"height":96}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const role = ['agent', 'human', 'manager'].includes(p.role) ? p.role : 'agent';
+    const state = p.state ?? 'done';
+    const steer = role === 'human' && (p.intent ?? 'message') === 'steer';
+    const author = p.author || (role === 'human' ? 'Toi' : (role === 'manager' ? 'Manager' : 'Agent'));
+    const detail = p.detail ?? '';
+    const meta = p.meta ?? '';
+    return {
+      roleCls: 'ui-msg--' + role + (steer ? ' ui-msg--steer' : ''),
+      markKind: role === 'human' ? 'human' : (role === 'manager' ? 'gpt' : 'claude-code'),
+      initials: p.initials ?? 'MD',
+      author, detail, hasDetail: !!detail, meta,
+      text: p.text ?? '',
+      isSteer: steer,
+      isStreaming: state === 'streaming', isInterrupted: state === 'interrupted',
+      aria: 'Message de ' + author + (meta ? ', ' + meta : '')
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -25,10 +25,10 @@ use crate::theme::{self, Identity, Tone, radius, sp, text, u};
 use crate::ui;
 use crate::workspace::Workspace;
 
-/// Le titre du panneau, en serif (entre `text::LG` et `text::XL`, comme la maquette).
-const PANEL_TITLE: f32 = 28.;
-/// Le grand chiffre « 1/3 », en serif : plus grand que tout le reste du panneau.
-const BIG_FIGURE: f32 = 44.;
+/// Le titre du panneau (`t-title`).
+const PANEL_TITLE: f32 = 15.;
+/// Le grand chiffre « 1/3 » (ZKpi) : plus grand que tout le reste du panneau.
+const BIG_FIGURE: f32 = 28.;
 /// La colonne des identifiants (« T-12 ») dans la chaîne.
 const CHAIN_ID_W: f32 = 40.;
 /// Une ligne de la chaîne : le point (12 px) et un peu d'air pour le survol.
@@ -165,12 +165,12 @@ pub(crate) fn worker_mark(task: &Task, agent: Option<&AgentInfo>) -> Option<Div>
 /// L'état d'une étape de la chaîne d'une tâche.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Node {
-    /// Faite : point plein sauge.
+    /// Faite : point plein vert.
     Done,
-    /// En cours (ardoise) ou en relecture (bruyère) ; `live` : un agent y
+    /// En cours (cyan) ou en relecture (violet) ; `live` : un agent y
     /// travaille, l'anneau pulse.
     Now { tone: Tone, live: bool },
-    /// Elle t'attend : anneau safran.
+    /// Elle t'attend : anneau ambre.
     Waiting,
     /// Échec : carré brique.
     Failed,
@@ -550,7 +550,7 @@ impl Workspace {
                     .items_center()
                     .justify_between()
                     .gap(u(sp::S4))
-                    .child(ui::serif("Avancement", PANEL_TITLE))
+                    .child(ui::display("Avancement", PANEL_TITLE))
                     .child(if live { live_tag("progress-live").into_any_element() } else {
                         div()
                             .text_size(u(text::XS))
@@ -570,7 +570,8 @@ impl Workspace {
                         div()
                             .flex()
                             .items_baseline()
-                            .font_family(theme::FONT_SERIF)
+                            .font_family(theme::FONT_DISPLAY)
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_size(u(BIG_FIGURE))
                             .line_height(relative(0.9))
                             .font_features(theme::tabular())
@@ -708,7 +709,7 @@ fn phrase_text(p: &Phrase) -> StyledText {
     const TURN: &str = "Ton tour";
     let mut text = String::new();
     let mut marks = Vec::new();
-    // « Ton tour » en safran : c'est à toi.
+    // « Ton tour » en ambre : c'est à toi.
     if p.first().is_some_and(|(t, _)| t.starts_with(TURN)) {
         marks.push((0..TURN.len(), HighlightStyle { color: Some(ui::hsla(Tone::Attention.text())), font_weight: Some(FontWeight::MEDIUM), ..Default::default() }));
     }
@@ -971,7 +972,7 @@ fn session_card(i: usize, a: &AgentInfo, task: Option<&Task>, now: u64, offset: 
                     .rounded(u(radius::XS))
                     .bg(theme::bg_active())
                     .overflow_hidden()
-                    .child(div().absolute().left_0().top_0().bottom_0().w(relative(pct)).rounded(u(radius::XS)).bg(theme::copper_fill())),
+                    .child(div().absolute().left_0().top_0().bottom_0().w(relative(pct)).rounded(u(radius::XS)).bg(theme::meter_fill())),
             )
             .child(div().flex().justify_between().items_start().h(u(5.)).mt(u(3.)).children((0..RULER_TICKS).map(|k| {
                 div().w(u(1.)).h(u(if k % 5 == 0 { 5. } else { 3. })).bg(theme::text_disabled())
@@ -991,7 +992,7 @@ fn session_card(i: usize, a: &AgentInfo, task: Option<&Task>, now: u64, offset: 
 }
 
 /// Les dernières étapes d'un agent sur un fil pointillé, la plus récente en
-/// bas (en ardoise), horodatées. Partagé par l'avancement et la revue.
+/// bas (en cyan), horodatées. Partagé par l'avancement et la revue.
 pub(crate) fn trail(steps: &[zyvro_engine::Step], count: usize, offset: i32) -> Option<Div> {
     let shown = &steps[steps.len().saturating_sub(count)..];
     let last = shown.len().checked_sub(1)?;
@@ -1132,7 +1133,7 @@ fn before_plan(status: IntentStatus, manager_live: bool) -> Div {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(ui::serif("Avancement", PANEL_TITLE))
+                .child(ui::display("Avancement", PANEL_TITLE))
                 .when(manager_live, |d| d.child(live_tag("progress-live"))),
         )
         .child(div().mt(u(sp::S6)).text_size(u(text::SM)).line_height(relative(1.5)).text_color(theme::text_tertiary()).child(body))

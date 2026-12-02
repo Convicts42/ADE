@@ -121,7 +121,7 @@ impl Workspace {
                             .items_baseline()
                             .gap(u(sp::S5))
                             .pt(u(sp::S4))
-                            .child(ui::serif(day_heading(day, today), text::LG))
+                            .child(ui::display(day_heading(day, today), text::LG))
                             .child(ui::meta(ui::plural(list.len(), "intention"))),
                     )
                     .children(list.iter().map(|e| self.history_card(e, now, offset, cx).into_any_element()))
@@ -146,7 +146,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Une intention de l'histoire, cliquable en entière : l'heure en serif à
+    /// Une intention de l'histoire, cliquable en entière : l'heure en demi-gras à
     /// gauche, ce qu'elle voulait, ce que ses tâches ont fait. Archivée, son
     /// fil se relit depuis le journal.
     fn history_card(&self, e: &Entry, now: u64, offset: i32, cx: &Context<Self>) -> impl IntoElement {
@@ -181,7 +181,7 @@ impl Workspace {
                     .flex_none()
                     .w(u(TIME_W))
                     .gap(u(sp::S2))
-                    .child(ui::serif(time_of_day(e.finished_at, offset), text::LG).whitespace_nowrap())
+                    .child(ui::display(time_of_day(e.finished_at, offset), text::LG).whitespace_nowrap())
                     .child(ui::meta(ui::ago(e.finished_at, now)).whitespace_nowrap()),
             )
             .child(

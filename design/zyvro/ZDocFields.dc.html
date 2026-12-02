@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Champs</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 1000px; padding: 56px 72px; display: flex; flex-direction: column; gap: 28px; overflow: hidden">
+  <header style="display: flex; align-items: flex-end; gap: 32px">
+    <div style="display: flex; flex-direction: column; gap: 10px; flex: 1">
+      <span class="doc-eyebrow">Composants de base · 2</span>
+      <h1 class="doc-h1">Champs</h1>
+      <p class="doc-lead">Un label au-dessus, toujours. L’aide dessous, remplacée par l’erreur quand il y en a une. Le champ s’enfonce dans la surface, il ne flotte pas.</p>
+    </div>
+    <div class="doc-panel" style="padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; max-width: 460px">
+      <span class="doc-token" style="color: var(--text-primary)">ZField</span>
+      <span class="doc-caption t-mono">label · value · placeholder · help · error · state · size · icon · kbd · multiline · rows · mono</span>
+    </div>
+  </header>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <h2 class="doc-h2">États</h2>
+    <div class="doc-stage" style="padding: 20px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 20px">
+      <sc-for list="{{states}}" as="s" hint-placeholder-count="5">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <span class="t-label">{{s.title}}</span>
+          <dc-import name="ZField" label="Budget de la tâche" value="{{s.value}}" state="{{s.state}}" help="{{s.help}}" error="{{s.error}}" hint-size="100%,72px"></dc-import>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <h2 class="doc-h2">Variantes</h2>
+    <div class="doc-stage" style="padding: 20px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px">
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <span class="t-label">Recherche avec raccourci</span>
+        <dc-import name="ZField" label="" value="" placeholder="Rechercher, commander, rejoindre un agent" icon="search" kbd="Ctrl K" help="" hint-size="100%,28px"></dc-import>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <span class="t-label">Chemin, en mono</span>
+        <dc-import name="ZField" label="Périmètre de la tâche" value="render/streaming/" mono="{{yes}}" help="Les agents n’écrivent qu’ici." hint-size="100%,72px"></dc-import>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <span class="t-label">Petit, dans une barre</span>
+        <dc-import name="ZField" label="" value="" placeholder="Filtrer les tâches" icon="filter" size="sm" help="" hint-size="100%,24px"></dc-import>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px; grid-column: 1 / span 2">
+        <span class="t-label">Multiligne : l’objectif</span>
+        <dc-import name="ZField" label="Nouvel objectif" value="" placeholder="Exemple : « Ajouter le streaming de textures avec un budget mémoire GPU fixe »" multiline="{{yes}}" rows="3" help="Le manager propose un découpage ; rien ne démarre sans ton accord." hint-size="100%,130px"></dc-import>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <span class="t-label">Anatomie</span>
+        <ol class="doc-body t-sm" style="display: flex; flex-direction: column; gap: 6px">
+          <li><b class="t-primary">1 · Label</b> 12, medium, toujours visible.</li>
+          <li><b class="t-primary">2 · Champ</b> 28 px, fond --bg-inset, bordure --border-default.</li>
+          <li><b class="t-primary">3 · Aide ou erreur</b> 11 px ; l’erreur dit comment corriger.</li>
+          <li><b class="t-primary">4 · Raccourci</b> optionnel, à droite, en ui-kbd.</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <section style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+    <div class="doc-panel doc-do" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px"><span class="doc-h3" style="color: var(--status-success-text)">L’erreur dit quoi faire</span><p class="doc-body t-sm">« Au moins 100 k jetons » plutôt que « Valeur invalide ».</p></div>
+    <div class="doc-panel doc-dont" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px"><span class="doc-h3" style="color: var(--status-danger-text)">Pas de placeholder comme label</span><p class="doc-body t-sm">Il disparaît à la frappe. Un champ sans label visible porte un nom accessible.</p></div>
+    <div class="doc-panel doc-dont" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px"><span class="doc-h3" style="color: var(--status-danger-text)">Jamais de secret</span><p class="doc-body t-sm">Zyvro ne demande ni mot de passe ni clé dans un champ : la connexion passe par le fournisseur.</p></div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      yes: true,
+      states: [
+        { title: 'Repos', state: 'default', value: '800 k jetons', help: 'Au-delà, une décision te revient.', error: '' },
+        { title: 'Survol', state: 'hover', value: '800 k jetons', help: 'Au-delà, une décision te revient.', error: '' },
+        { title: 'Focus', state: 'focus', value: '800 k jetons', help: 'Au-delà, une décision te revient.', error: '' },
+        { title: 'Erreur', state: 'invalid', value: '20 k', help: '', error: 'Au moins 100 k jetons.' },
+        { title: 'Inactif', state: 'disabled', value: 'hérité du rôle', help: 'Fixé par la politique du projet.', error: '' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

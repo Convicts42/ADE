@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ZTabs</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="ui ui-tabs" role="tablist" aria-label="{{label}}" style="width: 100%">
+  <sc-for list="{{items}}" as="it" hint-placeholder-count="3">
+    <button type="button" role="tab" class="{{it.cls}}" aria-selected="{{it.on}}" tabindex="{{it.tab}}" onClick="{{it.pick}}">
+      <span>{{it.text}}</span>
+      <sc-if value="{{it.hasCount}}" hint-placeholder-val="{{ false }}"><span class="ui-badge {{it.badgeCls}}" aria-label="{{it.countAria}}">{{it.count}}</span></sc-if>
+    </button>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"items":{"editor":"text","default":"En attente:3!|Historique|Autorisations actives:2"},"value":{"editor":"int","default":0,"min":0,"max":8},"label":{"editor":"text","default":"Needs you"},"onChange":{"editor":null},"$preview":{"width":420,"height":64}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const st = this.state || {};
+    const sel = st.sel !== undefined ? st.sel : Number(p.value ?? 0);
+    // Syntaxe : « Libellé:compte » ; un « ! » final rend le compte ambre (quelqu’un est attendu).
+    const list = String(p.items ?? 'En attente:3!|Historique|Autorisations actives:2').split('|').filter(Boolean);
+    return {
+      label: p.label ?? 'Vues',
+      items: list.map((raw, i) => {
+        const urgent = raw.endsWith('!');
+        const clean = urgent ? raw.slice(0, -1) : raw;
+        const parts = clean.split(':');
+        const count = (parts[1] || '').trim();
+        const on = i === sel;
+        return {
+          text: parts[0].trim(), count, hasCount: !!count && count !== '0',
+          countAria: count + (urgent ? ' en attente' : ''),
+          badgeCls: urgent ? '' : 'ui-badge--neutral',
+          on, cls: on ? 'is-on' : '', tab: on ? 0 : -1,
+          pick: () => { this.setState({ sel: i }); if (typeof p.onChange === 'function') p.onChange(i); }
+        };
+      })
+    };
+  }
+}
+</script>
+</body>
+</html>

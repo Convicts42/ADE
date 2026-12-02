@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Indicateurs</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 900px; padding: 56px 72px; display: flex; flex-direction: column; gap: 28px; overflow: hidden">
+  <header style="display: flex; flex-direction: column; gap: 10px">
+    <span class="doc-eyebrow">Indicateurs, retours, surfaces · 1</span>
+    <h1 class="doc-h1">Indicateurs</h1>
+    <p class="doc-lead">Un compteur de vitesse : gris tant que tout va bien, orange au seuil d’alerte, rouge au seuil critique. Le trait vertical montre où est le seuil avant qu’on l’atteigne.</p>
+  </header>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Jauge</h2><span class="doc-token">ZMeter · label · value · pct · note · threshold · critical · tone · size · compact</span></div>
+    <div class="doc-stage" style="padding: 22px 24px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px">
+      <sc-for list="{{meters}}" as="m" hint-placeholder-count="8">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <span class="t-label">{{m.title}}</span>
+          <dc-import name="ZMeter" label="{{m.label}}" value="{{m.value}}" pct="{{m.pct}}" note="{{m.note}}" tone="{{m.tone}}" threshold="{{m.th}}" hint-size="100%,56px"></dc-import>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 24px">
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Barrières</h2><span class="doc-token">ZGates · states · size · labels</span></div>
+      <div class="doc-stage" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 12px">
+        <sc-for list="{{gates}}" as="g" hint-placeholder-count="6">
+          <div style="display: grid; grid-template-columns: 140px 90px minmax(0, 1fr); gap: 12px; align-items: center">
+            <dc-import name="ZGates" states="{{g.s}}" hint-size="126px,18px"></dc-import>
+            <span class="t-mono t-xs t-tertiary">« {{g.s}} »</span>
+            <span class="t-sm t-secondary">{{g.text}}</span>
+          </div>
+        </sc-for>
+        <p class="doc-caption">B build des cibles touchées · T tests ciblés · F format · R revue par l’agent reviewer · H ton approbation · M file de fusion. Code : o passée, r en cours, x échec, w t’attend, - à venir.</p>
+      </div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><h2 class="doc-h2">Tuile d’indicateur</h2><span class="doc-token">ZKpi · label · value · note · points · trend · alert</span></div>
+      <div class="doc-stage" style="padding: 18px 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+        <dc-import name="ZKpi" label="Coût par tâche fusionnée" value="2,84 $" note="−12 % sur le mois" hint-size="100%,150px"></dc-import>
+        <dc-import name="ZKpi" label="Taux de cache" value="87 %" note="+2 pts" points="0,22.6 14,19.1 28,12.3 42,15.7 56,8.9 70,12.3 84,5.4 98,5.4" trend="en hausse" hint-size="100%,150px"></dc-import>
+        <dc-import name="ZKpi" label="Contexte moyen par requête" value="61 k" note="+4 %" points="0,23.3 14,18 28,15.3 42,10 56,15.3 70,12.7 84,4.7 98,7.3" trend="en légère hausse" hint-size="100%,150px"></dc-import>
+        <dc-import name="ZKpi" label="Part des sorties de build" value="9 %" note="au-dessus du seuil de 8 %" points="0,22 14,22 28,18 42,18 56,14 70,14 84,10 98,6" trend="en hausse continue" alert="{{yes}}" hint-size="100%,150px"></dc-import>
+      </div>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const m = (title, label, value, pct, note, tone, th) => ({ title, label, value, pct, note, tone: tone || 'auto', th: th === undefined ? 80 : th });
+    return {
+      yes: true,
+      meters: [
+        m('Calme', 'Claude Ultra · semaine', '41 %', 41, 'réinitialisée jeudi à 09:00'),
+        m('Seuil d’alerte', 'Contexte de la session', '252 k / 300 k', 84, '+38 % en 20 min'),
+        m('Seuil critique', 'Claude Ultra · semaine', '94 %', 94, 'épuisée mercredi soir à ce rythme'),
+        m('Budget dépassé', 'Budget de T-140', '4,80 $ / 4 $', 120, 'une décision t’attend'),
+        m('Contexte, calme', 'Contexte', '96 k / 300 k', 32, 'compactage auto à 300 k · fenêtre 1 M'),
+        m('Partage du forfait', 'ChatGPT Go · part de Zyvro', '22 %', 22, 'plafond fixé dans ChatGPT'),
+        m('Ton attention', 'Ombres en cascade', 'découpage à valider', 6, 'le manager attend ton accord', 'attention', 0),
+        m('Avancement', 'Streaming de textures', '4 / 9 fusionnées', 44, '', 'accent', 0)
+      ],
+      gates: [
+        { s: '------', text: 'Tâche prête, rien n’a commencé' },
+        { s: 'r-----', text: 'Build des cibles touchées en cours' },
+        { s: 'x-----', text: 'Build en échec : l’agent corrige' },
+        { s: 'ooor--', text: 'Le reviewer relit' },
+        { s: 'oooow-', text: 'Tout est passé, ton approbation est attendue' },
+        { s: 'ooooor', text: 'Approuvée, dans la file de fusion' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

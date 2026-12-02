@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Coque</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="zds.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#86B4FF}a:hover{color:#E8EBF1}
+</style>
+</helmet>
+<div class="doc" style="width: 1440px; height: 1000px; padding: 56px 72px; display: flex; flex-direction: column; gap: 22px; overflow: hidden">
+  <header style="display: flex; align-items: flex-end; gap: 32px">
+    <div style="display: flex; flex-direction: column; gap: 10px; flex: 1">
+      <span class="doc-eyebrow">Composants Zyvro · 5</span>
+      <h1 class="doc-h1">Coque</h1>
+      <p class="doc-lead">Une fenêtre sans cadre et sans menus d’OS : le logo ouvre le menu de l’app, les projets tiennent dans une piste, la recherche est au centre. Un rail de six destinations, une barre d’état qui résume tout ; la palette passe au-dessus.</p>
+    </div>
+    <div class="doc-panel" style="padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; width: 440px">
+      <span class="doc-token" style="color: var(--text-primary)">ZTitleBar · ZRail · ZStatusBar · ZPalette</span>
+      <span class="doc-caption">Pas de mode Dev : « Reprendre la main » ouvre ton éditeur habituel sur le bon fichier.</span>
+    </div>
+  </header>
+
+  <section class="ui-card" style="overflow: hidden; display: flex; flex-direction: column; height: 500px; box-shadow: var(--shadow-2)" aria-label="Fenêtre assemblée">
+    <dc-import name="ZTitleBar" waiting="2" hint-size="100%,44px"></dc-import>
+    <div style="flex: 1; min-height: 0; display: flex">
+      <div style="display: grid; width: 52px; flex: none"><dc-import name="ZRail" active="passerelle" waiting="2" hint-size="52px,100%"></dc-import></div>
+      <div class="ui-scrim" style="flex: 1; min-width: 0; position: relative; display: flex; justify-content: center; padding-top: 40px">
+        <div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 0" aria-hidden="true"><span class="t-sm t-tertiary">l’écran courant, sous le voile</span></div>
+        <div style="width: 600px; position: relative; z-index: 1"><dc-import name="ZPalette" hint-size="600px,382px"></dc-import></div>
+      </div>
+    </div>
+    <dc-import name="ZStatusBar" hint-size="100%,24px"></dc-import>
+  </section>
+
+  <div style="display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 24px">
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <h2 class="doc-h2">Barre d’état selon la situation</h2>
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <span class="doc-caption">Semaine Claude au seuil critique</span>
+        <div class="ui-card" style="overflow: hidden"><dc-import name="ZStatusBar" agents="5" waiting="2" claude="92" gpt="38" api="318 $" hint-size="100%,24px"></dc-import></div>
+        <span class="doc-caption">Hors ligne, build en échec</span>
+        <div class="ui-card" style="overflow: hidden"><dc-import name="ZStatusBar" agents="0" waiting="0" claude="41" gpt="22" build="bad" offline="{{yes}}" hint-size="100%,24px"></dc-import></div>
+      </div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <h2 class="doc-h2">Raccourcis de navigation</h2>
+      <ul style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 20px" class="t-sm">
+        <sc-for list="{{keys}}" as="k" hint-placeholder-count="8">
+          <li style="display: flex; align-items: center; gap: 10px"><span class="ui-kbd-group" style="width: 76px"><sc-for list="{{k.keys}}" as="x" hint-placeholder-count="2"><span class="ui-kbd">{{x.k}}</span></sc-for></span><span class="t-secondary">{{k.label}}</span></li>
+        </sc-for>
+      </ul>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const k = (s, label) => ({ keys: s.split(' ').map((x) => ({ k: x })), label });
+    return {
+      yes: true,
+      keys: [k('G P', 'Passerelle'), k('G N', 'Needs you'), k('G T', 'Tâches'), k('G A', 'Agents'), k('G C', 'Coûts'), k('G B', 'Savoir'), k('Ctrl K', 'Palette'), k('Ctrl ,', 'Réglages')]
+    };
+  }
+}
+</script>
+</body>
+</html>

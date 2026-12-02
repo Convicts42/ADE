@@ -65,7 +65,7 @@ fn window_glyph_svg(name: &str) -> Option<&'static str> {
     })
 }
 
-/// Les marques des fournisseurs (maquette Atelier) : l'éclat de Claude, l'hexagone de Codex.
+/// Les marques des fournisseurs : l'éclat de Claude, l'hexagone de Codex.
 pub const MARK_CLAUDE: &str = "mark/claude.svg";
 pub const MARK_CODEX: &str = "mark/codex.svg";
 /// Les pictos du champ du fil : mentionner une tâche, joindre un fichier.
@@ -84,7 +84,7 @@ fn mark_svg(name: &str) -> Option<&'static str> {
 
 pub const LOGO_PATH: &str = "logo.svg";
 
-/// Les marques des fournisseurs, dans leur tuile (maquette Atelier) : l'étoile
+/// Les marques des fournisseurs, dans leur tuile : l'étoile
 /// de Claude, l'hexagone de Codex.
 pub const BRAND_CLAUDE: &str = "brand/claude.svg";
 pub const BRAND_CODEX: &str = "brand/codex.svg";
