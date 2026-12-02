@@ -1393,6 +1393,109 @@ pub fn menu_item(id: impl Into<ElementId>, icon_name: IconName, label_text: impl
         .child(label_text.into())
 }
 
+// ---------------------------------------------------------------------------
+// Avancement et revue (chantier C) : marques, libellés de section, « Ton tour »
+// ---------------------------------------------------------------------------
+
+/// La tuile de marque d'un fournisseur : l'étoile cuivrée de Claude,
+/// l'hexagone ivoire de Codex, l'étincelle de Zyvro.
+pub fn brand_tile(who: Identity, tile_size: f32, glyph: f32) -> Div {
+    let mark = match who {
+        Identity::Claude => svg().path(crate::assets::BRAND_CLAUDE).size(u(glyph)).flex_none().text_color(who.fg()),
+        Identity::Gpt => svg().path(crate::assets::BRAND_CODEX).size(u(glyph)).flex_none().text_color(who.fg()),
+        Identity::Zyvro => icon(IconName::Sparkle, glyph, who.fg()),
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(u(tile_size))
+        .rounded(u(if tile_size >= 28. { radius::MD } else { radius::SM }))
+        .bg(who.bg())
+        .child(mark)
+}
+
+/// Un libellé de section en petites capitales, avec un détail discret à droite
+/// (« À L'ÉTABLI      2 sessions »).
+pub fn eyebrow(t: &str, detail: Option<String>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(u(sp::S4))
+        .child(label(t))
+        .when_some(detail, |d, t| d.child(div().text_size(u(text::XS)).text_color(theme::text_disabled()).font_features(theme::tabular()).child(t)))
+}
+
+/// Un numéro dans une petite pastille (les étapes d'« Ensuite »).
+pub fn step_number(n: usize) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(u(sp::S8))
+        .rounded(u(radius::SM))
+        .bg(theme::bg_raised())
+        .text_size(u(text::XS))
+        .font_weight(FontWeight::MEDIUM)
+        .font_features(theme::tabular())
+        .text_color(theme::text_tertiary())
+        .line_height(relative(1.))
+        .child(n.to_string())
+}
+
+/// Le cadre d'une carte « Ton tour » : une décision t'attend. Surélevée,
+/// cernée d'un anneau safran discret, un filet safran qui s'efface en haut.
+/// Le contenu est à ajouter par l'appelant (la carte est en colonne).
+pub fn turn_card() -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .bg(theme::bg_raised())
+        .rounded(u(radius::XL - 2.))
+        .border_1()
+        .border_color(theme::attention_ring())
+        .shadow(theme::shadow(3))
+        .child(div().absolute().top_0().left_0().right_0().h(u(2.)).bg(theme::attention_rule()))
+}
+
+/// L'en-tête d'une carte « Ton tour » : « TON TOUR · REVUE » en safran.
+pub fn turn_eyebrow(icon_name: IconName, kind: &str) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(u(sp::S3))
+        .text_size(u(text::XS))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(Tone::Attention.solid())
+        .child(icon(icon_name, 14., Tone::Attention.solid()))
+        .child(format!("TON TOUR · {}", kind.to_uppercase()))
+}
+
+/// Un bouton de décision pleine largeur : le libellé à gauche, la touche à
+/// droite (colonne d'actions d'une carte « Ton tour »).
+pub fn turn_button(id: impl Into<ElementId>, label_text: impl Into<SharedString>, kind: ButtonKind, key: Option<&str>, check: bool) -> Stateful<Div> {
+    let on_solid = matches!(kind, ButtonKind::Primary);
+    paint(button_frame(id, false), kind, true)
+        .w_full()
+        .justify_between()
+        .cursor_pointer()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(sp::S4))
+                .when(check, |d| d.child(icon(IconName::Check, 15., button_fg(kind))))
+                .child(label_text.into()),
+        )
+        .when_some(key, |d, k| d.child(kbd_in_button(k, on_solid)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
