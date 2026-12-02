@@ -588,18 +588,18 @@ fn turn_row(t: Turn, now: u64, cx: &mut Context<Workspace>) -> AnyElement {
         .into_any_element()
 }
 
-/// La marque d'un agent : une tuile teintée de son identité, son glyphe.
-fn agent_mark(who: Identity, name: IconName) -> Div {
-    div().flex().flex_none().items_center().justify_center().size(u(MARK)).rounded(u(radius::MD)).bg(who.bg()).child(ui::icon(name, 17., who.fg()))
+/// La marque d'un agent : une tuile teintée de son identité, le logo de son fournisseur.
+fn agent_mark(who: Identity) -> Div {
+    div().flex().flex_none().items_center().justify_center().size(u(MARK)).rounded(u(radius::MD)).bg(who.bg()).child(ui::provider_logo(who, 17.))
 }
 
-/// Qui c'est, en clair, et sa marque.
-fn agent_identity(kind: AgentKind, provider: Provider) -> (&'static str, Identity, IconName) {
+/// Qui c'est, en clair, et son fournisseur.
+fn agent_identity(kind: AgentKind, provider: Provider) -> (&'static str, Identity) {
     match kind {
-        AgentKind::Manager if provider == Provider::Claude => ("Manager · Claude", Identity::Claude, IconName::Prompt),
-        AgentKind::Manager => ("Manager · Codex", Identity::Gpt, IconName::Prompt),
-        AgentKind::Session => ("Session Claude", Identity::Claude, IconName::Sparkle),
-        AgentKind::Reviewer => ("Relecture Codex", Identity::Gpt, IconName::Eye),
+        AgentKind::Manager if provider == Provider::Claude => ("Manager · Claude", Identity::Claude),
+        AgentKind::Manager => ("Manager · Codex", Identity::Gpt),
+        AgentKind::Session => ("Session Claude", Identity::Claude),
+        AgentKind::Reviewer => ("Relecture Codex", Identity::Gpt),
     }
 }
 
@@ -622,7 +622,7 @@ fn bench_section(live: Vec<(AgentInfo, Option<IntentId>, String)>, now: u64, off
 }
 
 fn bench_card(a: AgentInfo, intent: Option<IntentId>, about: String, now: u64, offset: i32, cx: &mut Context<Workspace>) -> AnyElement {
-    let (name, who, glyph) = agent_identity(a.kind, a.provider);
+    let (name, who) = agent_identity(a.kind, a.provider);
     let task = a.target.parse::<TaskId>().ok();
     let shown: Vec<_> = a.steps.iter().rev().take(STEPS_SHOWN).cloned().collect::<Vec<_>>().into_iter().rev().collect();
     let last = shown.len().saturating_sub(1);
@@ -654,7 +654,7 @@ fn bench_card(a: AgentInfo, intent: Option<IntentId>, about: String, now: u64, o
                 .flex()
                 .items_center()
                 .gap(u(sp::S5))
-                .child(agent_mark(who, glyph))
+                .child(agent_mark(who))
                 .child(
                     div()
                         .flex()

@@ -307,6 +307,15 @@ impl Identity {
             Identity::Zyvro => Tone::Accent.border(),
         }
     }
+    /// La couleur du logo : celle des marques (le terracotta de Claude,
+    /// le blanc d'OpenAI) ; Zyvro garde son bleu d'action.
+    pub fn logo(self) -> Rgba {
+        match self {
+            Identity::Claude => rgb(0xD97757),
+            Identity::Gpt => text_primary(),
+            Identity::Zyvro => Tone::Accent.text(),
+        }
+    }
     pub fn fg(self) -> Rgba {
         match self {
             Identity::Claude => rgb(0xF0B08A),

@@ -1419,14 +1419,19 @@ pub fn menu_item(id: impl Into<ElementId>, icon_name: IconName, label_text: impl
 // Avancement et revue (chantier C) : marques, libellés de section, « Ton tour »
 // ---------------------------------------------------------------------------
 
-/// La tuile de marque d'un fournisseur : l'étoile cuivrée de Claude,
-/// l'hexagone ivoire de Codex, l'étincelle de Zyvro.
+/// Le logo d'un fournisseur (Claude, OpenAI pour Codex) dans sa couleur de
+/// marque ; l'étincelle pour Zyvro.
+pub fn provider_logo(who: Identity, size: f32) -> gpui_kit::AnyElement {
+    match who {
+        Identity::Claude => svg().path(crate::assets::BRAND_CLAUDE).size(u(size)).flex_none().text_color(who.logo()).into_any_element(),
+        Identity::Gpt => svg().path(crate::assets::BRAND_CODEX).size(u(size)).flex_none().text_color(who.logo()).into_any_element(),
+        Identity::Zyvro => icon(IconName::Sparkle, size, who.fg()).into_any_element(),
+    }
+}
+
+/// La tuile de marque d'un fournisseur : son logo sur sa teinte.
 pub fn brand_tile(who: Identity, tile_size: f32, glyph: f32) -> Div {
-    let mark = match who {
-        Identity::Claude => svg().path(crate::assets::BRAND_CLAUDE).size(u(glyph)).flex_none().text_color(who.fg()),
-        Identity::Gpt => svg().path(crate::assets::BRAND_CODEX).size(u(glyph)).flex_none().text_color(who.fg()),
-        Identity::Zyvro => icon(IconName::Sparkle, glyph, who.fg()),
-    };
+    let mark = provider_logo(who, glyph);
     div()
         .flex()
         .flex_none()
@@ -1632,13 +1637,9 @@ pub fn copy_path(id: impl Into<ElementId>, value: impl Into<SharedString>) -> St
 // Fil d'intention (chantier B) : marques, pastilles d'état, boutons larges, copie
 // ---------------------------------------------------------------------------
 
-/// La marque d'un fournisseur sur sa tuile (Claude : l'éclat, Codex :
-/// l'hexagone) ; `round` pour un médaillon d'auteur dans le fil.
+/// Le logo d'un fournisseur sur sa tuile ; `round` pour un médaillon
+/// d'auteur dans le fil.
 pub fn brand_mark(who: Identity, box_size: f32, icon_size: f32, round: bool) -> Div {
-    let path = match who {
-        Identity::Claude => crate::assets::MARK_CLAUDE,
-        Identity::Gpt | Identity::Zyvro => crate::assets::MARK_CODEX,
-    };
     div()
         .flex()
         .flex_none()
@@ -1658,7 +1659,7 @@ pub fn brand_mark(who: Identity, box_size: f32, icon_size: f32, round: bool) -> 
         .border_1()
         .border_color(who.border())
         .bg(who.bg())
-        .child(svg().path(path).size(u(icon_size)).flex_none().text_color(who.fg()))
+        .child(provider_logo(who, icon_size))
 }
 
 /// Le médaillon de l'humain : ses initiales sur l'ardoise.
