@@ -352,11 +352,18 @@ impl Inner {
     }
 
     /// Journalise les limites rapportées par une CLI, seulement si elles ont changé.
+    /// Et les fait connaître aux autres projets ouverts : l'abonnement est le même.
     fn observe_limits(&self, limits: &[UsageLimit]) {
+        share_limits(limits);
+        self.adopt_limits(limits);
+    }
+
+    /// Journalise ces limites quand elles apprennent quelque chose de neuf à ce projet.
+    fn adopt_limits(&self, limits: &[UsageLimit]) {
         let fresh: Vec<EventKind> = self.engine.read(|s| {
             limits
                 .iter()
-                .filter(|l| s.costs.limit(l.provider, &l.window).is_none_or(|known| !known.same_as(l)))
+                .filter(|l| teaches(s.costs.limit(l.provider, &l.window), l))
                 .map(|l| EventKind::UsageObserved { limit: l.clone() })
                 .collect()
         });
@@ -372,6 +379,9 @@ impl Inner {
     /// Ce que le forfait d'un fournisseur permet, d'après les limites observées
     /// et le seuil des réglages. L'humain est prévenu une fois par fenêtre.
     fn quota(&self, provider: Provider) -> QuotaGate {
+        // Ce que les autres projets ouverts ont vu de l'abonnement compte aussi.
+        let shared = SHARED_LIMITS.lock().map(|l| l.clone()).unwrap_or_default();
+        self.adopt_limits(&shared);
         let now = now_ms();
         let (gate, stale, held, pause_at) = self.engine.read(|s| {
             let (gate, stale) = quota_gate(s, provider, now);
@@ -2945,6 +2955,26 @@ fn main_is_broken(s: &ProjectState) -> bool {
     })
 }
 
+/// Les dernières limites d'abonnement vues par l'un des projets ouverts dans
+/// ce processus : Claude et Codex sont les mêmes comptes pour tous.
+static SHARED_LIMITS: Mutex<Vec<UsageLimit>> = Mutex::new(Vec::new());
+
+fn share_limits(limits: &[UsageLimit]) {
+    let Ok(mut shared) = SHARED_LIMITS.lock() else { return };
+    for l in limits {
+        match shared.iter_mut().find(|k| k.provider == l.provider && k.window == l.window) {
+            Some(known) if known.observed_at <= l.observed_at => *known = l.clone(),
+            Some(_) => {}
+            None => shared.push(l.clone()),
+        }
+    }
+}
+
+/// Cette observation apprend quelque chose : rien de connu, ou différente et pas plus ancienne.
+fn teaches(known: Option<&UsageLimit>, seen: &UsageLimit) -> bool {
+    known.is_none_or(|k| !k.same_as(seen) && k.observed_at <= seen.observed_at)
+}
+
 /// Toutes les combien la branche du projet essaie de suivre celle de Zyvro.
 const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -3402,6 +3432,26 @@ mod tests {
         assert_eq!(last_conversation(&root, TaskId(3)).as_deref(), Some("derniere"));
         assert_eq!(last_conversation(&root, TaskId(4)), None);
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn what_one_project_sees_of_the_subscription_counts_for_all() {
+        let limit = |percent: u8, at: u64| UsageLimit {
+            provider: Provider::Claude,
+            window: "seven_day".into(),
+            percent,
+            resets_at: Some(9_000_000),
+            status: "allowed".into(),
+            observed_at: at,
+        };
+        assert!(teaches(None, &limit(40, 10)), "rien de connu");
+        assert!(teaches(Some(&limit(40, 10)), &limit(97, 20)), "plus récent et différent");
+        assert!(!teaches(Some(&limit(97, 20)), &limit(40, 10)), "plus ancien : ne fait pas reculer");
+        assert!(!teaches(Some(&limit(97, 20)), &limit(97, 30)), "la même chose : rien à journaliser");
+        share_limits(&[limit(50, 100)]);
+        share_limits(&[limit(20, 50)]);
+        let shared = SHARED_LIMITS.lock().unwrap().clone();
+        assert!(shared.iter().any(|l| l.percent == 50), "la plus récente reste : {shared:?}");
     }
 
     #[test]
