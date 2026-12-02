@@ -1022,8 +1022,13 @@ impl Workspace {
             View::Screen(Destination::Atelier) => None,
             _ => return,
         };
+        // Dans un fil, les touches vont à la décision que montre la carte « Ton tour ».
+        let shown = scope.and_then(|id| self.turn_decision(id));
         let hit = self.engine.read(|s| {
-            let d = s.open_decisions().find(|d| s.intent_of(d) == scope)?;
+            let d = match shown {
+                Some(d) => s.decisions.get(&d)?,
+                None => s.open_decisions().find(|d| s.intent_of(d) == scope)?,
+            };
             // « O » ouvre la revue d'une décision de revue ou de fusion.
             if key == "o" && matches!(d.kind, DecisionKind::Review | DecisionKind::Merge) {
                 return d.task.map(|t| (d.id, "open".to_owned(), Some(t)));
@@ -1091,6 +1096,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &act::Project6, w, cx| this.show_project(5, w, cx)))
             .on_action(cx.listener(|this, _: &act::Project7, w, cx| this.show_project(6, w, cx)))
             .on_action(cx.listener(|this, _: &act::Project8, w, cx| this.show_project(7, w, cx)))
+            .on_action(cx.listener(|this, _: &act::FindInThread, w, cx| this.open_find(w, cx)))
             .on_modifiers_changed(cx.listener(Self::on_modifiers))
             .on_key_down(cx.listener(Self::on_key_down))
             // Les bords des panneaux suivent le pointeur tant qu'on les tire.

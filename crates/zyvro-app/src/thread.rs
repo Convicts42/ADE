@@ -1,36 +1,48 @@
 //! Le fil d'une intention : la conversation avec le manager, et ce qui s'y
-//! rattache dans l'ordre du temps — plans et leurs tâches en direct, questions,
-//! décisions, livraison. « Maintenant » montre ce qui ne relève d'aucune
-//! intention : ce que Zyvro a fait seul, les agents au travail.
+//! rattache dans l'ordre du temps — plans et leurs tâches en direct,
+//! décisions tranchées, livraison. Ce qui t'attend n'est pas perdu dans le
+//! fil : la décision la plus importante est ancrée au-dessus du champ (« Ton
+//! tour »), les autres se parcourent depuis elle.
 //!
-//! La conversation (messages) est le contenu ; le reste (décisions tranchées,
-//! permissions, travail en cours) se lit en lignes discrètes, secondaires.
+//! « Maintenant » montre ce qui ne relève d'aucune intention : ce que Zyvro a
+//! fait seul, les agents au travail.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::base::input::{Input, InputEvent, InputState, MoveUp, Search, Textarea, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, Context, Div, Entity, FontWeight, SharedString, Subscription, Window, anchored, deferred, div, px, relative};
+use gpui_kit::{Anchor, AnyElement, Context, Div, Entity, FontWeight, SharedString, Stateful, Subscription, Window, anchored, deferred, div, px, relative, svg};
 use serde_json::json;
 use zyvro_core::decision::{Decision, DecisionKind, Variant};
 use zyvro_core::ids::{DecisionId, IntentId, TaskId};
+use zyvro_core::text::format_moment;
 use zyvro_core::tools;
 use zyvro_core::work::{Flag, Intent, IntentStatus, Lane, Message, Stage, Task};
 use zyvro_core::{Actor, IconName};
-use zyvro_engine::engine::now_ms;
+use zyvro_engine::engine::{local_offset_minutes, now_ms};
 use zyvro_engine::{AgentInfo, AgentKind, git};
 
 use crate::actions as act;
-use crate::decisions::{EVENT_TEXT_INDENT, event_icon, event_line, resolved_line, resolver};
+use crate::assets::{GLYPH_AT, GLYPH_CLIP};
+use crate::decisions::{CARD_RADIUS, TurnCtx, event_icon, event_line, resolved_line, resolver, turn_order};
 use crate::markdown;
 use crate::screens::{empty_state, mono, section_title};
 use crate::theme::{self, Identity, Tone, leading, radius, size, sp, text, u};
-use crate::ui::{self, ButtonKind};
+use crate::ui::{self, ButtonKind, PillLead};
 use crate::workspace::{View, Workspace};
 
-/// Marges latérales de la colonne du fil et du champ.
-const GUTTER: f32 = sp::S10;
+/// Marges latérales de la colonne du fil, de son en-tête et du champ (maquette : 48 px).
+const GUTTER: f32 = 48.;
+/// Le médaillon d'un auteur, et l'écart jusqu'à son texte.
+const AUTHOR: f32 = sp::S10;
+const AUTHOR_GAP: f32 = 14.;
+/// Ce qui prolonge un message (plan, événements) s'aligne sur son texte.
+const AUTHOR_COL: f32 = AUTHOR + AUTHOR_GAP;
+/// Le texte de tes messages (maquette : 15 px, un cran au-dessus du corps).
+const HUMAN_TEXT: f32 = 15.;
+/// Une bulle ne s'étire pas sur toute la ligne.
+const BUBBLE_MAX: f32 = 560.;
 /// Un message plus long que ça (en lignes estimées) se replie.
 const LONG_MESSAGE_LINES: usize = 14;
 /// Ce qu'on montre d'un message replié, en lignes.
@@ -39,18 +51,31 @@ const FOLDED_LINES: f32 = 10.;
 const CHARS_PER_LINE: usize = 90;
 /// Sous cette distance du bas (px), tu lis la fin du fil : il suit ce qui arrive.
 const BOTTOM_SLACK: f32 = 48.;
-/// La colonne de l'accueil d'une nouvelle intention : un champ confortable, plus étroit que la lecture.
+/// La colonne de l'accueil d'une nouvelle intention.
 const WELCOME_WIDTH: f32 = 640.;
 /// Le bilan du manager, dans la carte de livraison : ses premiers blocs.
 const DELIVERY_BLOCKS: usize = 3;
+/// Le bouton « Envoyer » du champ (maquette : 34 px, il tient dans le champ).
+const SEND_H: f32 = 34.;
+/// Les boutons icône du champ et de l'en-tête.
+const ICON_BOX: f32 = sp::S10;
+/// La colonne de l'identifiant d'une tâche dans la carte du plan.
+const TASK_ID_COL: f32 = 44.;
+/// Les petites barres d'état en haut à droite de la carte du plan.
+const SEG_W: f32 = 22.;
+const SEG_H: f32 = 4.;
+/// Le fondu au bas de la zone qui défile.
+const FADE_H: f32 = 28.;
+/// Le temps qu'a un second Échap pour effacer le brouillon.
+const CLEAR_WINDOW: Duration = Duration::from_secs(3);
 
 /// Le champ pour écrire au manager, et ce que le fil retient entre deux
-/// images : brouillons par vue, renommage en cours, menu, messages dépliés.
+/// images : brouillons par vue, renommage, menus, recherche, décision montrée.
 pub(crate) struct Composer {
     /// La vue que sert le champ.
     pub(crate) view: View,
     field: Option<Field>,
-    /// Le clavier est dans un champ du fil (message ou titre) : les touches sont des lettres.
+    /// Le clavier est dans un champ du fil (message, titre, recherche) : les touches sont des lettres.
     pub(crate) focused: bool,
     field_focused: bool,
     /// Ce qui était écrit dans chaque fil quitté, retrouvé au retour.
@@ -64,6 +89,14 @@ pub(crate) struct Composer {
     confirm_drop: Option<IntentId>,
     /// Les messages longs dépliés, par intention et date.
     expanded: HashSet<(IntentId, u64)>,
+    /// La décision que montre la carte « Ton tour », par intention.
+    turn: HashMap<IntentId, DecisionId>,
+    /// Le menu « @ » (mentionner une tâche) est ouvert.
+    mention: bool,
+    /// Un premier Échap sur un brouillon : un second, tout de suite, l'efface.
+    clear_armed: Option<Instant>,
+    /// La recherche dans le fil (Ctrl+F).
+    find: Option<Find>,
 }
 
 struct Field {
@@ -76,6 +109,18 @@ struct Rename {
     intent: IntentId,
     input: Entity<InputState>,
     focused: bool,
+    _subscription: Subscription,
+}
+
+/// La recherche dans le fil : le texte cherché, l'occurrence courante, et où
+/// chaque occurrence se trouve (l'élément du fil où défiler).
+struct Find {
+    input: Entity<InputState>,
+    focused: bool,
+    current: usize,
+    targets: Vec<usize>,
+    /// Le texte a changé : on défile jusqu'à la première occurrence au prochain rendu.
+    scroll: bool,
     _subscription: Subscription,
 }
 
@@ -92,6 +137,10 @@ impl Composer {
             menu_closed_at: None,
             confirm_drop: None,
             expanded: HashSet::new(),
+            turn: HashMap::new(),
+            mention: false,
+            clear_armed: None,
+            find: None,
         }
     }
 
@@ -112,7 +161,7 @@ impl Composer {
     }
 
     fn refresh_focus(&mut self) {
-        self.focused = self.field_focused || self.rename.as_ref().is_some_and(|r| r.focused);
+        self.focused = self.field_focused || self.rename.as_ref().is_some_and(|r| r.focused) || self.find.as_ref().is_some_and(|f| f.focused);
     }
 }
 
@@ -193,6 +242,37 @@ fn intent_tone(status: IntentStatus, working: bool) -> Option<Tone> {
     }
 }
 
+/// L'heure locale d'un instant, en heures et minutes.
+fn clock(ms: u64) -> (i64, i64) {
+    let local = ms as i64 + i64::from(local_offset_minutes()) * 60_000;
+    let minutes = local.rem_euclid(86_400_000) / 60_000;
+    (minutes / 60, minutes % 60)
+}
+
+/// « 14:02 » aujourd'hui, « hier à 9 h » ou « ven. 4 déc. à 9 h » au-delà.
+fn stamp(at: u64, now: u64) -> String {
+    let offset = local_offset_minutes();
+    if zyvro_core::text::local_day(at, offset) == zyvro_core::text::local_day(now, offset) {
+        let (h, m) = clock(at);
+        format!("{h:02}:{m:02}")
+    } else {
+        format_moment(at, now, offset)
+    }
+}
+
+/// « à 14 h 02 » aujourd'hui, « hier à 9 h » au-delà.
+fn at_time(at: u64, now: u64) -> String {
+    let offset = local_offset_minutes();
+    if zyvro_core::text::local_day(at, offset) == zyvro_core::text::local_day(now, offset) {
+        match clock(at) {
+            (h, 0) => format!("à {h} h"),
+            (h, m) => format!("à {h} h {m:02}"),
+        }
+    } else {
+        format_moment(at, now, offset)
+    }
+}
+
 /// Les chiffres d'une intention : tâches fusionnées, jetons, durée.
 #[derive(Clone, Copy)]
 struct Stats {
@@ -202,6 +282,8 @@ struct Stats {
     /// De sa création à sa fin (ou à maintenant).
     duration: u64,
     finished: bool,
+    /// Toutes ses tâches sont encore proposées (le plan attend d'être lancé).
+    proposed: bool,
 }
 
 impl Stats {
@@ -225,8 +307,14 @@ impl Rows {
     fn flush(&mut self) {
         if !self.events.is_empty() {
             let group = std::mem::take(&mut self.events);
-            self.out.push(div().flex().flex_col().gap(u(sp::S2)).children(group).into_any_element());
+            self.out.push(div().pl(u(AUTHOR_COL)).flex().flex_col().gap(u(sp::S2)).children(group).into_any_element());
         }
+    }
+
+    /// La place qu'aura le prochain bloc parmi les enfants du fil.
+    fn next(&mut self) -> usize {
+        self.flush();
+        self.out.len()
     }
 
     /// Ajoute un bloc ; renvoie sa place parmi les enfants du fil (pour y défiler).
@@ -240,6 +328,13 @@ impl Rows {
         self.flush();
         self.out
     }
+}
+
+/// Où se trouve une décision portée par une carte du fil.
+#[derive(Default)]
+struct Hosts {
+    /// Décision de plan (ou de livraison) → l'élément du fil qui la porte.
+    rows: HashMap<DecisionId, usize>,
 }
 
 impl Workspace {
@@ -256,7 +351,10 @@ impl Workspace {
         composer.view = view;
         composer.rename = None;
         composer.menu = false;
+        composer.mention = false;
         composer.confirm_drop = None;
+        composer.clear_armed = None;
+        composer.find = None;
         composer.field_focused = false;
         composer.refresh_focus();
         if !wanted {
@@ -264,8 +362,8 @@ impl Workspace {
         }
         let draft = composer.drafts.get(&view).cloned().unwrap_or_default();
         let (placeholder, rows) = match view {
-            View::NewIntent => ("Ce que tu veux obtenir, en langage courant…", (4, 12)),
-            _ => ("Écris au manager : une précision, une question, un changement de plan…", (1, 10)),
+            View::NewIntent => ("Décris le résultat que tu veux, en langage courant…", (3, 12)),
+            _ => ("Écris au manager…", (1, 10)),
         };
         let len = draft.len();
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(rows.0, rows.1).submit_on_enter(true).placeholder(placeholder).default_value(draft));
@@ -276,12 +374,22 @@ impl Workspace {
                 InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
                 InputEvent::Focus => this.set_field_focus(true),
                 InputEvent::Blur => this.set_field_focus(false),
+                InputEvent::Change => {
+                    if let Some(c) = this.composer.as_mut() {
+                        c.clear_armed = None;
+                    }
+                }
                 _ => {}
             }
             cx.notify();
         });
         if let Some(c) = self.composer.as_mut() {
-            c.field = Some(Field { input, _subscription: subscription });
+            c.field = Some(Field { input: input.clone(), _subscription: subscription });
+        }
+        // L'accueil n'a qu'un sujet, son champ : le clavier y va d'emblée.
+        if view == View::NewIntent {
+            input.update(cx, |i, cx| i.focus(window, cx));
+            self.set_field_focus(true);
         }
     }
 
@@ -308,6 +416,23 @@ impl Workspace {
             i.set_selected_range(len..len, cx);
             i.focus(window, cx);
         });
+        cx.notify();
+    }
+
+    /// Insère du texte au curseur (une tâche mentionnée, un fichier joint), séparé de ce qui précède.
+    fn insert_in_composer(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = self.composer.as_ref().and_then(Composer::input).cloned() else { return };
+        let text = text.to_owned();
+        input.update(cx, |i, cx| {
+            let value = i.value();
+            let cursor = i.cursor().min(value.len());
+            let glued = value[..cursor].chars().next_back().is_some_and(|c| !c.is_whitespace());
+            i.insert(if glued { format!(" {text}") } else { text }, window, cx);
+            i.focus(window, cx);
+        });
+        if let Some(c) = self.composer.as_mut() {
+            c.mention = false;
+        }
         cx.notify();
     }
 
@@ -344,11 +469,80 @@ impl Workspace {
         input.update(cx, |i, cx| i.set_value("", window, cx));
         if let Some(c) = self.composer.as_mut() {
             c.drafts.remove(&view);
+            c.clear_armed = None;
         }
         if let Some(id) = sent {
             self.select_intent(id, window, cx);
         }
         cx.notify();
+    }
+
+    /// ↑ dans un champ vide : ton dernier message revient, pour le corriger ou le renvoyer.
+    /// (Appelé avant le champ : ne rien faire lui laisse la flèche.)
+    fn recall_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = self.composer.as_ref().and_then(Composer::input).cloned() else { return };
+        let last = match self.view {
+            View::Intent(id) if input.read(cx).value().is_empty() => {
+                self.read(|s| s.intents.get(&id).and_then(|i| i.messages.iter().rev().find(|m| m.from == Actor::Human).map(|m| m.text.clone())))
+            }
+            _ => None,
+        };
+        if let Some(text) = last {
+            cx.stop_propagation();
+            self.prefill(&text, window, cx);
+        }
+    }
+
+    /// Échap dans le champ : ferme le menu « @ », sinon un premier appui arme
+    /// l'effacement du brouillon et un second l'efface ; un champ vide rend le clavier.
+    fn composer_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = self.composer.as_mut() else { return };
+        if c.mention {
+            c.mention = false;
+            cx.notify();
+            return;
+        }
+        let Some(input) = c.input().cloned() else { return };
+        if input.read(cx).value().trim().is_empty() {
+            c.clear_armed = None;
+            window.focus(&self.focus, cx);
+        } else if c.clear_armed.is_some_and(|at| at.elapsed() < CLEAR_WINDOW) {
+            c.clear_armed = None;
+            c.drafts.remove(&c.view);
+            input.update(cx, |i, cx| i.set_value("", window, cx));
+        } else {
+            c.clear_armed = Some(Instant::now());
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(CLEAR_WINDOW).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// Le trombone : un sélecteur de fichiers ; leurs chemins (relatifs au projet) vont dans le texte.
+    fn attach_files(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Joindre au message".into()) });
+        let root = self.engine.root().to_path_buf();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let text = paths
+                .iter()
+                .map(|p| p.strip_prefix(&root).map_or_else(|_| p.display().to_string(), |r| r.to_string_lossy().replace('\\', "/")))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if text.is_empty() {
+                return;
+            }
+            let Some(window) = cx.update(|cx| cx.active_window()) else { return };
+            window
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |ws, cx| ws.insert_in_composer(&text, window, cx)).ok();
+                })
+                .ok();
+        })
+        .detach();
     }
 
     fn revert_intent(&mut self, id: IntentId, cx: &mut Context<Self>) {
@@ -368,10 +562,111 @@ impl Workspace {
     }
 
     // -----------------------------------------------------------------------
+    // « Ton tour » : la décision montrée, et le passage de l'une à l'autre
+    // -----------------------------------------------------------------------
+
+    /// La décision que montre (et que sert au clavier) la carte « Ton tour » d'une intention.
+    pub(crate) fn turn_decision(&self, intent: IntentId) -> Option<DecisionId> {
+        let order = self.engine.read(|s| turn_order(s, intent));
+        let picked = self.composer.as_ref().and_then(|c| c.turn.get(&intent)).filter(|d| order.contains(d)).copied();
+        picked.or_else(|| order.first().copied())
+    }
+
+    /// Passe à la décision suivante (ou précédente) qui t'attend dans ce fil.
+    pub(crate) fn step_turn(&mut self, intent: IntentId, delta: isize, cx: &mut Context<Self>) {
+        let order = self.engine.read(|s| turn_order(s, intent));
+        if order.is_empty() {
+            return;
+        }
+        let at = self.turn_decision(intent).and_then(|d| order.iter().position(|o| *o == d)).unwrap_or(0);
+        let next = (at as isize + delta).rem_euclid(order.len() as isize) as usize;
+        if let Some(c) = self.composer.as_mut() {
+            c.turn.insert(intent, order[next]);
+        }
+        cx.notify();
+    }
+
+    // -----------------------------------------------------------------------
+    // Recherche dans le fil (Ctrl+F)
+    // -----------------------------------------------------------------------
+
+    /// Ouvre la barre de recherche du fil (ou y remet le clavier).
+    pub(crate) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.view, View::Intent(_)) {
+            return;
+        }
+        let Some(c) = self.composer.as_mut() else { return };
+        if let Some(f) = &c.find {
+            let input = f.input.clone();
+            input.update(cx, |i, cx| {
+                i.focus(window, cx);
+                i.select_all(window, cx);
+            });
+            return;
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher dans le fil"));
+        let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+            match event {
+                InputEvent::Change => {
+                    if let Some(f) = this.composer.as_mut().and_then(|c| c.find.as_mut()) {
+                        f.current = 0;
+                        f.scroll = true;
+                    }
+                }
+                InputEvent::PressEnter { shift, .. } => this.step_find(if *shift { -1 } else { 1 }, cx),
+                InputEvent::Focus | InputEvent::Blur => {
+                    let on = matches!(event, InputEvent::Focus);
+                    if let Some(c) = this.composer.as_mut() {
+                        if let Some(f) = c.find.as_mut() {
+                            f.focused = on;
+                        }
+                        c.refresh_focus();
+                    }
+                }
+            }
+            let _ = window;
+            cx.notify();
+        });
+        input.update(cx, |i, cx| i.focus(window, cx));
+        c.find = Some(Find { input, focused: true, current: 0, targets: Vec::new(), scroll: false, _subscription: subscription });
+        c.refresh_focus();
+        cx.notify();
+    }
+
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(c) = self.composer.as_mut() {
+            c.find = None;
+            c.refresh_focus();
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// L'occurrence suivante (ou précédente), et le fil défile jusqu'à elle.
+    fn step_find(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(f) = self.composer.as_mut().and_then(|c| c.find.as_mut()) else { return };
+        if f.targets.is_empty() {
+            return;
+        }
+        let n = f.targets.len() as isize;
+        f.current = (f.current as isize + delta).rem_euclid(n) as usize;
+        let target = f.targets[f.current];
+        self.thread_scroll.scroll_to_top_of_item(target);
+        cx.notify();
+    }
+
+    // -----------------------------------------------------------------------
     // Renommage et menu de l'en-tête
     // -----------------------------------------------------------------------
 
-    fn start_rename(&mut self, id: IntentId, current: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// Renomme l'intention affichée (F2, menu « … », clic sur le titre).
+    pub(crate) fn rename_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let View::Intent(id) = self.view else { return };
+        let Some(current) = self.read(|s| s.intents.get(&id).map(Intent::title)) else { return };
+        self.start_rename(id, current, window, cx);
+    }
+
+    pub(crate) fn start_rename(&mut self, id: IntentId, current: String, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(current));
         let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
             match event {
@@ -473,34 +768,49 @@ impl Workspace {
             }
             let titles: BTreeMap<_, _> = s.tasks.values().map(|t| (t.id, t.title.clone())).collect();
             let merged = intent.tasks.iter().filter(|t| s.tasks.get(t).is_none_or(|t| t.stage == Stage::Merged)).count();
-            // La décision qui reçoit les touches : la même que celle que lit le clavier.
-            let keys = s.open_decisions().find(|d| s.intent_of(d) == Some(intent.id)).map(|d| d.id);
+            // Ce qui t'attend, dans l'ordre de « Ton tour ».
+            let turn: Vec<Decision> = turn_order(s, intent.id).into_iter().filter_map(|d| s.decisions.get(&d).cloned()).collect();
+            // Les plans lancés : leurs tâches et l'heure du lancement.
+            let launches: Vec<(Vec<String>, u64)> = s
+                .decisions
+                .values()
+                .filter(|d| d.kind == DecisionKind::Plan && s.intent_of(d) == Some(intent.id))
+                .filter_map(|d| d.resolution.as_ref().filter(|r| r.answer.starts_with("launch")).map(|r| (plan_task_ids(d), r.at)))
+                .collect();
             let stats = Stats {
                 merged,
                 total: intent.tasks.len(),
                 tokens: totals.tokens.billable(),
                 duration: intent.finished_at.unwrap_or(now).saturating_sub(intent.created_at),
                 finished: intent.finished_at.is_some(),
+                proposed: !intent.tasks.is_empty() && intent.tasks.iter().all(|t| s.tasks.get(t).is_some_and(|t| t.stage == Stage::Draft)),
             };
-            Some((intent, items, titles, stats, keys))
+            Some((intent, items, titles, stats, turn, launches))
         });
         let blocker = self.agents.start_blocker();
-        let Some((intent, mut items, titles, stats, keys)) = data else {
+        let Some((intent, mut items, titles, stats, turn, launches)) = data else {
             return empty_state(IconName::Info, None, "Intention introuvable", "Elle n’est ni en mémoire ni dans le journal de ce projet.").into_any_element();
         };
         let manager = agents.iter().find(|a| a.kind == AgentKind::Manager && a.target == id.to_string()).cloned();
         let sessions: BTreeMap<String, AgentInfo> =
             agents.iter().filter(|a| a.kind != AgentKind::Manager).map(|a| (a.target.clone(), a.clone())).collect();
+        let root = self.engine.root().to_path_buf();
+        let initials = self.snapshot.me.initials.clone();
 
-        // Du nouveau dans le fil : on descend le voir, si tu lisais déjà la fin.
-        // (Le manager qui finit quand sa réponse arrive : deux mesures distinctes, pas une somme égale.)
+        // La recherche : le texte cherché et l'occurrence courante.
+        let (query, current) = match self.composer.as_ref().and_then(|c| c.find.as_ref()) {
+            Some(f) => (Some(f.input.read(cx).value().to_string()).filter(|q| !q.trim().is_empty()), f.current),
+            None => (None, 0),
+        };
+
+        // Du nouveau dans le fil : on descend le voir, si tu lisais déjà la fin (et ne cherchais pas).
         let seen = (self.view, items.len() * 2 + usize::from(manager.is_some()));
         if self.thread_seen != Some(seen) {
             let same_thread = self.thread_seen.is_some_and(|(v, _)| v == self.view);
             let (offset, max) = (self.thread_scroll.offset(), self.thread_scroll.max_offset());
             let at_bottom = -offset.y >= max.y - px(BOTTOM_SLACK);
             self.thread_seen = Some(seen);
-            if !same_thread || at_bottom {
+            if (!same_thread || at_bottom) && query.is_none() {
                 self.thread_scroll.scroll_to_bottom();
             }
         }
@@ -532,12 +842,11 @@ impl Workspace {
                 }
             }
         }
-        let attached_ids: HashSet<DecisionId> = attached.values().map(|d| d.id).collect();
         let bilan = intent.messages.iter().rev().find(|m| m.from == Actor::Manager).map(|m| m.text.clone());
 
         let mut rows = Rows::default();
-        // Ce qui t'attend ici : combien, et où défiler pour le voir.
-        let mut waiting: Vec<(usize, String)> = Vec::new();
+        let mut hosts = Hosts::default();
+        let mut targets: Vec<usize> = Vec::new();
         // Les permissions déjà traitées : une ligne qui les compte, dépliable.
         let mut noise: Vec<&Decision> = Vec::new();
         for (ix, item) in items.iter().enumerate() {
@@ -551,49 +860,42 @@ impl Workspace {
             self.flush_noise(&mut noise, &mut rows, now, cx);
             match item {
                 Item::Message(m) if matches!(m.from, Actor::Human | Actor::Manager) => {
-                    rows.block(self.message_row(id, m, now, cx));
+                    let found = query.as_deref().map_or(0, |q| markdown::count_matches(&m.text, q));
+                    let at = rows.next();
+                    let local = (current >= targets.len() && current < targets.len() + found).then(|| current - targets.len());
+                    targets.extend(std::iter::repeat_n(at, found));
+                    let opts = markdown::Options { query: query.clone().filter(|_| found > 0), current: local, root: Some(root.clone()) };
+                    rows.block(self.message_row(id, m, &initials, opts, now, cx));
                 }
                 Item::Message(m) => rows.event(event_line(event_icon(IconName::Cube, theme::text_tertiary()), markdown::plain_text(&m.text))),
-                Item::Decision(d) if attached_ids.contains(&d.id) => {}
+                // Ce qui t'attend se tranche sur la carte « Ton tour » ; plan et livraison gardent leur carte.
                 Item::Decision(d) if d.kind == DecisionKind::Delivery && d.is_open() => {
-                    let at = rows.block(self.delivery_card(d, stats, bilan.as_deref(), keys == Some(d.id), cx));
-                    waiting.push((at, d.kind.label().to_owned()));
+                    let at = rows.block(self.delivery_card(d, stats, bilan.as_deref(), cx));
+                    hosts.rows.insert(d.id, at);
                 }
                 Item::Decision(d) if d.kind == DecisionKind::Delivery => {
-                    rows.block(delivery_done(d, stats, now));
+                    rows.block(div().pl(u(AUTHOR_COL)).child(delivery_done(d, stats, now)));
                 }
-                Item::Decision(d) if d.kind == DecisionKind::Plan && d.is_open() => {
-                    let at = rows.block(self.plan_banner(d, keys == Some(d.id), beside, cx));
-                    waiting.push((at, d.title.clone()));
-                }
-                Item::Decision(d) if d.is_open() => {
-                    let title = d.task.and_then(|t| titles.get(&t).cloned());
-                    let at = rows.block(self.decision_card(d, title, keys == Some(d.id), now, cx));
-                    waiting.push((at, d.title.clone()));
-                }
+                Item::Decision(d) if d.is_open() => {}
                 Item::Decision(d) => rows.event(resolved_line(d, now)),
-                Item::Plan(_, tasks) => {
+                Item::Plan(at, tasks) => {
                     let decision = attached.get(&ix).copied();
-                    let card = self.plan_card(tasks, decision, decision.is_some_and(|d| keys == Some(d.id)), beside, &sessions, open_task, now, cx);
-                    let at = rows.block(card);
+                    let ids: Vec<String> = tasks.iter().map(|r| r.task.id.to_string()).collect();
+                    let launched = launches.iter().find(|(l, _)| l.iter().any(|t| ids.contains(t))).map(|(_, at)| *at);
+                    let card = self.plan_card(tasks, decision, *at, launched, beside, &sessions, open_task, now, cx);
+                    let row = rows.block(div().pl(u(AUTHOR_COL)).child(card));
                     if let Some(d) = decision {
-                        waiting.push((at, d.kind.label().to_owned()));
+                        hosts.rows.insert(d.id, row);
                     }
                 }
             }
         }
         self.flush_noise(&mut noise, &mut rows, now, cx);
         if let Some(b) = blocker.as_ref().filter(|_| !stuck.is_empty()) {
-            rows.block(self.held_bar(&stuck, b, beside, cx));
+            rows.block(div().pl(u(AUTHOR_COL)).child(self.held_bar(&stuck, b, beside, cx)));
         }
         if let Some(m) = &manager {
-            rows.event(event_line(
-                ui::running_dot("manager-working", true),
-                format!("Le manager lit le fil et prépare sa réponse · {} · {} jetons", ui::elapsed(now.saturating_sub(m.started_at)), zyvro_core::cost::format_tokens(m.tokens)),
-            ));
-            if let Some(step) = m.step() {
-                rows.event(step_row(&step.text));
-            }
+            rows.block(manager_working(m, now));
         } else if intent.awaits_manager() {
             let why = if !self.agents.config().enabled {
                 "les agents sont désactivés (ZYVRO_AGENTS=off)"
@@ -606,20 +908,54 @@ impl Workspace {
         }
         let rows = rows.finish();
 
-        let header = self.thread_header(&intent, stats, archived, manager.is_some() || !sessions.is_empty(), beside, cx);
-        let composer = if archived {
+        // La recherche retient où sont ses occurrences ; un texte nouveau mène à la première.
+        if let Some(f) = self.composer.as_mut().and_then(|c| c.find.as_mut()) {
+            f.current = f.current.min(targets.len().saturating_sub(1));
+            if f.scroll && !targets.is_empty() {
+                self.thread_scroll.scroll_to_top_of_item(targets[f.current]);
+            }
+            f.scroll = false;
+            f.targets = targets;
+        }
+
+        // « Ton tour » : la décision choisie (ou la plus importante), ancrée au-dessus du champ.
+        let picked = self.turn_decision(id);
+        let at = picked.and_then(|p| turn.iter().position(|d| d.id == p)).unwrap_or(0);
+        let turn_card = (!archived).then(|| turn.get(at)).flatten().map(|d| {
+            let compact = hosts.rows.get(&d.id).copied();
+            let ctx = TurnCtx {
+                anchored: true,
+                keys: true,
+                pager: (turn.len() > 1).then_some((at, turn.len(), id)),
+                compact,
+                task_title: d.task.and_then(|t| titles.get(&t).cloned()),
+                now,
+            };
+            self.turn_card(d, ctx, cx)
+        });
+
+        let header = self.thread_header(&intent, stats, archived, manager.is_some() || !sessions.is_empty(), beside, now, cx);
+        let find_bar = self.find_bar(cx);
+        let dock = if archived {
             closed_note("Archivée : ce fil est relu depuis le journal, en lecture seule. Pour y donner une suite, décris-la dans une nouvelle intention.")
         } else if intent.status == IntentStatus::Dropped {
             closed_note("Intention abandonnée : son fil reste lisible, ses tâches ne seront pas lancées.")
         } else {
-            let hint = if manager.is_some() {
-                "Le manager lira ton message dès qu’il aura fini."
-            } else if intent.status == IntentStatus::Done {
-                "Entrée pour envoyer · une suite rouvre la discussion avec le manager"
-            } else {
-                "Entrée pour envoyer · Maj+Entrée pour aller à la ligne"
-            };
-            self.composer_box(hint, "Envoyer", waiting_bar(&waiting, cx), cx)
+            let tasks: Vec<(TaskId, String)> = intent.tasks.iter().map(|t| (*t, titles.get(t).cloned().unwrap_or_default())).collect();
+            div()
+                .flex_none()
+                .w_full()
+                .max_w(u(size::READING + 2. * GUTTER))
+                .mx_auto()
+                .px(u(GUTTER))
+                .pt(u(sp::S4))
+                .pb(u(sp::S7))
+                .flex()
+                .flex_col()
+                .gap(u(sp::S5))
+                .children(turn_card)
+                .child(self.composer_bar(false, &tasks, cx))
+                .into_any_element()
         };
 
         let body = div()
@@ -627,18 +963,30 @@ impl Workspace {
             .flex()
             .flex_col()
             .items_center()
-            .gap(u(sp::S7))
+            .gap(u(sp::S8))
             .px(u(GUTTER))
-            .py(u(sp::S9))
+            .pt(u(sp::S2))
+            .pb(u(sp::S10))
             .children(rows.into_iter().map(|row| div().w_full().max_w(u(size::READING)).child(row)));
 
         div()
             .size_full()
             .flex()
             .flex_col()
+            .bg(theme::bg_app())
             .child(header)
-            .child(ui::scroll_y("thread-scrollbar", &self.thread_scroll, body))
-            .child(composer)
+            .children(find_bar)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(ui::scroll_y("thread-scrollbar", &self.thread_scroll, body))
+                    .child(div().absolute().left_0().right_0().bottom_0().h(u(FADE_H)).bg(theme::fade_to_app())),
+            )
+            .child(dock)
             .into_any_element()
     }
 
@@ -655,8 +1003,9 @@ impl Workspace {
         noise.clear();
     }
 
-    /// L'en-tête : titre (renommable), statut, chiffres, et le menu « … ».
-    fn thread_header(&mut self, intent: &Intent, stats: Stats, archived: bool, working: bool, stacked: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// L'en-tête : sur-titre, titre en serif (renommable), statut et chiffres, menu « … ».
+    #[allow(clippy::too_many_arguments)]
+    fn thread_header(&mut self, intent: &Intent, stats: Stats, archived: bool, working: bool, stacked: bool, now: u64, cx: &mut Context<Self>) -> AnyElement {
         let id = intent.id;
         let title = intent.title();
         let closed = intent.status.is_closed();
@@ -667,14 +1016,17 @@ impl Workspace {
         let menu_open = composer.is_some_and(|c| c.menu);
         let confirm_drop = composer.is_some_and(|c| c.confirm_drop == Some(id));
 
-        let mut meta: Vec<String> = Vec::new();
-        if stats.total > 0 {
-            meta.push(stats.merged_text());
-        }
-        if stats.tokens > 0 {
-            meta.push(format!("{} jetons", zyvro_core::cost::format_tokens(stats.tokens)));
-        }
-        meta.push(if stats.finished { format!("en {}", ui::elapsed(stats.duration)) } else { format!("depuis {}", ui::elapsed(stats.duration)) });
+        let number = id.to_string().trim_start_matches("I-").to_owned();
+        let crumb = div()
+            .flex()
+            .items_center()
+            .gap(u(sp::S4))
+            .text_size(u(text::XS))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme::text_tertiary())
+            .child(format!("Intention n° {number}"))
+            .child(div().text_color(theme::text_disabled()).child("·"))
+            .child(format!("ouverte {}", at_time(intent.created_at, now)));
 
         let full_text = {
             let t = intent.text.trim();
@@ -682,40 +1034,82 @@ impl Workspace {
         };
         let title_el = match renaming {
             Some(input) => div()
-                .flex_1()
-                .min_w_0()
+                .mt(u(sp::S3))
                 .key_context("Composer")
                 .on_action(cx.listener(|this, _: &act::Close, w, cx| this.cancel_rename(w, cx)))
-                .child(ui::input_frame(true, false).px(u(sp::S4)).py(u(sp::S2)).text_size(u(text::MD)).font_weight(FontWeight::SEMIBOLD).child(Input::new(&input)))
+                .child(
+                    div()
+                        .px(u(sp::S4))
+                        .rounded(u(radius::LG))
+                        .bg(theme::bg_raised())
+                        .border_1()
+                        .border_color(Tone::Accent.border())
+                        .font_family(theme::FONT_SERIF)
+                        .text_size(u(text::DISPLAY))
+                        .line_height(relative(1.15))
+                        .child(Input::new(&input)),
+                )
                 .into_any_element(),
             None => {
                 let current = title.clone();
                 div()
                     .id("thread-title")
+                    .mt(u(sp::S3))
                     .flex()
                     .items_center()
-                    .gap(u(sp::S3))
+                    .gap(u(sp::S4))
                     .min_w_0()
                     .group(ui::HOVER)
-                    .when(!archived, |t| {
-                        t.cursor_pointer().on_click(cx.listener(move |this, _, w, cx| this.start_rename(id, current.clone(), w, cx)))
-                    })
+                    .when(!archived, |t| t.cursor_pointer().on_click(cx.listener(move |this, _, w, cx| this.start_rename(id, current.clone(), w, cx))))
                     .tooltip(ui::tooltip(full_text))
-                    .child(div().min_w_0().truncate().text_size(u(text::MD)).font_weight(FontWeight::SEMIBOLD).line_height(relative(leading::TIGHT)).child(title.clone()))
-                    .when(!archived, |t| t.child(ui::icon_hover(IconName::Edit, 12., theme::transparent(), theme::text_tertiary())))
+                    .child(ui::serif(title.clone(), text::DISPLAY).min_w_0().truncate())
+                    .when(!archived, |t| t.child(ui::icon_hover(IconName::Edit, 14., theme::transparent(), theme::text_tertiary())))
                     .into_any_element()
             }
         };
 
+        let mut meta: Vec<AnyElement> = vec![ui::state_pill(ui::capitalize(intent.status.label()), intent_tone(intent.status, working), PillLead::Dot).into_any_element()];
+        if archived {
+            meta.push(ui::state_pill("Archivée", None, PillLead::None).into_any_element());
+        }
+        let mut facts: Vec<String> = Vec::new();
+        if stats.total > 0 {
+            facts.push(if stats.proposed { format!("{} {}", ui::plural(stats.total, "tâche"), ui::plural_word(stats.total, "proposée")) } else { stats.merged_text() });
+        }
+        if stats.tokens > 0 {
+            facts.push(format!("{} jetons", zyvro_core::cost::format_tokens(stats.tokens)));
+        }
+        // Une durée sans fausse précision : « depuis 14 min », pas « 14 min 42 ».
+        let duration = zyvro_core::text::format_duration(stats.duration);
+        facts.push(if stats.finished { format!("en {duration}") } else { format!("depuis {duration}") });
+        for (n, f) in facts.into_iter().enumerate() {
+            if n > 0 {
+                meta.push(ui::meta_dot().into_any_element());
+            }
+            meta.push(div().flex_none().font_features(theme::tabular()).child(f).into_any_element());
+        }
+        let meta_row = div().flex().flex_wrap().items_center().gap(u(sp::S6)).mt(u(sp::S5)).text_size(u(text::SM)).text_color(theme::text_tertiary()).children(meta);
+
         let menu = menu_open.then(|| {
-            let current = title.clone();
-            div().absolute().top(u(size::CONTROL_SM + sp::S2)).right_0().child(deferred(
+            div().absolute().top(u(ICON_BOX + sp::S2)).right_0().child(deferred(
                 anchored().anchor(Anchor::TopRight).snap_to_window_with_margin(px(sp::S4)).child(
                     ui::menu(
                         [
                             Some(
                                 ui::menu_item("thread-menu-rename", IconName::Edit, "Renommer", false)
-                                    .on_click(cx.listener(move |this, _, w, cx| this.start_rename(id, current.clone(), w, cx)))
+                                    // Après la fermeture du menu : sinon le champ du titre perd aussitôt le clavier.
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        this.close_menu(cx);
+                                        cx.defer_in(w, |this, w, cx| this.rename_current(w, cx));
+                                    }))
+                                    .into_any_element(),
+                            ),
+                            Some(
+                                ui::menu_item("thread-menu-find", IconName::Search, "Rechercher dans le fil", false)
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        this.close_menu(cx);
+                                        this.open_find(w, cx);
+                                    }))
                                     .into_any_element(),
                             ),
                             can_revert.then(|| {
@@ -749,32 +1143,26 @@ impl Workspace {
             ))
         });
 
+        let more = (!archived).then(|| {
+            div()
+                .relative()
+                .flex_none()
+                .child(
+                    ui::icon_button_sized("thread-menu-button", IconName::More, "Plus d’actions", ICON_BOX, 16.)
+                        .rounded(u(radius::MD))
+                        .bg(theme::bg_raised())
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(cx))),
+                )
+                .children(menu)
+        });
+
         let top = div()
             .flex()
-            .items_center()
-            .gap(u(sp::S5))
+            .items_start()
+            .gap(u(sp::S7))
             .min_w_0()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(u(sp::S1))
-                    .child(title_el)
-                    .child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).font_features(theme::tabular()).truncate().child(meta.join(" · "))),
-            )
-            .child(ui::pill(ui::capitalize(intent.status.label()), intent_tone(intent.status, working), true))
-            .when(archived, |h| h.child(ui::pill("Archivée", None, true)))
-            .when(!archived, |h| {
-                h.child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .child(ui::icon_button("thread-menu-button", IconName::More, "Plus d’actions").on_click(cx.listener(|this, _, _, cx| this.toggle_menu(cx))))
-                        .children(menu),
-                )
-            });
+            .child(div().flex().flex_col().flex_1().min_w_0().child(crumb).child(title_el).child(meta_row))
+            .children(more);
 
         let confirm_revert = (self.confirm_revert == Some(id)).then(|| {
             banner_with_actions(
@@ -824,20 +1212,20 @@ impl Workspace {
             )
         });
 
+        // Pas de filet sous l'en-tête : l'espace sépare.
         div()
             .flex_none()
-            .border_b_1()
-            .border_color(theme::border_subtle())
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(u(sp::S5))
                     .w_full()
-                    .max_w(u(size::READING))
+                    .max_w(u(size::READING + 2. * GUTTER))
                     .mx_auto()
                     .px(u(GUTTER))
-                    .py(u(sp::S6))
+                    .pt(u(sp::S9 + sp::S1))
+                    .pb(u(sp::S7))
                     .child(top)
                     .children(confirm_revert)
                     .children(confirm_drop),
@@ -845,6 +1233,65 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// La barre de recherche du fil, sous l'en-tête.
+    fn find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let f = self.composer.as_ref()?.find.as_ref()?;
+        let has_query = !f.input.read(cx).value().trim().is_empty();
+        let n = f.targets.len();
+        let count = if !has_query {
+            String::new()
+        } else if n == 0 {
+            "Aucun résultat".to_owned()
+        } else {
+            format!("{} sur {n}", f.current + 1)
+        };
+        let arrow = |id: &'static str, glyph: &'static str, hint: &'static str, keys: &'static [&'static str], delta: isize, cx: &mut Context<Self>| {
+            ui::glyph_button(id, glyph, size::CONTROL_SM)
+                .tooltip(ui::tooltip_keys(hint, keys))
+                .on_click(cx.listener(move |this, _, _, cx| this.step_find(delta, cx)))
+        };
+        Some(
+            div()
+                .flex_none()
+                .w_full()
+                .max_w(u(size::READING + 2. * GUTTER))
+                .mx_auto()
+                .px(u(GUTTER))
+                .pb(u(sp::S5))
+                .child(
+                    div()
+                        .key_context("ThreadFind")
+                        .on_action(cx.listener(|this, _: &act::Close, w, cx| this.close_find(w, cx)))
+                        .flex()
+                        .items_center()
+                        .gap(u(sp::S4))
+                        .h(u(size::CONTROL))
+                        .pl(u(sp::S6))
+                        .pr(u(sp::S2))
+                        .rounded(u(radius::LG))
+                        .bg(theme::bg_raised())
+                        .border_1()
+                        .border_color(if f.focused { Tone::Accent.border() } else { theme::transparent() })
+                        .shadow(theme::shadow(1))
+                        .child(ui::icon(IconName::Search, 14., theme::text_tertiary()))
+                        .child(div().flex_1().min_w_0().text_size(u(text::BASE)).child(Input::new(&f.input)))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(u(text::XS))
+                                .font_features(theme::tabular())
+                                .text_color(if has_query && n == 0 { Tone::Danger.text() } else { theme::text_tertiary() })
+                                .child(count),
+                        )
+                        .child(arrow("find-prev", "‹", "Occurrence précédente", &["Maj", "Entrée"], -1, cx))
+                        .child(arrow("find-next", "›", "Occurrence suivante", &["Entrée"], 1, cx))
+                        .child(ui::icon_button("find-close", IconName::Close, "Fermer la recherche (Échap)").on_click(cx.listener(|this, _, w, cx| this.close_find(w, cx)))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// L'accueil d'une nouvelle intention : la question, le champ, des exemples, les dernières.
     pub(crate) fn render_new_intent(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let now = now_ms();
         let working: HashSet<String> = self.agents.agents().iter().map(|a| a.target.clone()).collect();
@@ -852,62 +1299,55 @@ impl Workspace {
             let mut all: Vec<&Intent> = s.intents.values().collect();
             all.sort_by_key(|i| std::cmp::Reverse(i.created_at));
             all.into_iter()
-                .take(3)
+                .take(4)
                 .map(|i| {
                     let busy = working.contains(&i.id.to_string()) || i.tasks.iter().any(|t| working.contains(&t.to_string()));
                     (i.id, i.title(), i.status, i.created_at, busy)
                 })
                 .collect()
         });
-        let examples: [(IconName, &str, &str); 3] = [
-            (IconName::Flask, "Ajoute des tests à…", "Ajoute des tests à "),
-            (IconName::Edit, "Corrige…", "Corrige "),
-            (IconName::Question, "Explique-moi…", "Explique-moi "),
+        let examples: [(IconName, &str, &str); 4] = [
+            (IconName::Flask, "Ajoute des tests…", "Ajoute des tests à "),
+            (IconName::Alert, "Corrige le bug…", "Corrige le bug où "),
+            (IconName::Sparkle, "Ajoute une option…", "Ajoute la possibilité de "),
+            (IconName::Question, "Explique-moi…", "Explique-moi comment "),
         ];
-        let field = self.composer_field("Entrée pour envoyer · Maj+Entrée pour aller à la ligne", "Envoyer au manager", true, cx);
+        let field = self.composer_bar(true, &[], cx);
 
         let content = div()
             .flex()
             .flex_col()
-            .gap(u(sp::S7))
             .w_full()
             .max_w(u(WELCOME_WIDTH))
+            .child(ui::label("Nouvelle intention").text_color(Tone::Accent.solid()))
+            .child(ui::serif("Que veux-tu obtenir ?", text::DISPLAY).mt(u(sp::S5)))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(u(sp::S4))
-                    .child(ui::tile(IconName::Sparkle, sp::S11, 20., Some(Tone::Accent)))
-                    .child(div().pt(u(sp::S2)).text_size(u(text::LG)).font_weight(FontWeight::SEMIBOLD).line_height(relative(leading::TIGHT)).child("Que veux-tu obtenir ?"))
-                    .child(
-                        div()
-                            .text_size(u(text::BASE))
-                            .line_height(relative(leading::NORMAL))
-                            .text_color(theme::text_secondary())
-                            .child("Décris le résultat en langage courant : le manager te propose un plan, les sessions le réalisent, tu valides la livraison."),
-                    ),
+                    .mt(u(sp::S5))
+                    .text_size(u(text::BASE))
+                    .line_height(relative(leading::RELAXED))
+                    .text_color(theme::text_secondary())
+                    .child("Décris le résultat en langage courant. Le manager te propose un plan, les sessions le réalisent, tu valides la livraison."),
             )
-            .child(field)
-            .child(div().flex().flex_wrap().gap(u(sp::S3)).children(examples.into_iter().enumerate().map(|(i, (icon, label, fill))| {
+            .child(div().mt(u(sp::S9)).child(field))
+            .child(div().mt(u(sp::S6)).flex().flex_wrap().gap(u(sp::S3)).children(examples.into_iter().enumerate().map(|(i, (icon, label, fill))| {
                 div()
                     .id(("example", i))
                     .flex()
                     .items_center()
                     .gap(u(sp::S3))
-                    .h(u(size::CONTROL))
+                    .h(u(size::CONTROL_SM + 2.))
                     .px(u(sp::S5))
-                    .rounded(u(radius::MD))
-                    .border_1()
-                    .border_color(theme::border_subtle())
+                    .rounded_full()
                     .bg(theme::bg_raised())
                     .text_size(u(text::SM))
                     .text_color(theme::text_secondary())
                     .cursor_pointer()
                     .group(ui::HOVER)
-                    .hover(|s| s.bg(theme::bg_hover()).border_color(theme::border_default()).text_color(theme::text_primary()))
+                    .hover(|s| s.bg(theme::bg_hover()).text_color(theme::text_primary()))
                     .active(|s| s.bg(theme::bg_active()))
                     .on_click(cx.listener(move |this, _, w, cx| this.prefill(fill, w, cx)))
-                    .child(ui::icon_hover(icon, 14., theme::text_tertiary(), theme::text_primary()))
+                    .child(ui::icon_hover(icon, 14., theme::text_tertiary(), Tone::Accent.text()))
                     .child(label)
             })))
             .when(!recent.is_empty(), |c| {
@@ -915,13 +1355,19 @@ impl Workspace {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(u(sp::S2))
-                        .pt(u(sp::S5))
-                        .child(div().pb(u(sp::S2)).child(ui::label("Dernières intentions")))
+                        .gap(u(sp::S1))
+                        .mt(u(sp::S11))
+                        .child(div().px(u(sp::S4)).pb(u(sp::S3)).child(ui::label("Intentions récentes")))
                         .children(recent.into_iter().map(|(intent, title, status, at, busy)| {
                             let lead = if busy && !status.is_closed() { ui::Lead::Running } else { ui::Lead::Dot(intent_tone(status, false)) };
                             ui::list_row(SharedString::from(format!("recent-{intent}")), lead, title, false)
-                                .child(div().flex_none().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(format!("{} · {}", ui::capitalize(status.label()), ui::ago(at, now))))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(u(text::XS))
+                                        .text_color(theme::text_tertiary())
+                                        .child(format!("{} · {}", ui::capitalize(status.label()), ui::ago(at, now))),
+                                )
                                 .on_click(cx.listener(move |this, _, w, cx| this.select_intent(intent, w, cx)))
                         })),
                 )
@@ -930,89 +1376,161 @@ impl Workspace {
         div()
             .id("new-intent")
             .size_full()
+            .bg(theme::bg_app())
             .overflow_y_scroll()
             .child(div().min_h_full().flex().flex_col().items_center().justify_center().px(u(GUTTER)).py(u(sp::S11)).child(content))
             .into_any_element()
     }
 
-    /// Le champ et sa ligne d'aide ; `large` : l'accueil (le champ est le sujet de la page).
-    fn composer_field(&self, hint: &str, send: &str, large: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// Le champ : grand, arrondi ; `@` mentionne une tâche, le trombone joint un
+    /// fichier, « Envoyer » part sur Entrée. `large` : l'accueil (le champ est le sujet de la page).
+    fn composer_bar(&self, large: bool, tasks: &[(TaskId, String)], cx: &mut Context<Self>) -> AnyElement {
         let Some(composer) = &self.composer else { return div().into_any_element() };
         let Some(input) = composer.input() else { return div().into_any_element() };
         let empty = input.read(cx).value().trim().is_empty();
-        let send_button = if empty {
-            ui::button_disabled("composer-send", send.to_owned(), ButtonKind::Primary, true).tooltip(ui::tooltip("Écris d’abord ton message"))
-        } else {
-            ui::button("composer-send", send.to_owned(), ButtonKind::Primary, Some("⏎"), true).on_click(cx.listener(|this, _, w, cx| this.send(w, cx)))
+        let armed = composer.clear_armed.is_some_and(|at| at.elapsed() < CLEAR_WINDOW);
+
+        let glyph_button = |id: &'static str, path: &'static str, hint: &'static str| {
+            ui::icon_button_frame(id, hint)
+                .size(u(ICON_BOX))
+                .rounded(u(radius::MD))
+                .child(svg().path(path).size(u(17.)).flex_none().text_color(theme::text_tertiary()).group_hover(ui::HOVER, |s| s.text_color(theme::text_primary())))
         };
-        div()
+        let mention = (!large).then(|| {
+            let menu = composer.mention.then(|| {
+                let items: Vec<AnyElement> = if tasks.is_empty() {
+                    vec![div().px(u(sp::S4)).py(u(sp::S3)).text_size(u(text::SM)).text_color(theme::text_tertiary()).child("Pas encore de tâche dans ce fil").into_any_element()]
+                } else {
+                    tasks
+                        .iter()
+                        .map(|(task, title)| {
+                            let tag = task.to_string();
+                            ui::menu_item(SharedString::from(format!("mention-{task}")), IconName::Layers, format!("{task}  {title}"), false)
+                                .on_click(cx.listener(move |this, _, w, cx| this.insert_in_composer(&format!("{tag} "), w, cx)))
+                                .into_any_element()
+                        })
+                        .collect()
+                };
+                div().absolute().top(u(-sp::S2)).right_0().child(deferred(
+                    anchored().anchor(Anchor::BottomRight).snap_to_window_with_margin(px(sp::S4)).child(
+                        ui::menu(items)
+                            .id("mention-menu")
+                            .occlude()
+                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                if let Some(c) = this.composer.as_mut() {
+                                    c.mention = false;
+                                }
+                                cx.notify();
+                            })),
+                    ),
+                ))
+            });
+            div()
+                .relative()
+                .flex_none()
+                .child(glyph_button("composer-mention", GLYPH_AT, "Mentionner une tâche").on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(c) = this.composer.as_mut() {
+                        c.mention = !c.mention;
+                    }
+                    cx.notify();
+                })))
+                .children(menu)
+        });
+        let attach = glyph_button("composer-attach", GLYPH_CLIP, "Joindre un fichier").on_click(cx.listener(|this, _, _, cx| this.attach_files(cx)));
+        let label = if large { "Envoyer au manager" } else { "Envoyer" };
+        let send = div()
+            .id("composer-send")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(u(sp::S4))
+            .h(u(SEND_H))
+            .pl(u(sp::S6))
+            .pr(u(sp::S4))
+            .ml(u(sp::S2))
+            .rounded(u(radius::LG - 1.))
+            .bg(theme::bg_hover())
+            .shadow(theme::shadow(1))
+            .text_size(u(text::CONTROL))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme::text_primary())
+            .whitespace_nowrap()
+            .child(ui::icon(IconName::Send, 15., Tone::Accent.solid()))
+            .child(label)
+            .child(ui::kbd_in_button("Entrée", false))
+            .tooltip(ui::tooltip_keys("Envoyer · Maj+Entrée pour aller à la ligne", &["Entrée"]))
+            .when(empty, |b| b.opacity(0.5).cursor_default())
+            .when(!empty, |b| {
+                b.cursor_pointer().hover(|s| s.bg(theme::bg_active())).active(|s| s.bg(theme::bg_selected())).on_click(cx.listener(|this, _, w, cx| this.send(w, cx)))
+            });
+        let tools = div().flex().flex_none().items_center().gap(u(sp::S1)).children(mention).child(attach).child(send);
+        let field = div().flex_1().min_w_0().py(u(sp::S2)).text_size(u(HUMAN_TEXT)).line_height(relative(leading::NORMAL)).child(Textarea::new(input));
+
+        let frame = div()
             .id("composer")
             .key_context("Composer")
-            .on_action(cx.listener(|this, _: &act::Close, window, cx| {
-                window.focus(&this.focus, cx);
-                cx.notify();
+            .on_action(cx.listener(|this, _: &act::Close, w, cx| this.composer_escape(w, cx)))
+            // ↑ et Ctrl+F sont d'abord des touches du champ : le fil les intercepte avant lui.
+            .capture_action(cx.listener(|this, _: &MoveUp, w, cx| this.recall_last(w, cx)))
+            .capture_action(cx.listener(|this, _: &Search, w, cx| {
+                cx.stop_propagation();
+                this.open_find(w, cx);
             }))
+            .bg(theme::bg_raised())
+            .rounded(u(CARD_RADIUS))
+            .border_1()
+            .border_color(if composer.field_focused { Tone::Accent.border() } else { theme::transparent() })
+            .shadow(theme::shadow(2))
+            .cursor_text()
+            .on_click(cx.listener(|this, _, w, cx| this.focus_composer(w, cx)))
+            .map(|f| {
+                if large {
+                    f.flex().flex_col().gap(u(sp::S4)).pl(u(sp::S7)).pr(u(sp::S4)).pt(u(sp::S6)).pb(u(sp::S4)).child(field).child(div().flex().justify_end().child(tools))
+                } else {
+                    f.flex().items_end().gap(u(sp::S3)).pl(u(sp::S7)).pr(u(sp::S4)).py(u(sp::S4)).child(field).child(tools)
+                }
+            });
+        div()
             .flex()
             .flex_col()
-            .gap(u(sp::S4))
-            .child(
-                ui::input_frame(composer.field_focused, false)
-                    .px(u(if large { sp::S6 } else { sp::S5 }))
-                    .py(u(if large { sp::S5 } else { sp::S4 }))
-                    .when(large, |f| f.rounded(u(radius::LG)))
-                    .line_height(relative(leading::NORMAL))
-                    .child(Textarea::new(input)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(u(sp::S4))
-                    .child(div().flex_1().min_w_0().truncate().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(hint.to_owned()))
-                    .child(send_button),
-            )
+            .gap(u(sp::S3))
+            .when(armed, |c| {
+                c.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(sp::S3))
+                        .px(u(sp::S2))
+                        .text_size(u(text::XS))
+                        .text_color(theme::text_tertiary())
+                        .child(ui::kbd("Échap"))
+                        .child("encore pour effacer ton brouillon"),
+                )
+            })
+            .child(frame)
             .into_any_element()
     }
 
-    /// Le bas du fil : ce qui t'attend (épinglé), puis le champ.
-    fn composer_box(&self, hint: &str, send: &str, waiting: Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .flex_none()
-            .border_t_1()
-            .border_color(theme::border_subtle())
-            .bg(theme::bg_panel())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(u(sp::S4))
-                    .w_full()
-                    .max_w(u(size::READING))
-                    .mx_auto()
-                    .px(u(GUTTER))
-                    .py(u(sp::S6))
-                    .children(waiting)
-                    .child(self.composer_field(hint, send, false, cx)),
-            )
-            .into_any_element()
-    }
-
-    fn message_row(&self, intent: IntentId, m: &Message, now: u64, cx: &mut Context<Self>) -> AnyElement {
+    /// Un message : toi (médaillon, bulle, heure) ou le manager (sa marque, son
+    /// texte en pleine largeur). « Copier » apparaît au survol.
+    fn message_row(&self, intent: IntentId, m: &Message, initials: &str, opts: markdown::Options, now: u64, cx: &mut Context<Self>) -> AnyElement {
         let human = m.from == Actor::Human;
         let key = (intent, m.at);
+        let copy_key = SharedString::from(format!("msg-{intent}-{}", m.at));
+        let group = copy_key.clone();
         let long = markdown::estimated_lines(&m.text, CHARS_PER_LINE) > LONG_MESSAGE_LINES;
-        let expanded = self.composer.as_ref().is_some_and(|c| c.expanded.contains(&key));
+        // Une occurrence cherchée ne reste pas cachée dans un message replié.
+        let expanded = opts.query.is_some() || self.composer.as_ref().is_some_and(|c| c.expanded.contains(&key));
         let body = div()
-            .text_size(u(text::BASE))
-            .line_height(relative(leading::RELAXED))
             .when(long && !expanded, |b| b.max_h(u(FOLDED_LINES * text::BASE * leading::RELAXED)).overflow_hidden())
-            .child(markdown::render(format!("msg-{intent}-{}", m.at), &m.text));
+            .child(markdown::render_with(format!("msg-{intent}-{}", m.at), &markdown::parse(&m.text), &opts));
         let fold = long.then(|| {
             div()
                 .id(SharedString::from(format!("fold-{intent}-{}", m.at)))
                 .flex()
                 .items_center()
                 .gap(u(sp::S2))
+                .mt(u(sp::S3))
                 .text_size(u(text::XS))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(Tone::Accent.text())
@@ -1029,40 +1547,82 @@ impl Workspace {
                 .when(!expanded, |f| f.child(ui::icon(IconName::ChevronDown, 12., Tone::Accent.text())))
                 .child(if expanded { "Replier" } else { "Afficher tout" })
         });
-        let when = div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(ui::ago(m.at, now));
+        let copy = {
+            let shown = ui::just_copied(&copy_key);
+            div().flex_none().when(!shown, |d| d.invisible()).group_hover(group.clone(), |s| s.visible()).child(ui::copy_button(copy_key.clone(), m.text.clone()))
+        };
+        let when = div().flex_none().text_size(u(text::XS)).font_features(theme::tabular()).text_color(theme::text_disabled()).child(stamp(m.at, now));
         if human {
-            // Toi : à droite, dans une bulle.
+            // Toi : ton médaillon, ta bulle, l'heure à droite.
             div()
                 .flex()
-                .flex_col()
-                .items_end()
-                .gap(u(sp::S2))
-                .child(div().flex().items_center().gap(u(sp::S3)).child(when).child(div().text_size(u(text::XS)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text_secondary()).child("Toi")))
+                .items_start()
+                .gap(u(AUTHOR_GAP))
+                .group(group)
+                .child(ui::avatar_initials(initials, AUTHOR))
                 .child(
                     div()
-                        .max_w(relative(0.85))
                         .flex()
-                        .flex_col()
-                        .gap(u(sp::S3))
-                        .px(u(sp::S6))
-                        .py(u(sp::S5))
-                        .rounded(u(radius::XL))
-                        .bg(theme::bg_raised())
-                        .border_1()
-                        .border_color(theme::border_subtle())
-                        .child(body)
-                        .children(fold),
+                        .items_end()
+                        .gap(u(sp::S6))
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .max_w(u(BUBBLE_MAX))
+                                .px(u(sp::S7))
+                                .py(u(sp::S6))
+                                .rounded(u(radius::XL))
+                                .rounded_tl(u(radius::XS))
+                                .bg(theme::bg_raised())
+                                .shadow(theme::shadow(1))
+                                .text_size(u(HUMAN_TEXT))
+                                .line_height(relative(1.55))
+                                .text_color(theme::text_primary())
+                                .child(body)
+                                .children(fold),
+                        )
+                        .child(div().flex().flex_col().items_start().gap(u(sp::S2)).pb(u(sp::S2)).child(copy).child(when)),
                 )
                 .into_any_element()
         } else {
-            // Le manager : à plein texte, sa marque discrète au-dessus.
+            // Le manager : sa marque, son nom, l'heure ; son texte en pleine largeur.
             div()
                 .flex()
-                .flex_col()
-                .gap(u(sp::S3))
-                .child(div().flex().items_center().gap(u(sp::S4)).child(ui::identity_mark(Identity::Gpt, "Manager")).child(when))
-                .child(body)
-                .children(fold)
+                .items_start()
+                .gap(u(AUTHOR_GAP))
+                .group(group)
+                .child(ui::brand_mark(Identity::Gpt, AUTHOR, 18., true))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(u(sp::S4))
+                                .h(u(sp::S8))
+                                .text_size(u(text::SM))
+                                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text_primary()).child("Manager"))
+                                .child(div().text_color(theme::text_tertiary()).child("· Codex"))
+                                .child(when)
+                                .child(div().flex_1())
+                                .child(copy),
+                        )
+                        .child(
+                            div()
+                                .mt(u(sp::S2))
+                                .text_size(u(text::BASE))
+                                .line_height(relative(leading::RELAXED))
+                                .text_color(theme::text_secondary())
+                                .child(body)
+                                .children(fold),
+                        ),
+                )
                 .into_any_element()
         }
     }
@@ -1102,49 +1662,53 @@ impl Workspace {
         banner_with_actions(ui::banner(Tone::Attention, IconName::Pause, who, Some(blocker.long.clone().into())), buttons, stacked).into_any_element()
     }
 
-    /// Un plan à lancer dont les tâches ne sont pas (plus) dans le fil : un bandeau.
-    fn plan_banner(&self, d: &Decision, keys: bool, stacked: bool, cx: &mut Context<Self>) -> AnyElement {
-        let budget = d.facts.iter().find(|f| f.label == "Budget").map(|f| f.text.trim().to_owned()).filter(|b| !b.is_empty());
-        let body = match budget {
-            Some(b) => format!("Budget {b}. Lance-le, ou écris au manager pour l’ajuster."),
-            None => "Lance-le, ou écris au manager pour l’ajuster.".to_owned(),
-        };
-        let banner = ui::banner(Tone::Attention, IconName::Play, d.title.clone(), Some(body.into())).when(keys, |b| b.border_color(theme::focus_ring()));
-        banner_with_actions(banner, self.plan_actions(d, keys, cx), stacked).into_any_element()
-    }
-
-    /// Les réponses à un plan : « Lancer le plan », « Ajuster » (le champ), puis le reste.
-    fn plan_actions(&self, d: &Decision, keys: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// Les réponses à un plan : « Lancer le plan », « Ajuster » (le champ), « Abandonner ».
+    fn plan_actions(&self, d: &Decision, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let id = d.id;
-        let button = |a: &zyvro_core::decision::DecisionAction, cx: &mut Context<Self>| {
-            let answer = a.id.clone();
-            ui::button(SharedString::from(format!("{id}-{}", a.id)), a.label.clone(), ButtonKind::from(a.variant), a.key.as_deref().filter(|_| keys), true)
-                .on_click(cx.listener(move |this, _, w, cx| this.answer(id, &answer, None, w, cx)))
-                .into_any_element()
-        };
-        let mut out: Vec<AnyElement> = d.actions.iter().filter(|a| a.variant == Variant::Primary).map(|a| button(a, cx)).collect();
+        let mut out: Vec<AnyElement> = d
+            .actions
+            .iter()
+            .filter(|a| a.variant == Variant::Primary)
+            .map(|a| {
+                let answer = a.id.clone();
+                ui::button_icon(SharedString::from(format!("{id}-{}", a.id)), IconName::Play, a.label.clone(), ButtonKind::Primary, false)
+                    .on_click(cx.listener(move |this, _, w, cx| this.answer(id, &answer, None, w, cx)))
+                    .into_any_element()
+            })
+            .collect();
         out.push(
-            ui::button(SharedString::from(format!("{id}-adjust")), "Ajuster", ButtonKind::Secondary, None, true)
+            ui::button(SharedString::from(format!("{id}-adjust")), "Ajuster", ButtonKind::Secondary, None, false)
                 .tooltip(ui::tooltip("Écris au manager ce qu’il faut changer"))
                 .on_click(cx.listener(|this, _, w, cx| {
                     this.thread_scroll.scroll_to_bottom();
-                    this.focus_composer(w, cx);
+                    let empty = this.composer.as_ref().and_then(Composer::input).is_some_and(|i| i.read(cx).value().trim().is_empty());
+                    if empty {
+                        this.prefill("Ajuste le plan : ", w, cx);
+                    } else {
+                        this.focus_composer(w, cx);
+                    }
                 }))
                 .into_any_element(),
         );
-        out.extend(d.actions.iter().filter(|a| a.variant != Variant::Primary).map(|a| button(a, cx)));
+        out.extend(d.actions.iter().filter(|a| a.variant != Variant::Primary).map(|a| {
+            let answer = a.id.clone();
+            let label = if a.id.starts_with("drop") { "Abandonner".to_owned() } else { a.label.clone() };
+            ui::button(SharedString::from(format!("{id}-{}", a.id)), label, ButtonKind::Ghost, None, false)
+                .on_click(cx.listener(move |this, _, w, cx| this.answer(id, &answer, None, w, cx)))
+                .into_any_element()
+        }));
         out
     }
 
-    /// Un plan : ses tâches en direct (un clic ouvre la revue à côté), son budget,
-    /// et ses réponses tant qu'il attend d'être lancé. `compact` : le fil est
-    /// étroit (avancement ou revue à côté) — titres et états seulement.
+    /// Un plan : ses tâches en direct (un clic ouvre la revue à côté), et ses
+    /// réponses tant qu'il attend d'être lancé.
     #[allow(clippy::too_many_arguments)]
     fn plan_card(
         &self,
         tasks: &[PlanRow],
         decision: Option<&Decision>,
-        keys: bool,
+        at: u64,
+        launched: Option<u64>,
         compact: bool,
         sessions: &BTreeMap<String, AgentInfo>,
         open: Option<TaskId>,
@@ -1153,66 +1717,59 @@ impl Workspace {
     ) -> AnyElement {
         let n = tasks.len();
         let proposed = tasks.iter().all(|row| row.task.stage == Stage::Draft);
-        let merged = tasks.iter().filter(|r| r.task.stage == Stage::Merged).count();
-        let title = if decision.is_some() {
-            "Plan à lancer"
-        } else if proposed {
-            "Plan proposé"
-        } else {
-            "Plan"
+        let mut sub = match (launched, proposed) {
+            (Some(l), _) => format!("lancé {}", at_time(l, now)),
+            (None, true) => format!("proposé {}", at_time(at, now)),
+            (None, false) => format!("lancé {}", at_time(at, now)),
         };
-        let mut meta = vec![ui::plural(n, "tâche")];
-        if proposed {
-            if let Some(b) = plan_budget(tasks) {
-                meta.push(format!("budget {b}"));
-            }
-        } else {
-            meta.push(format!("{merged}/{n} {}", ui::plural_word(merged, "fusionnée")));
+        if proposed && let Some(b) = plan_budget(tasks) {
+            sub.push_str(&format!(" · budget {b}"));
         }
-        let tone = if decision.is_some() { Some(Tone::Attention) } else if n > 0 && merged == n { Some(Tone::Success) } else { None };
-        let card = match decision {
-            Some(_) => ui::card_tone(Tone::Attention),
-            None => ui::card(),
-        };
-        card.flex()
+        let tones: Vec<Option<Tone>> = tasks.iter().map(|r| task_state(r, sessions.get(&r.task.id.to_string())).1).collect();
+        let segs = div().flex().flex_none().gap(u(3.)).children(tones.into_iter().map(|t| {
+            div().w(u(SEG_W)).h(u(SEG_H)).rounded(u(sp::S1)).bg(t.map_or(theme::bg_active(), Tone::solid))
+        }));
+        div()
+            .flex()
             .flex_col()
-            .when(keys, |c| c.border_color(theme::focus_ring()))
+            .overflow_hidden()
+            .bg(theme::bg_raised())
+            .rounded(u(CARD_RADIUS))
+            .shadow(theme::shadow(2))
+            .when(decision.is_some(), |c| c.border_1().border_color(theme::turn_ring()))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(u(sp::S4))
-                    .px(u(sp::S6))
-                    .pt(u(sp::S5))
+                    .gap(u(sp::S5))
+                    .px(u(sp::S7))
+                    .pt(u(sp::S5 + 1.))
                     .pb(u(sp::S3))
-                    .child(ui::icon(IconName::Layers, 14., tone.map_or(theme::text_tertiary(), Tone::text)))
-                    .child(div().flex_none().text_size(u(text::CONTROL)).font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().flex_1().min_w_0().truncate().text_size(u(text::XS)).text_color(theme::text_tertiary()).font_features(theme::tabular()).child(meta.join(" · "))),
+                    .child(ui::icon(IconName::Layers, 16., Tone::Accent.solid()))
+                    .child(div().flex_none().text_size(u(text::SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text_primary()).child(format!("Plan · {}", ui::plural(n, "tâche"))))
+                    .child(div().flex_1().min_w_0().truncate().text_size(u(text::XS)).text_color(theme::text_tertiary()).font_features(theme::tabular()).child(sub))
+                    .child(segs),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(u(sp::S1))
-                    .px(u(sp::S2))
-                    .pb(u(sp::S2))
-                    .children(tasks.iter().map(|row| task_row(row, sessions.get(&row.task.id.to_string()), open == Some(row.task.id), compact, now, cx))),
-            )
+            .children(tasks.iter().enumerate().map(|(i, row)| task_row(row, i > 0, sessions.get(&row.task.id.to_string()), open == Some(row.task.id), compact, now, cx)))
             .when_some(decision, |c, d| {
                 c.child(
                     div()
-                        .px(u(sp::S6))
-                        .py(u(sp::S5))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(u(sp::S4))
+                        .px(u(sp::S7))
+                        .py(u(sp::S6))
                         .border_t_1()
-                        .border_color(theme::border_subtle())
-                        .child(ui::actions(self.plan_actions(d, keys, cx))),
+                        .border_color(theme::hairline())
+                        .children(self.plan_actions(d, cx)),
                 )
             })
             .into_any_element()
     }
 
-    /// La livraison à valider : le résultat, ce qu'elle a demandé, et la réponse.
-    fn delivery_card(&self, d: &Decision, stats: Stats, bilan: Option<&str>, keys: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// La livraison à valider : le résultat, ce qu'elle a coûté, et la réponse.
+    fn delivery_card(&self, d: &Decision, stats: Stats, bilan: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
         let id = d.id;
         let blocks = bilan.map(markdown::parse).unwrap_or_default();
         let more = blocks.len() > DELIVERY_BLOCKS;
@@ -1230,88 +1787,105 @@ impl Workspace {
             .filter_map(|f| f.label.split_once(" · ").filter(|(t, _)| t.starts_with("T-")).map(|(t, title)| (t.to_owned(), title.to_owned())))
             .collect();
 
-        let stat = |label: &str, value: String| {
+        // Les chiffres en grand, comme dans l'avancement.
+        let stat = |value: String, label: &str| {
             div()
                 .flex()
                 .flex_col()
-                .gap(u(sp::S1))
+                .gap(u(sp::S2))
+                .child(ui::serif(value, text::XL).font_features(theme::tabular()))
                 .child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(label.to_owned()))
-                .child(div().text_size(u(text::CONTROL)).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).child(value))
         };
-        let actions = ui::actions(d.actions.iter().map(|a| {
+        let actions = d.actions.iter().map(|a| {
             let answer = a.id.clone();
             // « Revenir sur l'intention » se dit maintenant « Annuler les fusions ».
             let label = if a.id.starts_with("revert/") { "Annuler les fusions".to_owned() } else { a.label.clone() };
-            ui::button(SharedString::from(format!("{id}-{}", a.id)), label, ButtonKind::from(a.variant), a.key.as_deref().filter(|_| keys), false)
-                .on_click(cx.listener(move |this, _, w, cx| this.answer(id, &answer, None, w, cx)))
-        }));
+            let kind = ButtonKind::from(a.variant);
+            let el = if a.variant == Variant::Primary {
+                ui::button_icon(SharedString::from(format!("{id}-{}", a.id)), IconName::Check, label, kind, false)
+            } else {
+                ui::button(SharedString::from(format!("{id}-{}", a.id)), label, kind, None, false)
+            };
+            el.on_click(cx.listener(move |this, _, w, cx| this.answer(id, &answer, None, w, cx)))
+        });
 
-        ui::card_tone(Tone::Success)
-            .flex()
-            .flex_col()
-            .gap(u(sp::S6))
-            .p(u(sp::S7))
-            .when(keys, |c| c.border_color(theme::focus_ring()))
+        div()
+            .pl(u(AUTHOR_COL))
             .child(
                 div()
+                    .relative()
+                    .overflow_hidden()
                     .flex()
-                    .items_start()
-                    .gap(u(sp::S5))
-                    .child(ui::tile(IconName::Check, size::CONTROL, 16., Some(Tone::Success)))
+                    .flex_col()
+                    .gap(u(sp::S7))
+                    .p(u(sp::S8))
+                    .bg(theme::bg_raised())
+                    .rounded(u(CARD_RADIUS))
+                    .border_1()
+                    .border_color(Tone::Success.border())
+                    .shadow(theme::shadow(2))
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(u(sp::S1))
-                            .child(div().text_size(u(text::XS)).font_weight(FontWeight::SEMIBOLD).text_color(Tone::Success.text()).child("Livraison"))
-                            .child(div().text_size(u(text::MD)).font_weight(FontWeight::SEMIBOLD).line_height(relative(leading::TIGHT)).child("Le travail est livré"))
+                            .gap(u(sp::S3))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(u(sp::S3))
+                                    .text_size(u(text::XS))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Tone::Success.solid())
+                                    .child(ui::icon(IconName::Merge, 14., Tone::Success.solid()))
+                                    .child("LIVRAISON · À VALIDER"),
+                            )
+                            .child(ui::serif("Le travail est livré", text::XL - sp::S2))
                             .child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).child("Valide pour clore l’intention, ou écris au manager pour une suite.")),
-                    ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_x(u(sp::S11))
+                            .gap_y(u(sp::S5))
+                            .child(stat(format!("{}/{}", stats.merged, stats.total), &format!("{} fusionnée{}", if stats.total > 1 { "tâches" } else { "tâche" }, if stats.merged > 1 { "s" } else { "" })))
+                            .child(stat(ui::elapsed(stats.duration), "durée"))
+                            .when(stats.tokens > 0, |r| r.child(stat(zyvro_core::cost::format_tokens(stats.tokens), "jetons"))),
+                    )
+                    .when(!shown.is_empty(), |c| {
+                        c.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(u(sp::S4))
+                                .child(ui::label("Résultat"))
+                                .child(div().text_size(u(text::SM)).line_height(relative(leading::RELAXED)).text_color(theme::text_secondary()).child(markdown::render_blocks(format!("{id}-bilan"), shown)))
+                                .when(more, |c| c.child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child("Le bilan complet du manager est plus haut dans le fil."))),
+                        )
+                    })
+                    .when(!task_titles.is_empty(), |c| {
+                        c.child(div().flex().flex_col().gap(u(sp::S3)).children(task_titles.into_iter().map(|(task, title)| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(u(sp::S5))
+                                .text_size(u(text::SM))
+                                .child(div().flex_none().w(u(TASK_ID_COL - sp::S4)).child(mono(task)))
+                                .child(div().flex_1().min_w_0().truncate().text_color(theme::text_secondary()).child(title))
+                                .child(ui::state_pill("Fusionnée", Some(Tone::Success), PillLead::Icon(IconName::Merge)))
+                        })))
+                    })
+                    .children(extra.into_iter().map(|(label, value)| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(u(sp::S2))
+                            .child(ui::label(&label))
+                            .child(div().text_size(u(text::SM)).line_height(relative(leading::NORMAL)).text_color(theme::text_secondary()).child(value))
+                    }))
+                    .child(div().flex().flex_wrap().items_center().gap(u(sp::S4)).pt(u(sp::S2)).children(actions)),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_x(u(sp::S9))
-                    .gap_y(u(sp::S4))
-                    .child(stat("Tâches", stats.merged_text()))
-                    .child(stat("Durée", ui::elapsed(stats.duration)))
-                    .when(stats.tokens > 0, |r| r.child(stat("Jetons", zyvro_core::cost::format_tokens(stats.tokens)))),
-            )
-            .when(!shown.is_empty(), |c| {
-                c.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(u(sp::S3))
-                        .child(ui::label("Résultat"))
-                        .child(div().text_size(u(text::SM)).line_height(relative(leading::RELAXED)).text_color(theme::text_secondary()).child(markdown::render_blocks(format!("{id}-bilan"), shown)))
-                        .when(more, |c| c.child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child("Le bilan complet du manager est plus haut dans le fil."))),
-                )
-            })
-            .when(!task_titles.is_empty(), |c| {
-                c.child(div().flex().flex_col().gap(u(sp::S2)).children(task_titles.into_iter().map(|(task, title)| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(u(sp::S4))
-                        .text_size(u(text::SM))
-                        .child(ui::icon(IconName::Check, 12., Tone::Success.text()))
-                        .child(div().flex_1().min_w_0().truncate().child(title))
-                        .child(mono(task).text_size(u(text::XXS)))
-                })))
-            })
-            .children(extra.into_iter().map(|(label, value)| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(u(sp::S2))
-                    .child(ui::label(&label))
-                    .child(div().text_size(u(text::SM)).line_height(relative(leading::NORMAL)).text_color(theme::text_secondary()).child(value))
-            }))
-            .child(actions)
             .into_any_element()
     }
 
@@ -1440,58 +2014,85 @@ fn banner_with_actions(banner: Div, buttons: impl IntoIterator<Item = AnyElement
     }
 }
 
-/// Ce qui t'attend dans ce fil, épinglé au-dessus du champ : combien, et « Voir ».
-fn waiting_bar(waiting: &[(usize, String)], cx: &mut Context<Workspace>) -> Option<AnyElement> {
-    let (target, first) = waiting.first()?;
-    let target = *target;
-    let text = match waiting.len() {
-        1 => first.clone(),
-        n => format!("{n} décisions t’attendent dans ce fil"),
-    };
-    Some(
-        div()
-            .flex()
-            .items_center()
-            .gap(u(sp::S4))
-            .h(u(size::CONTROL_LG))
-            .pl(u(sp::S5))
-            .pr(u(sp::S2))
-            .rounded(u(radius::MD))
-            .border_1()
-            .border_color(Tone::Attention.border())
-            .bg(Tone::Attention.subtle())
-            .child(ui::dot(Some(Tone::Attention), true))
-            .child(div().flex_none().text_size(u(text::SM)).font_weight(FontWeight::SEMIBOLD).text_color(Tone::Attention.text()).child("Ce qui t’attend"))
-            .child(div().flex_1().min_w_0().truncate().text_size(u(text::SM)).text_color(theme::text_secondary()).child(text))
-            .child(
-                ui::button("waiting-show", "Voir", ButtonKind::Ghost, None, true)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.thread_scroll.scroll_to_top_of_item(target);
-                        cx.notify();
-                    })),
-            )
-            .into_any_element(),
-    )
-}
-
 /// Le bas d'un fil qui ne reçoit plus de message.
 fn closed_note(text: &str) -> AnyElement {
     div()
         .flex_none()
-        .border_t_1()
-        .border_color(theme::border_subtle())
+        .w_full()
+        .max_w(u(size::READING + 2. * GUTTER))
+        .mx_auto()
+        .px(u(GUTTER))
+        .pt(u(sp::S4))
+        .pb(u(sp::S7))
         .child(
             div()
-                .w_full()
-                .max_w(u(size::READING))
-                .mx_auto()
-                .px(u(GUTTER))
+                .flex()
+                .items_center()
+                .gap(u(sp::S5))
+                .px(u(sp::S7))
                 .py(u(sp::S6))
+                .rounded(u(CARD_RADIUS))
+                .bg(theme::bg_raised())
                 .text_size(u(text::SM))
                 .text_color(theme::text_tertiary())
+                .child(ui::icon(IconName::Lock, 14., theme::text_tertiary()))
                 .child(text.to_owned()),
         )
         .into_any_element()
+}
+
+/// Le manager écrit : sa marque, et ce qu'il fait en ce moment.
+fn manager_working(m: &AgentInfo, now: u64) -> AnyElement {
+    div()
+        .flex()
+        .items_start()
+        .gap(u(AUTHOR_GAP))
+        .child(ui::brand_mark(Identity::Gpt, AUTHOR, 18., true))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(u(sp::S2))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(sp::S4))
+                        .h(u(sp::S8))
+                        .text_size(u(text::SM))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text_primary()).child("Manager"))
+                        .child(div().text_color(theme::text_tertiary()).child("· Codex"))
+                        .child(ui::running_dot("manager-working", true))
+                        .child(div().text_color(Tone::Running.text()).child("écrit sa réponse…"))
+                        .child(
+                            div()
+                                .text_size(u(text::XS))
+                                .font_features(theme::tabular())
+                                .text_color(theme::text_disabled())
+                                .child(format!("{} · {} jetons", ui::elapsed(now.saturating_sub(m.started_at)), zyvro_core::cost::format_tokens(m.tokens))),
+                        ),
+                )
+                .when_some(m.step(), |c, step| c.child(div().truncate().text_size(u(text::SM)).text_color(theme::text_tertiary()).child(live_text(&step.text)))),
+        )
+        .into_any_element()
+}
+
+/// Ce que fait un agent, avec le chemin qu'il touche en mono : « Édite `src/textures/mod.rs` ».
+fn live_text(text: &str) -> AnyElement {
+    match markdown::path_candidates(text).into_iter().next() {
+        Some(r) => div()
+            .flex()
+            .items_baseline()
+            .gap(u(sp::S2))
+            .min_w_0()
+            .child(div().flex_none().child(text[..r.start].trim_end().to_owned()))
+            .child(div().min_w_0().truncate().font_family(theme::font_mono()).text_size(u(text::XS)).text_color(Tone::Running.text()).child(text[r.clone()].to_owned()))
+            .child(div().flex_none().child(text[r.end..].trim_start().to_owned()))
+            .into_any_element(),
+        None => div().min_w_0().truncate().child(text.to_owned()).into_any_element(),
+    }
 }
 
 /// Une livraison tranchée : compacte, mais lisible.
@@ -1515,13 +2116,15 @@ fn delivery_done(d: &Decision, stats: Stats, now: u64) -> AnyElement {
     if stats.tokens > 0 {
         meta.push(format!("{} jetons", zyvro_core::cost::format_tokens(stats.tokens)));
     }
-    ui::card()
+    div()
         .flex()
-        .items_start()
+        .items_center()
         .gap(u(sp::S5))
-        .px(u(sp::S6))
+        .px(u(sp::S7))
         .py(u(sp::S5))
-        .child(ui::tile(if reverted { IconName::Undo } else { IconName::Check }, size::CONTROL_SM, 14., tone))
+        .rounded(u(CARD_RADIUS))
+        .bg(tone.map_or(theme::bg_raised(), Tone::subtle))
+        .child(ui::icon(if reverted { IconName::Undo } else { IconName::Merge }, 16., tone.map_or(theme::text_tertiary(), Tone::solid)))
         .child(
             div()
                 .flex()
@@ -1529,23 +2132,12 @@ fn delivery_done(d: &Decision, stats: Stats, now: u64) -> AnyElement {
                 .flex_1()
                 .min_w_0()
                 .gap(u(sp::S1))
-                .child(div().text_size(u(text::CONTROL)).font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(div().text_size(u(text::SM)).font_weight(FontWeight::SEMIBOLD).child(title))
                 .child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).font_features(theme::tabular()).child(meta.join(" · ")))
                 .when_some(r.note.clone().filter(|_| !expired || r.by != Actor::Human), |c, note| {
                     c.child(div().text_size(u(text::XS)).text_color(theme::text_secondary()).child(note))
                 }),
         )
-        .into_any_element()
-}
-
-/// Ce que fait l'agent en ce moment, sous la ligne qui dit qu'il travaille.
-fn step_row(text: &str) -> AnyElement {
-    div()
-        .pl(u(EVENT_TEXT_INDENT))
-        .truncate()
-        .text_size(u(text::XS))
-        .text_color(theme::text_secondary())
-        .child(text.to_owned())
         .into_any_element()
 }
 
@@ -1578,88 +2170,116 @@ fn noise_line(noise: &[&Decision], open: bool, cx: &mut Context<Workspace>) -> A
         .into_any_element()
 }
 
-fn task_row(row: &PlanRow, session: Option<&AgentInfo>, selected: bool, compact: bool, now: u64, cx: &mut Context<Workspace>) -> AnyElement {
+/// L'état d'une tâche, en une pastille : mot, teinte, repère.
+fn task_state(row: &PlanRow, session: Option<&AgentInfo>) -> (String, Option<Tone>, PillLead) {
     let (task, flag) = (&row.task, row.flag);
-    let tone = if row.dropped { None } else { flag.map(ui::flag_tone).or_else(|| ui::stage_tone(task.stage)) };
     let after = |ids: &[TaskId]| ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
-    let state = match (task.stage, flag) {
-        (Stage::Merged, _) if row.dropped => "Fusion annulée".to_owned(),
-        _ if row.dropped => "Abandonnée".to_owned(),
-        (_, Some(Flag::Failed)) => "En échec".to_owned(),
-        (_, Some(Flag::Waiting)) => "T’attend".to_owned(),
-        (Stage::Draft, _) => format!("Proposée · {}", task.lane.format(task.budget)),
-        (Stage::Ready, Some(Flag::Blocked)) => format!("Après {}", after(&task.depends_on)),
+    match (task.stage, flag) {
+        (Stage::Merged, _) if row.dropped => ("Fusion annulée".to_owned(), None, PillLead::Icon(IconName::Undo)),
+        _ if row.dropped => ("Abandonnée".to_owned(), None, PillLead::None),
+        (_, Some(Flag::Failed)) => ("En échec".to_owned(), Some(Tone::Danger), PillLead::Icon(IconName::Alert)),
+        (_, Some(Flag::Waiting)) => ("T’attend".to_owned(), Some(Tone::Attention), PillLead::Dot),
+        (_, Some(Flag::Interrupted)) => ("Interrompue".to_owned(), Some(Tone::Drift), PillLead::Icon(IconName::Pause)),
+        (Stage::Draft, _) => ("Proposée".to_owned(), None, PillLead::None),
+        (Stage::Ready, Some(Flag::Blocked)) => (format!("Après {}", after(&task.depends_on)), None, PillLead::Icon(IconName::Clock)),
         (Stage::Ready, _) => match &row.waits_for {
-            Some((other, _)) => format!("Après {other}, mêmes fichiers"),
-            None if row.held => "Prête · en pause".to_owned(),
-            None => "Prête".to_owned(),
+            Some((other, _)) => (format!("Après {other}"), None, PillLead::Icon(IconName::Clock)),
+            None if row.held => ("En pause".to_owned(), Some(Tone::Attention), PillLead::Icon(IconName::Pause)),
+            None => ("Prête".to_owned(), Some(Tone::Accent), PillLead::Dot),
         },
-        (Stage::Running, _) => match session {
-            Some(s) => format!("Session · {} · {} jetons", ui::elapsed(now.saturating_sub(s.started_at)), zyvro_core::cost::format_tokens(s.tokens)),
-            None => "En cours".to_owned(),
+        (Stage::Running, _) => ("En cours".to_owned(), Some(Tone::Running), PillLead::Dot),
+        (Stage::Verifying, _) => ("Vérifications".to_owned(), Some(Tone::Running), PillLead::Dot),
+        (Stage::Review, _) => match session {
+            Some(s) if s.kind == AgentKind::Reviewer => ("Relecture · Codex".to_owned(), Some(Tone::Review), PillLead::Icon(IconName::Eye)),
+            _ => ("Relecture".to_owned(), Some(Tone::Review), PillLead::Icon(IconName::Eye)),
         },
-        (Stage::Verifying | Stage::Review, _) => match session {
-            Some(s) if s.kind == AgentKind::Reviewer => "Relecture".to_owned(),
-            _ => "Vérifications et relecture".to_owned(),
-        },
-        (Stage::Approved, _) => "Fusion en cours".to_owned(),
-        (Stage::Merged, _) => "Fusionnée".to_owned(),
-    };
-    let report = (!compact).then(|| match (task.stage, &row.waits_for) {
-        (Stage::Draft, _) => {
-            let mut parts = Vec::new();
-            if !task.depends_on.is_empty() {
-                parts.push(format!("après {}", after(&task.depends_on)));
-            }
-            if !task.touches.is_empty() {
-                parts.push(format!("touche {}", task.touches.join(", ")));
-            }
-            (!parts.is_empty()).then(|| parts.join(" · "))
+        (Stage::Approved, _) => ("Fusion en cours".to_owned(), Some(Tone::Review), PillLead::Icon(IconName::Merge)),
+        (Stage::Merged, _) => ("Fusionnée".to_owned(), Some(Tone::Success), PillLead::Icon(IconName::Merge)),
+    }
+}
+
+/// Une tâche d'un plan : identifiant, titre, état ; dessous, ce qui s'y passe en direct.
+fn task_row(row: &PlanRow, rule: bool, session: Option<&AgentInfo>, selected: bool, compact: bool, now: u64, cx: &mut Context<Workspace>) -> Stateful<Div> {
+    let task = &row.task;
+    let (state, tone, lead) = task_state(row, session);
+    let after = |ids: &[TaskId]| ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+    // La ligne vivante : l'agent qui y travaille et ce qu'il fait.
+    let live: Option<AnyElement> = match session {
+        Some(s) if matches!(task.stage, Stage::Running | Stage::Verifying | Stage::Review) => {
+            let (who, mark, color) = if s.kind == AgentKind::Reviewer {
+                ("Relecture Codex", Identity::Gpt, Tone::Review)
+            } else {
+                ("Session Claude", Identity::Claude, Tone::Running)
+            };
+            let doing = s.step().map(|st| st.text.clone()).unwrap_or_else(|| "démarre…".to_owned());
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(u(sp::S4))
+                    .min_w_0()
+                    .child(ui::brand_mark(mark, sp::S8, 13., false))
+                    .child(div().flex_none().child(who))
+                    .child(div().flex_none().text_color(theme::text_disabled()).child("—"))
+                    .child(ui::pulse(SharedString::from(format!("live-{}", task.id)), div().flex_none().size(u(6.)).rounded_full().bg(color.solid())))
+                    .child(div().flex_1().min_w_0().child(live_text(&doing)))
+                    .child(div().flex_none().text_color(theme::text_disabled()).font_features(theme::tabular()).child(ui::elapsed(now.saturating_sub(s.started_at))))
+                    .into_any_element(),
+            )
         }
-        (Stage::Ready, Some((other, path))) => Some(format!("{other} modifie aussi {path} : elle partira après sa fusion, pour éviter un conflit")),
-        // Un agent y travaille : ce qu'il fait en ce moment, lu dans son flux.
-        _ => match session.and_then(|s| s.step()) {
-            Some(step) => Some(format!("{} · {}", step.text, ui::ago(step.at, now))),
-            None => task.activity.clone().or_else(|| task.summary.clone()),
-        },
-    });
+        _ if compact => None,
+        _ => {
+            let text = match (task.stage, &row.waits_for) {
+                (Stage::Draft, _) => {
+                    let mut parts = vec![task.lane.format(task.budget)];
+                    if !task.depends_on.is_empty() {
+                        parts.push(format!("après {}", after(&task.depends_on)));
+                    }
+                    if !task.touches.is_empty() {
+                        parts.push(format!("touche {}", task.touches.join(", ")));
+                    }
+                    Some(parts.join(" · "))
+                }
+                (Stage::Ready, Some((other, path))) => Some(format!("{other} modifie aussi {path} : elle partira après sa fusion, pour éviter un conflit")),
+                (Stage::Merged, _) => None,
+                _ if row.flag == Some(Flag::Failed) => task.summary.clone().or_else(|| task.activity.clone()),
+                _ => task.activity.clone(),
+            };
+            text.map(|t| div().min_w_0().truncate().child(t).into_any_element())
+        }
+    };
     let id = task.id;
-    let running = tone == Some(Tone::Running) && session.is_some();
-    let lead = if running { ui::running_dot(SharedString::from(format!("task-dot-{id}")), true).into_any_element() } else { ui::dot(tone, true).into_any_element() };
+    let merged = task.stage == Stage::Merged;
     div()
         .id(SharedString::from(format!("task-{id}")))
         .flex()
-        .items_start()
-        .gap(u(sp::S4))
-        .px(u(sp::S4))
-        .py(u(sp::S3))
-        .rounded(u(radius::MD))
-        .border_1()
+        .flex_col()
+        .px(u(sp::S7))
+        .py(u(sp::S4))
         .cursor_pointer()
-        // La sélection se lit comme dans l'avancement : fond et anneau.
-        .when(selected, |r| r.bg(theme::bg_selected()).border_color(theme::focus_ring()))
-        .when(!selected, |r| r.border_color(theme::transparent()).hover(|s| s.bg(theme::bg_hover())))
+        .when(rule, |r| r.border_t_1().border_color(theme::hairline()))
+        .when(selected, |r| r.bg(theme::bg_selected()))
+        .when(!selected, |r| r.hover(|s| s.bg(theme::bg_hover())))
         .active(|s| s.bg(theme::bg_active()))
+        .tooltip(ui::tooltip("Ouvrir la revue de la tâche"))
         .on_click(cx.listener(move |this, _, w, cx| this.go_review(id, w, cx)))
-        .child(div().flex().flex_none().items_center().h(u(text::CONTROL * leading::NORMAL)).child(lead))
         .child(
             div()
                 .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(u(sp::S1))
+                .items_center()
+                .gap(u(sp::S4))
+                .child(div().flex_none().w(u(TASK_ID_COL - sp::S4)).font_family(theme::font_mono()).text_size(u(text::XS)).font_weight(FontWeight::MEDIUM).text_color(theme::text_tertiary()).child(id.to_string()))
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(u(sp::S4))
-                        .line_height(relative(leading::NORMAL))
-                        .child(div().flex_1().min_w_0().truncate().text_size(u(text::CONTROL)).child(task.title.clone()))
-                        .child(mono(id.to_string()).text_size(u(text::XXS)))
-                        .child(div().flex_none().text_size(u(text::XS)).text_color(theme::text_tertiary()).font_features(theme::tabular()).child(state)),
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(u(text::CONTROL))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if merged { theme::text_secondary() } else { theme::text_primary() })
+                        .child(task.title.clone()),
                 )
-                .when_some(report.flatten(), |c, report| c.child(div().truncate().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(report))),
+                .child(ui::state_pill(state, tone, lead)),
         )
-        .into_any_element()
+        .when_some(live, |r, live| r.child(div().pl(u(TASK_ID_COL)).mt(u(sp::S3)).text_size(u(text::XS)).text_color(theme::text_tertiary()).child(live)))
 }

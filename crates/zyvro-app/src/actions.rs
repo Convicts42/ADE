@@ -33,6 +33,8 @@ actions!(
         Project6,
         Project7,
         Project8,
+        // Le fil d'intention : chercher (Ctrl+F).
+        FindInThread,
     ]
 );
 
@@ -79,6 +81,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Close, Some("ReviewNote > Input")),
         KeyBinding::new("escape", Close, Some("ChecksForm > Input")),
         KeyBinding::new("escape", Close, Some("KnowledgeView > Input")),
+        // Le fil : Ctrl+F cherche (depuis le champ, le fil intercepte la recherche du champ).
+        KeyBinding::new("ctrl-f", FindInThread, None),
+        KeyBinding::new("escape", Close, Some("ThreadFind > Input")),
     ]);
 }
 
