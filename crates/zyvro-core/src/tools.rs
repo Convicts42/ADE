@@ -23,7 +23,7 @@ use crate::policy::allowable_prefix;
 use crate::review::{AgentReview, Finding, Verdict};
 use crate::state::ProjectState;
 
-use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Lane, Message, Role, Stage, Task};
+use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Lane, Message, Role, Stage, Task, clean_name};
 
 pub const INTENT_SUBMIT: &str = "zyvro_intent_submit";
 pub const INTENTS_LIST: &str = "zyvro_intents_list";
@@ -78,12 +78,19 @@ pub struct IntentsList {
     pub status: Option<IntentStatus>,
 }
 
-/// Changer le statut d'une intention (close, abandonnée, rouverte).
+/// Changer le statut d'une intention (close, abandonnée, rouverte), son
+/// titre, ou les deux.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct IntentUpdate {
     /// L'intention (« I-3 »).
     pub intent: String,
-    pub status: IntentStatus,
+    /// Le nouveau statut ; absent, il ne change pas.
+    #[serde(default)]
+    pub status: Option<IntentStatus>,
+    /// Le nouveau titre : 3 à 6 mots, 60 caractères au plus, sans point final ;
+    /// absent, il ne change pas. Le manager ne remplace pas un titre donné par l'humain.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 /// Écrire dans le fil d'une intention.
@@ -92,6 +99,11 @@ pub struct IntentMessageInput {
     /// L'intention (« I-3 »).
     pub intent: String,
     pub text: String,
+    /// Facultatif : un titre court pour l'intention (3 à 6 mots, sans point
+    /// final). Appliqué si elle n'en a pas encore, ou si c'est le manager qui
+    /// l'avait nommée ; un titre donné par l'humain reste.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 /// Changer les réglages du projet ; les champs absents ne changent pas.
@@ -480,7 +492,7 @@ pub fn catalog() -> Vec<ToolSpec> {
         ToolSpec {
             name: INTENT_SUBMIT,
             title: "Donner une intention",
-            description: "Enregistre une intention (un objectif en langage courant). L’agent chef la découpera en tâches.",
+            description: "Enregistre une intention (un objectif en langage courant). Le manager la découpera en tâches.",
             read_only: false,
             schema: schema::<IntentSubmit>,
         },
@@ -493,15 +505,15 @@ pub fn catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: INTENT_UPDATE,
-            title: "Changer le statut d’une intention",
-            description: "Clôt, abandonne ou rouvre une intention.",
+            title: "Changer le statut ou le titre d’une intention",
+            description: "Clôt, abandonne ou rouvre une intention (status), ou lui donne un titre court (title : 3 à 6 mots, 60 caractères au plus, sans point final) ; l’un, l’autre ou les deux. Le titre est réservé à l’humain et au manager, et le manager ne remplace jamais un titre donné par l’humain.",
             read_only: false,
             schema: schema::<IntentUpdate>,
         },
         ToolSpec {
             name: INTENT_MESSAGE,
             title: "Écrire dans le fil d’une intention",
-            description: "Ajoute un message au fil d’une intention. Un message de l’humain est remis au manager, qui répond dans le fil et peut ajuster le plan.",
+            description: "Ajoute un message au fil d’une intention. Un message de l’humain est remis au manager, qui répond dans le fil et peut ajuster le plan. title, facultatif, donne à l’intention un titre court s’il n’en a pas encore (ou si c’est le manager qui l’avait nommée).",
             read_only: false,
             schema: schema::<IntentMessageInput>,
         },
@@ -755,6 +767,8 @@ fn intent_submit(state: &ProjectState, actor: &Actor, input: IntentSubmit, now: 
         messages: vec![first],
         manager_read: 0,
         finished_at: None,
+        name: None,
+        named_by: None,
     };
     Ok(Outcome {
         events: vec![EventKind::IntentSubmitted { intent }],
@@ -767,7 +781,7 @@ fn intents_list(state: &ProjectState, input: IntentsList) -> Outcome {
         .intents
         .values()
         .filter(|i| input.status.is_none_or(|s| s == i.status))
-        .map(|i| json!({ "id": i.id, "text": i.text, "status": i.status, "tasks": i.tasks, "messages": i.messages.len() }))
+        .map(|i| json!({ "id": i.id, "title": i.title(), "text": i.text, "status": i.status, "tasks": i.tasks, "messages": i.messages.len() }))
         .collect();
     Outcome::read(json!({ "intents": rows }))
 }
@@ -778,11 +792,32 @@ fn intent_update(state: &ProjectState, actor: &Actor, input: IntentUpdate) -> Re
     }
     let id: IntentId = parse_id(&input.intent)?;
     let intent = state.intents.get(&id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
-    require(intent.status != input.status, format!("{id} a déjà ce statut"))?;
-    Ok(Outcome {
-        events: vec![EventKind::IntentStatusChanged { intent: id, status: input.status }],
-        output: json!({ "intent": id, "status": input.status }),
-    })
+    require(input.status.is_some() || input.title.is_some(), "donne un statut (status), un titre (title), ou les deux")?;
+    let mut events = Vec::new();
+    let mut title = intent.title();
+    if let Some(raw) = &input.title {
+        if !matches!(actor, Actor::Human | Actor::Manager) {
+            return Err(ToolError::Forbidden("seuls l’humain et le manager nomment une intention".into()));
+        }
+        if !intent.may_rename(actor) {
+            return Err(ToolError::Forbidden(format!("l’humain a nommé {id} « {title} » : ce titre reste")));
+        }
+        let name = clean_name(raw).ok_or_else(|| ToolError::Invalid("le titre est vide".into()))?;
+        if intent.name.as_deref() != Some(name.as_str()) || intent.named_by.as_ref() != Some(actor) {
+            title = name.clone();
+            events.push(EventKind::IntentRenamed { intent: id, name });
+        }
+    }
+    let mut status = intent.status;
+    if let Some(new) = input.status.filter(|s| *s != intent.status) {
+        status = new;
+        events.push(EventKind::IntentStatusChanged { intent: id, status });
+    }
+    if events.is_empty() {
+        let what = if input.title.is_some() { "ce titre" } else { "ce statut" };
+        return Err(ToolError::Invalid(format!("{id} a déjà {what}")));
+    }
+    Ok(Outcome { events, output: json!({ "intent": id, "status": status, "title": title }) })
 }
 
 fn intent_message(state: &ProjectState, actor: &Actor, input: IntentMessageInput, now: u64) -> Result<Outcome, ToolError> {
@@ -795,10 +830,15 @@ fn intent_message(state: &ProjectState, actor: &Actor, input: IntentMessageInput
     let text = input.text.trim().to_owned();
     require(!text.is_empty(), "le message est vide")?;
     let message = Message { from: actor.clone(), text, at: now };
-    Ok(Outcome {
-        events: vec![EventKind::IntentMessage { intent: id, message }],
-        output: json!({ "intent": id, "messages": intent.messages.len() + 1 }),
-    })
+    let mut events = vec![EventKind::IntentMessage { intent: id, message }];
+    // Le titre accompagne la réponse : il ne la fait jamais refuser. Un nom
+    // donné par l'humain n'est pas remplacé par celui du manager.
+    let name = input.title.as_deref().and_then(clean_name).filter(|n| intent.may_rename(actor) && (intent.name.as_deref() != Some(n) || intent.named_by.as_ref() != Some(actor)));
+    let title = name.clone().unwrap_or_else(|| intent.title());
+    if let Some(name) = name {
+        events.push(EventKind::IntentRenamed { intent: id, name });
+    }
+    Ok(Outcome { events, output: json!({ "intent": id, "messages": intent.messages.len() + 1, "title": title }) })
 }
 
 fn policy_set(state: &ProjectState, actor: &Actor, input: PolicySet) -> Result<Outcome, ToolError> {
@@ -1568,6 +1608,77 @@ mod tests {
     }
 
     #[test]
+    fn the_manager_names_an_intent_but_never_over_the_human() {
+        let mut s = ProjectState::default();
+        run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "les recentes modifications on casser le menu de hollowfield" })).unwrap();
+        assert_eq!(s.intents[&IntentId(1)].title(), "Les recentes modifications on casser le menu de hollowfield");
+        // Sa première réponse donne un titre à l'intention sans nom.
+        let out = run(&mut s, Actor::Manager, INTENT_MESSAGE, json!({ "intent": "I-1", "text": "Je regarde.", "title": "Corriger le menu Hollowfield." })).unwrap();
+        assert_eq!(out["title"], "Corriger le menu Hollowfield");
+        let i = &s.intents[&IntentId(1)];
+        assert_eq!((i.title(), i.named_by.clone(), i.messages.len()), ("Corriger le menu Hollowfield".to_owned(), Some(Actor::Manager), 2));
+        // Il peut se corriger tant que l'humain n'a rien dit.
+        run(&mut s, Actor::Manager, INTENT_UPDATE, json!({ "intent": "I-1", "title": "Réparer le menu Hollowfield" })).unwrap();
+        assert_eq!(s.intents[&IntentId(1)].title(), "Réparer le menu Hollowfield");
+        // L'humain renomme, titre seul : le statut ne change pas.
+        let out = run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "title": "  Menu   Hollowfield " })).unwrap();
+        assert_eq!((out["title"].as_str(), out["status"].as_str()), (Some("Menu Hollowfield"), Some("open")));
+        assert_eq!(s.intents[&IntentId(1)].status, IntentStatus::Open);
+        // Le manager ne l'écrase plus : refusé par l'outil, ignoré dans sa réponse.
+        let over = run(&mut s, Actor::Manager, INTENT_UPDATE, json!({ "intent": "I-1", "title": "Autre chose" }));
+        assert!(matches!(over, Err(ToolError::Forbidden(_))), "{over:?}");
+        run(&mut s, Actor::Manager, INTENT_MESSAGE, json!({ "intent": "I-1", "text": "C’est corrigé.", "title": "Autre chose" })).unwrap();
+        let i = &s.intents[&IntentId(1)];
+        assert_eq!((i.title(), i.messages.len()), ("Menu Hollowfield".to_owned(), 3));
+        // Ni les sessions ni Zyvro ne nomment ; un titre vide est refusé.
+        let session = run(&mut s, Actor::Agent("t-1".into()), INTENT_UPDATE, json!({ "intent": "I-1", "title": "x y z" }));
+        assert!(matches!(session, Err(ToolError::Forbidden(_))));
+        let system = run(&mut s, Actor::System, INTENT_UPDATE, json!({ "intent": "I-1", "title": "x y z" }));
+        assert!(matches!(system, Err(ToolError::Forbidden(_))));
+        assert!(matches!(run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "title": " « » " })), Err(ToolError::Invalid(_))));
+        assert!(matches!(run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1" })), Err(ToolError::Invalid(_))));
+        assert!(run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "title": "Menu Hollowfield" })).is_err(), "rien ne change");
+        // Titre et statut ensemble.
+        run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "title": "Menu pause", "status": "dropped" })).unwrap();
+        let i = &s.intents[&IntentId(1)];
+        assert_eq!((i.title(), i.status), ("Menu pause".to_owned(), IntentStatus::Dropped));
+        // La liste des intentions donne le titre.
+        assert_eq!(run(&mut s, Actor::Manager, INTENTS_LIST, json!({})).unwrap()["intents"][0]["title"], "Menu pause");
+    }
+
+    #[test]
+    fn a_rename_survives_the_journal() {
+        let mut s = ProjectState::default();
+        run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "Tests des pluriels" })).unwrap();
+        run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "title": "Tests des règles de pluriel" })).unwrap();
+        let line = serde_json::to_string(&Event {
+            seq: 3,
+            at: 3,
+            actor: Actor::Human,
+            tool: Some(INTENT_UPDATE.into()),
+            kind: EventKind::IntentRenamed { intent: IntentId(1), name: "Tests des règles de pluriel".into() },
+        })
+        .unwrap();
+        assert!(line.contains(r#""type":"intent_renamed","intent":"I-1","name":"Tests des règles de pluriel""#), "{line}");
+        // Rejoué, avec et sans renommage.
+        let submitted = r#"{"seq":1,"at":1,"actor":"human","tool":"zyvro_intent_submit","type":"intent_submitted","intent":{"id":"I-1","text":"Tests des pluriels","author":"human","status":"open","created_at":1}}"#;
+        let replay = |lines: &[&str]| {
+            let mut state = ProjectState::default();
+            for l in lines {
+                state.apply(&serde_json::from_str::<Event>(l).unwrap());
+            }
+            state
+        };
+        let old = replay(&[submitted]);
+        let i = &old.intents[&IntentId(1)];
+        assert_eq!((i.name.as_deref(), i.named_by.as_ref(), i.title()), (None, None, "Tests des pluriels".to_owned()));
+        let renamed = replay(&[submitted, &line]);
+        let i = &renamed.intents[&IntentId(1)];
+        assert_eq!((i.title(), i.named_by.clone()), ("Tests des règles de pluriel".to_owned(), Some(Actor::Human)));
+        assert_eq!(i.name, s.intents[&IntentId(1)].name, "comme l’outil l’a appliqué");
+    }
+
+    #[test]
     fn a_journal_from_before_the_thread_does_not_wake_the_manager() {
         // Comme le journal de kage : une intention, puis un plan engagé directement.
         let mut s = ProjectState::default();
@@ -1582,6 +1693,8 @@ mod tests {
             messages: Vec::new(),
             manager_read: 0,
             finished_at: None,
+            name: None,
+            named_by: None,
         };
         s.apply(&legacy(1, EventKind::IntentSubmitted { intent }));
         assert!(s.intents[&IntentId(1)].awaits_manager(), "une intention ouverte attend toujours le manager");

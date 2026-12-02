@@ -94,7 +94,8 @@ impl EventLog {
             let Ok(event) = serde_json::from_str::<Event>(&line) else { continue };
             let ours = match &event.kind {
                 EventKind::IntentSubmitted { intent } => intent.id == id,
-                EventKind::IntentStatusChanged { intent, .. } | EventKind::IntentMessage { intent, .. } | EventKind::IntentRead { intent, .. } => *intent == id,
+                EventKind::IntentStatusChanged { intent, .. } | EventKind::IntentMessage { intent, .. } | EventKind::IntentRead { intent, .. }
+                | EventKind::IntentRenamed { intent, .. } => *intent == id,
                 EventKind::PlanCommitted { intent, tasks: planned, .. } => {
                     let ours = *intent == id;
                     if ours {

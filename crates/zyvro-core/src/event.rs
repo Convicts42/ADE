@@ -46,6 +46,8 @@ pub enum EventKind {
     IntentMessage { intent: IntentId, message: Message },
     /// Le manager a reçu le fil jusqu'à ce message (exclu).
     IntentRead { intent: IntentId, upto: usize },
+    /// L'intention reçoit un nom court ; l'acteur de l'événement l'a nommée.
+    IntentRenamed { intent: IntentId, name: String },
     /// Les réglages du projet, réécrits en entier.
     PolicyChanged { policy: Policy },
     /// Ce que Zyvro a fait seul et que l'humain doit pouvoir retrouver.
@@ -137,6 +139,7 @@ impl EventKind {
                 format!("{} dans {intent} : {text}", message.from.label())
             }
             EventKind::IntentRead { intent, upto } => format!("Le manager lit {intent} ({upto} messages)"),
+            EventKind::IntentRenamed { intent, name } => format!("{intent} s’appelle « {name} »"),
             EventKind::PolicyChanged { policy } => format!(
                 "Réglages : fusion {}, pause à {} %, {} commandes autorisées",
                 if policy.auto_merge { "automatique" } else { "approuvée par l’humain" },
