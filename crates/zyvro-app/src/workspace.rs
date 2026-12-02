@@ -1216,8 +1216,13 @@ impl Workspace {
             View::Screen(Destination::Atelier) => None,
             _ => return,
         };
+        // Dans un fil, les touches vont à la décision que montre la carte « Ton tour ».
+        let shown = scope.and_then(|id| self.turn_decision(id));
         let hit = self.engine.read(|s| {
-            let d = s.open_decisions().find(|d| s.intent_of(d) == scope)?;
+            let d = match shown {
+                Some(d) => s.decisions.get(&d)?,
+                None => s.open_decisions().find(|d| s.intent_of(d) == scope)?,
+            };
             // « O » ouvre la revue d'une décision de revue ou de fusion.
             if key == "o" && matches!(d.kind, DecisionKind::Review | DecisionKind::Merge) {
                 return d.task.map(|t| (d.id, "open".to_owned(), Some(t)));
@@ -1297,6 +1302,14 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &act::NextIntent, w, cx| this.run(Action::NextIntent, w, cx)))
             .on_action(cx.listener(|this, _: &act::RenameIntent, w, cx| this.run(Action::RenameIntent, w, cx)))
             .on_action(cx.listener(|this, _: &act::CopyProjectPath, w, cx| this.run(Action::CopyProjectPath, w, cx)))
+            .on_action(cx.listener(|this, _: &act::FindInThread, w, cx| {
+                // Ctrl+F cherche là où l'on est : dans le fil, ou dans la Mémoire.
+                if this.view == View::Screen(Destination::Knowledge) {
+                    this.focus_search(w, cx);
+                } else {
+                    this.open_find(w, cx);
+                }
+            }))
             .on_modifiers_changed(cx.listener(Self::on_modifiers))
             .on_key_down(cx.listener(Self::on_key_down))
             // Les bords des panneaux suivent le pointeur tant qu'on les tire.

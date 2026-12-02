@@ -65,6 +65,23 @@ fn window_glyph_svg(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Les marques des fournisseurs (maquette Atelier) : l'éclat de Claude, l'hexagone de Codex.
+pub const MARK_CLAUDE: &str = "mark/claude.svg";
+pub const MARK_CODEX: &str = "mark/codex.svg";
+/// Les pictos du champ du fil : mentionner une tâche, joindre un fichier.
+pub const GLYPH_AT: &str = "mark/at.svg";
+pub const GLYPH_CLIP: &str = "mark/clip.svg";
+
+fn mark_svg(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "at.svg" => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="2.6"/><path d="M10.6 8v1.1a1.9 1.9 0 0 0 3.8 0V8A6.4 6.4 0 1 0 11 13.4"/></svg>"##,
+        "clip.svg" => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="1.4" stroke-linecap="round"><path d="m13 7.6-5.1 5.1a3 3 0 0 1-4.3-4.3l5.4-5.4a2 2 0 0 1 2.9 2.9L6.6 11.2a1 1 0 0 1-1.4-1.4l4.6-4.6"/></svg>"##,
+        "claude.svg" => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="1.7" stroke-linecap="round"><path d="M8 2.2v3.3M8 10.5v3.3M2.2 8h3.3M10.5 8h3.3M3.9 3.9l2.3 2.3M9.8 9.8l2.3 2.3M12.1 3.9 9.8 6.2M6.2 9.8l-2.3 2.3"/></svg>"##,
+        "codex.svg" => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 13.4 4.9v6.2L8 14.2 2.6 11.1V4.9Z" stroke-width="1.5"/><path d="m6 6.4 2 1.6-2 1.6M8.8 10h1.6" stroke-width="1.4"/></svg>"##,
+        _ => return None,
+    })
+}
+
 pub const LOGO_PATH: &str = "logo.svg";
 
 /// Les marques des fournisseurs, dans leur tuile (maquette Atelier) : l'étoile
@@ -91,6 +108,9 @@ impl AssetSource for Assets {
         }
         if let Some(rest) = path.strip_prefix("brand/") {
             return Ok(brand_svg(rest).map(|svg| Cow::Borrowed(svg.as_bytes())));
+        }
+        if let Some(rest) = path.strip_prefix("mark/") {
+            return Ok(mark_svg(rest).map(|svg| Cow::Borrowed(svg.as_bytes())));
         }
         if let Some(rest) = path.strip_prefix("win/") {
             return Ok(window_glyph_svg(rest).map(|svg| Cow::Borrowed(svg.as_bytes())));

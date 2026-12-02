@@ -424,3 +424,40 @@ impl Tone {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Fil d'intention (chantier B)
+// ---------------------------------------------------------------------------
+
+/// Les initiales de l'humain : un médaillon brun chaud, des lettres pêche.
+pub fn avatar_human_bg() -> Rgba { rgb(0x3B2E25) }
+pub fn avatar_human_fg() -> Rgba { rgb(0xF0C9A8) }
+
+/// Le code en ligne dans un message : pêche sur un lavis cuivre très léger.
+pub fn code_inline_fg() -> Rgba { rgb(0xEDB892) }
+pub fn code_inline_bg() -> Rgba { rgba(0xDA7F4A1A) }
+
+/// Coloration des blocs de code : mots-clés cuivrés, types en paille, chaînes en sauge.
+pub fn syntax_keyword() -> Rgba { rgb(0xE39A6B) }
+pub fn syntax_type() -> Rgba { rgb(0xD8C38E) }
+pub fn syntax_string() -> Rgba { rgb(0xACD09B) }
+
+/// Le filet presque invisible entre deux lignes d'une carte.
+pub fn hairline() -> Rgba { rgba(0xFFF0DC0B) }
+
+/// Le liseré safran en haut de la carte « Ton tour » : il s'éteint vers la droite.
+pub fn turn_rule() -> gpui_kit::Background {
+    linear_gradient(90., linear_color_stop(Hsla::from(Tone::Attention.solid()), 0.), linear_color_stop(Hsla::from(rgba(0xE9BC5B00)), 0.7))
+}
+
+/// L'anneau discret de la carte « Ton tour ».
+pub fn turn_ring() -> Rgba { rgba(0xE9BC5B38) }
+
+/// Le bas de la zone qui défile se fond dans le plan de travail.
+pub fn fade_to_app() -> gpui_kit::Background {
+    linear_gradient(180., linear_color_stop(Hsla::from(rgba(0x1D1A1700)), 0.), linear_color_stop(Hsla::from(bg_app()), 1.))
+}
+
+/// Recherche dans le fil : les occurrences, et celle où l'on est.
+pub fn find_match() -> Rgba { rgba(0xE9BC5B38) }
+pub fn find_current() -> Rgba { rgba(0xE9BC5B8C) }

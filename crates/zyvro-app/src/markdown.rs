@@ -9,10 +9,12 @@
 //! document à refondre) ; une ligne vide sépare les paragraphes.
 
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Div, FontStyle, FontWeight, HighlightStyle, InteractiveText, SharedString, StyledText, div};
+use gpui_kit::{AnyElement, Div, FontStyle, FontWeight, HighlightStyle, InteractiveText, SharedString, StyledText, UnderlineStyle, div, px, relative, svg};
 
+use crate::assets::{Shape, shape_path};
 use crate::theme::{self, sp, text, u};
 use crate::ui;
 
@@ -389,67 +391,336 @@ pub fn estimated_lines(src: &str, width: usize) -> usize {
 // Rendu
 // ---------------------------------------------------------------------------
 
+/// Ce que le rendu sait de son contexte : la recherche en cours, le projet.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// Le texte cherché (Ctrl+F) ; vide ou absent : pas de recherche.
+    pub query: Option<String>,
+    /// L'occurrence courante dans ce message (son rang), surlignée plus fort.
+    pub current: Option<usize>,
+    /// La racine du projet : les chemins qui y existent s'ouvrent d'un clic.
+    pub root: Option<PathBuf>,
+}
+
+impl Options {
+    fn query(&self) -> Option<&str> {
+        self.query.as_deref().filter(|q| !q.trim().is_empty())
+    }
+}
+
 /// Le message rendu, prêt à poser dans un conteneur qui fixe la taille et la couleur du texte.
 /// `id` : unique dans le fil (les liens en ont besoin pour être cliquables).
 pub fn render(id: impl Into<SharedString>, src: &str) -> Div {
-    render_blocks(id, &parse(src))
+    render_with(id, &parse(src), &Options::default())
 }
 
 /// Des blocs déjà découpés (pour n'en montrer qu'une partie).
 pub fn render_blocks(id: impl Into<SharedString>, blocks: &[Block]) -> Div {
+    render_with(id, blocks, &Options::default())
+}
+
+/// Des blocs, avec la recherche surlignée et les chemins du projet cliquables.
+pub fn render_with(id: impl Into<SharedString>, blocks: &[Block], opts: &Options) -> Div {
     let id: SharedString = id.into();
     let mut prev: Option<&Block> = None;
-    div().flex().flex_col().min_w_0().children(blocks.iter().enumerate().map(|(n, block)| {
+    // Le rang de la prochaine occurrence trouvée, d'un bloc à l'autre.
+    let mut seen = 0usize;
+    let mut out: Vec<AnyElement> = Vec::with_capacity(blocks.len());
+    for (n, block) in blocks.iter().enumerate() {
         let el_id = SharedString::from(format!("{id}-{n}"));
         let el = match block {
-            Block::Paragraph(t) => div().child(inline(el_id, t)),
+            Block::Paragraph(t) => div().child(inline(el_id, t, opts, &mut seen)),
             Block::Heading(level, t) => div()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text_primary())
                 .when(*level <= 2, |d| d.text_size(u(text::MD)))
-                .child(inline(el_id, t)),
+                .child(inline(el_id, t, opts, &mut seen)),
             Block::Item { marker, depth, text: t } => div()
                 .flex()
-                .gap(u(sp::S3))
+                .items_start()
                 .pl(u(*depth as f32 * sp::S7))
-                .child(
-                    div()
-                        .flex_none()
-                        .min_w(u(MARKER_WIDTH))
-                        .text_color(theme::text_tertiary())
-                        .font_features(theme::tabular())
-                        .child(marker.clone().unwrap_or_else(|| "•".to_owned())),
-                )
-                .child(div().flex_1().min_w_0().child(inline(el_id, t))),
-            Block::Code { text: code, .. } => ui::code_block(code.clone()),
-            Block::Quote(t) => div().pl(u(sp::S5)).border_l_2().border_color(theme::border_strong()).text_color(theme::text_secondary()).child(inline(el_id, t)),
-            Block::Rule => div().py(u(sp::S2)).child(ui::hdivider()),
+                .child(marker_el(marker.as_deref()))
+                .child(div().flex_1().min_w_0().child(inline(el_id, t, opts, &mut seen))),
+            Block::Code { lang, text: code } => code_view(el_id, lang.as_deref(), code, opts, &mut seen),
+            Block::Quote(t) => div()
+                .pl(u(sp::S5))
+                .border_l_2()
+                .border_color(theme::border_strong())
+                .text_color(theme::text_secondary())
+                .child(inline(el_id, t, opts, &mut seen)),
+            Block::Rule => div().py(u(sp::S2)).child(div().h(u(1.)).w_full().bg(theme::hairline())),
         };
         // Les éléments d'une même liste se serrent ; les autres blocs respirent.
         let gap = match (prev, block) {
             (None, _) => 0.,
-            (Some(Block::Item { .. }), Block::Item { .. }) => sp::S2,
+            (Some(Block::Item { .. }), Block::Item { .. }) => LIST_GAP,
             _ => sp::S5,
         };
         prev = Some(block);
-        el.mt(u(gap))
-    }))
+        out.push(el.mt(u(gap)).into_any_element());
+    }
+    div().flex().flex_col().min_w_0().children(out)
 }
 
-/// Largeur de la colonne des puces et des numéros (« 10. » y tient).
-const MARKER_WIDTH: f32 = sp::S7 + sp::S2;
+/// Combien de fois `query` apparaît dans le message, tel qu'il s'affiche.
+pub fn count_matches(src: &str, query: &str) -> usize {
+    if query.trim().is_empty() {
+        return 0;
+    }
+    parse(src)
+        .iter()
+        .map(|block| match block {
+            Block::Paragraph(t) | Block::Heading(_, t) | Block::Quote(t) | Block::Item { text: t, .. } => find_all(&pad_code(t).text, query).len(),
+            Block::Code { text, .. } => find_all(text, query).len(),
+            Block::Rule => 0,
+        })
+        .sum()
+}
+
+/// Les occurrences de `query` dans `hay`, sans tenir compte de la casse (plages en octets).
+pub fn find_all(hay: &str, query: &str) -> Vec<Range<usize>> {
+    let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < hay.len() {
+        let mut want = needle.iter();
+        let mut end = None;
+        let mut pending: Option<char> = want.next().copied();
+        for (k, ch) in hay[i..].char_indices() {
+            let mut ok = true;
+            for low in ch.to_lowercase() {
+                match pending {
+                    Some(p) if p == low => pending = want.next().copied(),
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                break;
+            }
+            if pending.is_none() {
+                end = Some(i + k + ch.len_utf8());
+                break;
+            }
+        }
+        match end {
+            Some(e) => {
+                out.push(i..e);
+                i = e;
+            }
+            None => i += hay[i..].chars().next().map_or(1, char::len_utf8),
+        }
+    }
+    out
+}
+
+/// L'écart entre deux éléments d'une liste.
+const LIST_GAP: f32 = 3.;
+/// La colonne des puces et des numéros (« 10. » y tient).
+const MARKER_WIDTH: f32 = sp::S7 + sp::S1;
+/// Le losange cuivre d'une puce.
+const BULLET: f32 = 6.;
+
+/// La puce (un losange cuivre) ou le numéro d'un élément de liste. Une espace
+/// sans chasse donne au repère la hauteur d'une ligne : il s'y centre.
+fn marker_el(marker: Option<&str>) -> Div {
+    let base = div().flex().flex_none().items_center().min_w(u(MARKER_WIDTH));
+    match marker {
+        None => base
+            .child(div().pl(u(sp::S1)).child(svg().path(shape_path(Shape::Diamond)).size(u(BULLET)).flex_none().text_color(theme::action_primary())))
+            .child("\u{200B}"),
+        Some(m) => base.text_color(theme::text_tertiary()).font_features(theme::tabular()).child(m.to_owned()),
+    }
+}
+
+/// Un bloc de code : un puits mono, la langue en coin, « Copier » au survol.
+fn code_view(id: SharedString, lang: Option<&str>, code: &str, opts: &Options, seen: &mut usize) -> Div {
+    let group = SharedString::from(format!("code-{id}"));
+    let base = syntax(code, lang);
+    let marks = match_marks(code, opts, seen);
+    let runs = merge_runs(code.len(), &base, &marks);
+    let styled = StyledText::new(code.to_owned()).with_highlights(runs);
+    div()
+        .relative()
+        .group(group.clone())
+        .min_w_0()
+        .bg(theme::bg_inset())
+        .rounded(u(theme::radius::LG))
+        .pl(u(CODE_PAD_X))
+        .pr(u(sp::S12))
+        .py(u(sp::S4))
+        .font_family(theme::font_mono())
+        .text_size(u(text::SM))
+        .line_height(relative(theme::leading::RELAXED))
+        .text_color(theme::text_secondary())
+        .child(styled)
+        .child(
+            div()
+                .absolute()
+                .top(u(sp::S3))
+                .right(u(sp::S4))
+                .flex()
+                .items_center()
+                .font_family(theme::FONT_SANS)
+                .when_some(lang.filter(|l| !l.is_empty()), |d, l| {
+                    d.child(
+                        div()
+                            .h(u(22.))
+                            .flex()
+                            .items_center()
+                            .px(u(sp::S2))
+                            .text_size(u(text::XS))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme::text_disabled())
+                            .group_hover(group.clone(), |s| s.invisible())
+                            .child(l.to_owned()),
+                    )
+                })
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .map(|d| if ui::just_copied(&id) { d } else { d.invisible() })
+                        .group_hover(group.clone(), |s| s.visible())
+                        .child(ui::copy_button(id.clone(), code.to_owned()).bg(theme::bg_raised())),
+                ),
+        )
+}
+
+/// Le retrait horizontal d'un bloc de code (maquette : 14 px).
+const CODE_PAD_X: f32 = 14.;
+
+/// Les occurrences de la recherche dans un texte affiché, et leur surlignage ;
+/// `seen` avance du nombre trouvé (le rang de la courante est dans `opts`).
+fn match_marks(shown: &str, opts: &Options, seen: &mut usize) -> Vec<(Range<usize>, HighlightStyle)> {
+    let Some(q) = opts.query() else { return Vec::new() };
+    find_all(shown, q)
+        .into_iter()
+        .map(|r| {
+            let current = opts.current == Some(*seen);
+            *seen += 1;
+            let bg = if current { theme::find_current() } else { theme::find_match() };
+            (r, HighlightStyle { background_color: Some(ui::hsla(bg)), color: current.then(|| ui::hsla(theme::text_primary())), ..Default::default() })
+        })
+        .collect()
+}
+
+/// Superpose des surlignages (recherche) à des styles de base, en plages
+/// disjointes et triées comme GPUI les veut : le surlignage l'emporte.
+fn merge_runs(len: usize, base: &[(Range<usize>, HighlightStyle)], over: &[(Range<usize>, HighlightStyle)]) -> Vec<(Range<usize>, HighlightStyle)> {
+    if over.is_empty() {
+        return base.to_vec();
+    }
+    let mut cuts: Vec<usize> = base.iter().chain(over).flat_map(|(r, _)| [r.start, r.end]).filter(|&c| c <= len).collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    let at = |list: &[(Range<usize>, HighlightStyle)], a: usize| list.iter().find(|(r, _)| r.start <= a && a < r.end).map(|(_, s)| *s);
+    let mut out: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let style = match (at(base, a), at(over, a)) {
+            (None, None) => continue,
+            (Some(s), None) | (None, Some(s)) => s,
+            (Some(s), Some(o)) => s.highlight(o),
+        };
+        match out.last_mut() {
+            Some((r, s)) if r.end == a && *s == style => r.end = b,
+            _ => out.push((a..b, style)),
+        }
+    }
+    out
+}
+
+/// Des mots-clés courants (Rust, TypeScript, Python) : assez pour que le code se lise.
+const KEYWORDS: &[&str] = &[
+    "pub", "struct", "enum", "fn", "let", "mut", "impl", "use", "mod", "for", "in", "if", "else", "match", "return", "self", "Self", "where", "trait",
+    "const", "static", "async", "await", "move", "loop", "while", "break", "continue", "as", "ref", "type", "crate", "super", "dyn", "unsafe", "true",
+    "false", "def", "class", "import", "from", "function", "var", "export", "new", "null", "None", "interface",
+];
+/// Des types primitifs, colorés comme des types.
+const PRIMITIVES: &[&str] = &["usize", "isize", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "bool", "str", "char", "int", "float", "string", "number"];
+
+/// Une coloration modeste, sans grammaire : mots-clés, types, chaînes,
+/// commentaires, ponctuation. Les sorties de terminal restent sobres.
+fn syntax(code: &str, lang: Option<&str>) -> Vec<(Range<usize>, HighlightStyle)> {
+    let plain = matches!(lang.map(str::to_lowercase).as_deref(), Some("text" | "txt" | "console" | "sh" | "bash" | "shell" | "diff" | "md" | "markdown" | "log"));
+    let hash_comments = matches!(lang.map(str::to_lowercase).as_deref(), Some("py" | "python" | "sh" | "bash" | "shell" | "toml" | "yaml" | "yml"));
+    let color = |c: gpui_kit::Rgba| HighlightStyle { color: Some(ui::hsla(c)), ..Default::default() };
+    let mut out: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+    let bytes = code.as_bytes();
+    let mut i = 0;
+    while i < code.len() {
+        let rest = &code[i..];
+        let c = rest.chars().next().unwrap_or_default();
+        if rest.starts_with("//") || (hash_comments && c == '#') {
+            let end = rest.find('\n').map_or(code.len(), |k| i + k);
+            out.push((i..end, color(theme::text_disabled())));
+            i = end;
+            continue;
+        }
+        if plain {
+            i += c.len_utf8();
+            continue;
+        }
+        if c == '"' || c == '\'' && lang.is_some_and(|l| !l.eq_ignore_ascii_case("rust") && !l.eq_ignore_ascii_case("rs")) {
+            let mut k = i + 1;
+            while k < code.len() && bytes[k] != c as u8 && bytes[k] != b'\n' {
+                k += if bytes[k] == b'\\' { 2 } else { 1 };
+            }
+            let end = (k + 1).min(code.len());
+            let end = (end..=code.len()).find(|&e| code.is_char_boundary(e)).unwrap_or(code.len());
+            out.push((i..end, color(theme::syntax_string())));
+            i = end;
+            continue;
+        }
+        if c.is_alphabetic() || c == '_' {
+            let len = rest.find(|ch: char| !(ch.is_alphanumeric() || ch == '_')).unwrap_or(rest.len());
+            let word = &rest[..len];
+            let style = if KEYWORDS.contains(&word) {
+                Some(theme::syntax_keyword())
+            } else if PRIMITIVES.contains(&word) || word.chars().next().is_some_and(char::is_uppercase) {
+                Some(theme::syntax_type())
+            } else {
+                Some(theme::text_primary())
+            };
+            if let Some(s) = style {
+                out.push((i..i + len, color(s)));
+            }
+            i += len;
+            continue;
+        }
+        if c.is_ascii_digit() {
+            let len = rest.find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '.')).unwrap_or(rest.len());
+            out.push((i..i + len, color(theme::syntax_type())));
+            i += len;
+            continue;
+        }
+        if "{}()[]:;,<>.=&|!?+-*/".contains(c) {
+            out.push((i..i + 1, color(theme::text_tertiary())));
+        }
+        i += c.len_utf8();
+    }
+    out
+}
 
 fn highlight(span: &Span) -> HighlightStyle {
     let mut style = HighlightStyle::default();
     if span.marks.bold {
         style.font_weight = Some(FontWeight::SEMIBOLD);
+        style.color = Some(ui::hsla(theme::text_primary()));
     }
     if span.marks.italic {
         style.font_style = Some(FontStyle::Italic);
     }
     if span.marks.code {
-        style.color = Some(ui::hsla(theme::text_code()));
-        style.background_color = Some(ui::hsla(theme::bg_active()));
+        style.color = Some(ui::hsla(theme::code_inline_fg()));
+        style.background_color = Some(ui::hsla(theme::code_inline_bg()));
     }
     if span.link.is_some() {
         style.color = Some(ui::hsla(theme::text_link()));
@@ -484,25 +755,113 @@ fn pad_code(t: &Inline) -> Inline {
     Inline { text, spans }
 }
 
-/// Du texte en ligne : ses styles par plages ; les liens web s'ouvrent au clic.
-fn inline(id: SharedString, t: &Inline) -> AnyElement {
+/// Les mots qui ressemblent à un chemin de fichier (`src/textures/mod.rs`) : plages en octets.
+pub fn path_candidates(text: &str) -> Vec<Range<usize>> {
+    let is_path_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\');
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    for (k, c) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+        match (is_path_char(c) && k < text.len(), start) {
+            (true, None) => start = Some(k),
+            (false, Some(s)) => {
+                let word = text[s..k].trim_end_matches(['.', ',', ';', ':']);
+                // Un nom de fichier : une extension courte après un nom qui commence par une lettre
+                // (`README.md`, `src/textures/mod.rs`) ; l'existence dans le projet tranche ensuite.
+                let file = word.rsplit(['/', '\\']).next().and_then(|last| last.rsplit_once('.')).is_some_and(|(name, ext)| {
+                    !name.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()) && ext.chars().any(|c| c.is_ascii_alphabetic())
+                });
+                let looks = file
+                    && !word.starts_with('/')
+                    && !word.contains("//")
+                    && word.chars().next().is_some_and(|c| c.is_alphabetic() || c == '.' || c == '_');
+                if looks {
+                    out.push(s..s + word.len());
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Combien de temps on se fie à ce qu'on sait de l'existence d'un fichier.
+const EXISTS_TTL: std::time::Duration = std::time::Duration::from_secs(5);
+
+thread_local! {
+    /// Les chemins déjà regardés : le fil se redessine souvent, le disque n'est pas relu à chaque image.
+    static EXISTS: std::cell::RefCell<std::collections::HashMap<PathBuf, (bool, std::time::Instant)>> = Default::default();
+}
+
+/// Le chemin `rel` existe-t-il sous `root` ? (Un chemin qui sort du projet ne compte pas.)
+fn existing(root: &Path, rel: &str) -> Option<PathBuf> {
+    let rel = rel.replace('\\', "/");
+    if rel.split('/').any(|part| part == "..") {
+        return None;
+    }
+    let full = root.join(&rel);
+    let found = EXISTS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some((ok, at)) = cache.get(&full)
+            && at.elapsed() < EXISTS_TTL
+        {
+            return *ok;
+        }
+        if cache.len() > 512 {
+            cache.clear();
+        }
+        let ok = full.is_file();
+        cache.insert(full.clone(), (ok, std::time::Instant::now()));
+        ok
+    });
+    found.then_some(full)
+}
+
+/// Où mène un clic dans le texte.
+enum Target {
+    Web(String),
+    File(PathBuf),
+}
+
+/// Du texte en ligne : ses styles par plages, la recherche surlignée ; les liens
+/// web et les chemins du projet s'ouvrent au clic.
+fn inline(id: SharedString, t: &Inline, opts: &Options, seen: &mut usize) -> AnyElement {
     let t = &pad_code(t);
-    let styled = StyledText::new(t.text.clone())
-        .with_highlights(t.spans.iter().map(|s| (s.range.clone(), highlight(s))).collect::<Vec<_>>())
-        .with_font_family_overrides(
-            t.spans.iter().filter(|s| s.marks.code).map(|s| (s.range.clone(), SharedString::new_static(theme::font_mono()))).collect::<Vec<_>>(),
-        );
-    let links: Vec<(Range<usize>, String)> = t.spans.iter().filter_map(|s| s.link.clone().map(|l| (s.range.clone(), l))).collect();
-    if links.is_empty() {
+    let mut base: Vec<(Range<usize>, HighlightStyle)> = t.spans.iter().map(|s| (s.range.clone(), highlight(s))).collect();
+    let mut targets: Vec<(Range<usize>, Target)> =
+        t.spans.iter().filter_map(|s| s.link.clone().filter(|l| l.starts_with("https://") || l.starts_with("http://")).map(|l| (s.range.clone(), Target::Web(l)))).collect();
+    // Les chemins du projet : soulignés, couleur de lien, cliquables.
+    if let Some(root) = &opts.root {
+        for r in path_candidates(&t.text) {
+            if targets.iter().any(|(tr, _)| tr.start < r.end && r.start < tr.end) {
+                continue;
+            }
+            let Some(full) = existing(root, &t.text[r.clone()]) else { continue };
+            let style = HighlightStyle {
+                color: Some(ui::hsla(theme::text_link())),
+                underline: Some(UnderlineStyle { thickness: px(1.), color: Some(ui::hsla(theme::text_link())), wavy: false }),
+                ..Default::default()
+            };
+            base = merge_runs(t.text.len(), &base, &[(r.clone(), style)]);
+            targets.push((r, Target::File(full)));
+        }
+    }
+    targets.sort_by_key(|(r, _)| r.start);
+    let marks = match_marks(&t.text, opts, seen);
+    let runs = merge_runs(t.text.len(), &base, &marks);
+    let styled = StyledText::new(t.text.clone()).with_highlights(runs).with_font_family_overrides(
+        t.spans.iter().filter(|s| s.marks.code).map(|s| (s.range.clone(), SharedString::new_static(theme::font_mono()))).collect::<Vec<_>>(),
+    );
+    if targets.is_empty() {
         return styled.into_any_element();
     }
-    let ranges = links.iter().map(|(r, _)| r.clone()).collect();
-    let targets: Vec<String> = links.into_iter().map(|(_, l)| l).collect();
+    let ranges = targets.iter().map(|(r, _)| r.clone()).collect();
+    let targets: Vec<Target> = targets.into_iter().map(|(_, t)| t).collect();
     InteractiveText::new(id, styled)
-        .on_click(ranges, move |ix, _, cx| {
-            if let Some(url) = targets.get(ix).filter(|u| u.starts_with("https://") || u.starts_with("http://")) {
-                cx.open_url(url);
-            }
+        .on_click(ranges, move |ix, _, cx| match targets.get(ix) {
+            Some(Target::Web(url)) => cx.open_url(url),
+            Some(Target::File(path)) => cx.open_with_system(path),
+            None => {}
         })
         .into_any_element()
 }
@@ -614,6 +973,30 @@ mod tests {
         let blocks = parse("**Important** : à lire");
         let Block::Paragraph(p) = &blocks[0] else { panic!("paragraphe attendu") };
         assert_eq!(spans(p), vec![("Important", BOLD)]);
+    }
+
+    #[test]
+    fn recherche_sans_casse() {
+        assert_eq!(find_all("Cache LRU, le cache borné", "cache"), vec![0..5, 14..19]);
+        assert_eq!(find_all("Éviction et éviction", "ÉVICTION").len(), 2);
+        assert!(find_all("rien", "").is_empty());
+        assert_eq!(count_matches("Le **cache** :\n\n```rust\nlet cache = 1;\n```", "cache"), 2);
+    }
+
+    #[test]
+    fn chemins_reperes() {
+        let t = "Voir src/textures/mod.rs, puis viewer/ui.rs et README.md. Pas https://a.b/c.rs ni 1/2 ni 13.5 ni fin.";
+        let found: Vec<&str> = path_candidates(t).into_iter().map(|r| &t[r]).collect();
+        assert_eq!(found, vec!["src/textures/mod.rs", "viewer/ui.rs", "README.md"]);
+    }
+
+    #[test]
+    fn surlignages_superposes() {
+        let bold = HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() };
+        let mark = HighlightStyle { background_color: Some(ui::hsla(theme::find_match())), ..Default::default() };
+        let runs = merge_runs(10, &[(2..6, bold)], &[(4..8, mark)]);
+        let cuts: Vec<Range<usize>> = runs.iter().map(|(r, _)| r.clone()).collect();
+        assert_eq!(cuts, vec![2..4, 4..6, 6..8]);
     }
 
     #[test]

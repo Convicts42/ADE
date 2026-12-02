@@ -1514,24 +1514,24 @@ pub fn set_reduce_motion(on: bool) {
 /// souvent dans une carte cliquable qui a déjà le sien.
 pub const COPY_HOVER: &str = "zyvro-copy";
 /// Combien de temps « Copié » reste affiché.
-const COPIED_FOR: Duration = Duration::from_millis(1400);
+const COPIED_D_FOR: Duration = Duration::from_millis(1400);
 /// La dernière valeur copiée, et quand.
-static COPIED: std::sync::Mutex<Option<(SharedString, std::time::Instant)>> = std::sync::Mutex::new(None);
+static COPIED_D: std::sync::Mutex<Option<(SharedString, std::time::Instant)>> = std::sync::Mutex::new(None);
 
 /// Cette valeur vient d'être copiée : « Copié » s'affiche à côté.
-fn just_copied(value: &SharedString) -> bool {
-    COPIED.lock().ok().and_then(|c| c.clone()).is_some_and(|(v, at)| &v == value && at.elapsed() < COPIED_FOR)
+fn copied_recently(value: &SharedString) -> bool {
+    COPIED_D.lock().ok().and_then(|c| c.clone()).is_some_and(|(v, at)| &v == value && at.elapsed() < COPIED_D_FOR)
 }
 
 /// Copie `value` dans le presse-papiers, et redessine à la fin du « Copié ».
 pub fn copy_to_clipboard(value: SharedString, window: &mut Window, cx: &mut App) {
     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(value.to_string()));
-    if let Ok(mut c) = COPIED.lock() {
+    if let Ok(mut c) = COPIED_D.lock() {
         *c = Some((value, std::time::Instant::now()));
     }
     window.refresh();
     cx.spawn(async move |cx| {
-        cx.background_executor().timer(COPIED_FOR + Duration::from_millis(50)).await;
+        cx.background_executor().timer(COPIED_D_FOR + Duration::from_millis(50)).await;
         cx.update(|cx| cx.refresh_windows());
     })
     .detach();
@@ -1542,7 +1542,7 @@ pub fn copy_to_clipboard(value: SharedString, window: &mut Window, cx: &mut App)
 /// à la carte qui le contient.
 pub fn copyable(id: impl Into<ElementId>, value: impl Into<SharedString>, content: impl IntoElement) -> Stateful<Div> {
     let value: SharedString = value.into();
-    let done = just_copied(&value);
+    let done = copied_recently(&value);
     let tip = if value.chars().count() > 60 { "Copier".to_owned() } else { format!("Copier « {value} »") };
     // L'icône et « Copié » flottent à droite du texte : ils ne lui prennent
     // pas de place quand on ne survole pas.
@@ -1596,6 +1596,181 @@ pub fn copy_id(id_prefix: &str, value: impl Into<SharedString>) -> Stateful<Div>
 pub fn copy_path(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Stateful<Div> {
     let value: SharedString = value.into();
     copyable(id, value.clone(), path_text(value))
+}
+
+
+// ---------------------------------------------------------------------------
+// Fil d'intention (chantier B) : marques, pastilles d'état, boutons larges, copie
+// ---------------------------------------------------------------------------
+
+/// La marque d'un fournisseur sur sa tuile (Claude : l'éclat, Codex :
+/// l'hexagone) ; `round` pour un médaillon d'auteur dans le fil.
+pub fn brand_mark(who: Identity, box_size: f32, icon_size: f32, round: bool) -> Div {
+    let path = match who {
+        Identity::Claude => crate::assets::MARK_CLAUDE,
+        Identity::Gpt | Identity::Zyvro => crate::assets::MARK_CODEX,
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(u(box_size))
+        .when(round, |d| d.rounded_full())
+        .when(!round, |d| d.rounded(u(if box_size >= 28. { radius::LG - 1. } else { radius::XS + 1. })))
+        .bg(who.bg())
+        .child(svg().path(path).size(u(icon_size)).flex_none().text_color(who.fg()))
+}
+
+/// Le médaillon de l'humain : ses initiales, pêche sur brun chaud.
+pub fn avatar_initials(initials: &str, s: f32) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(u(s))
+        .rounded_full()
+        .bg(theme::avatar_human_bg())
+        .text_color(theme::avatar_human_fg())
+        .text_size(u(text::XS))
+        .font_weight(FontWeight::SEMIBOLD)
+        .line_height(relative(1.))
+        .child(initials.to_string())
+}
+
+/// Ce qui précède le mot d'une pastille d'état.
+pub enum PillLead {
+    None,
+    /// Un point plein (l'ardoise « en cours » porte son halo).
+    Dot,
+    Icon(IconName),
+}
+
+/// Pastille d'état de la maquette Atelier (22 px) : une teinte, un repère, un mot.
+pub fn state_pill(t: impl Into<SharedString>, tone: Option<Tone>, lead: PillLead) -> Div {
+    let tone = tone.unwrap_or(Tone::Neutral);
+    let fg = tone.text();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(u(sp::S3))
+        .h(u(22.))
+        .pl(u(sp::S4))
+        .pr(u(9.))
+        .rounded_full()
+        .bg(tone.subtle())
+        .text_color(fg)
+        .text_size(u(text::XS))
+        .font_weight(FontWeight::MEDIUM)
+        .line_height(relative(1.))
+        .whitespace_nowrap()
+        .map(|d| match lead {
+            PillLead::None => d,
+            PillLead::Dot if tone == Tone::Running => d.child(div().flex_none().size(u(6.)).rounded_full().bg(fg).border_2().border_color(tone.subtle())),
+            PillLead::Dot => d.child(div().flex_none().size(u(6.)).rounded_full().bg(fg)),
+            PillLead::Icon(name) => d.child(icon(name, 12., fg)),
+        })
+        .child(t.into())
+}
+
+/// Le petit point qui sépare deux méta (« 1/3 fusionnée · 142 k jetons »).
+pub fn meta_dot() -> Div {
+    div().flex_none().size(u(3.)).rounded_full().bg(theme::text_disabled())
+}
+
+/// Bouton pleine largeur : icône et libellé à gauche, touche à droite (carte « Ton tour »).
+pub fn button_wide(id: impl Into<ElementId>, icon_name: Option<IconName>, label_text: impl Into<SharedString>, kind: ButtonKind, key: Option<&str>) -> Stateful<Div> {
+    let fg = button_fg(kind);
+    paint(button_frame(id, false), kind, true)
+        .w_full()
+        .justify_between()
+        .cursor_pointer()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(sp::S4))
+                .min_w_0()
+                .children(icon_name.map(|n| icon(n, 15., fg)))
+                .child(div().min_w_0().truncate().child(label_text.into())),
+        )
+        .when_some(key, |d, k| d.child(kbd_in_button(k, kind == ButtonKind::Primary)))
+}
+
+/// Petit bouton carré portant un glyphe (‹ ›) : survol, pressé ; l'infobulle
+/// est à ajouter par l'appelant (obligatoire : un glyphe seul ne dit pas tout).
+pub fn glyph_button(id: impl Into<ElementId>, glyph: &'static str, box_size: f32) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(u(box_size))
+        .rounded(u(radius::SM))
+        .cursor_pointer()
+        .text_size(u(text::MD))
+        .line_height(relative(1.))
+        .text_color(theme::text_tertiary())
+        .hover(|s| s.bg(theme::bg_hover()).text_color(theme::text_primary()))
+        .active(|s| s.bg(theme::bg_active()))
+        .child(glyph)
+}
+
+/// Combien de temps « Copié » reste affiché.
+const COPY_FEEDBACK: Duration = Duration::from_millis(1600);
+
+/// Le dernier élément copié (sa clé) et quand : un seul à la fois, comme le presse-papiers.
+static COPIED: std::sync::Mutex<Option<(SharedString, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// Copie un texte dans le presse-papiers ; l'élément `key` dit « Copié » un instant.
+pub fn copy_text(key: SharedString, text: String, cx: &mut App) {
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+    if let Ok(mut c) = COPIED.lock() {
+        *c = Some((key, std::time::Instant::now()));
+    }
+    cx.refresh_windows();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(COPY_FEEDBACK).await;
+        cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
+}
+
+/// L'élément `key` vient d'être copié.
+pub fn just_copied(key: &str) -> bool {
+    COPIED.lock().ok().and_then(|c| c.clone()).is_some_and(|(k, at)| k.as_ref() == key && at.elapsed() < COPY_FEEDBACK)
+}
+
+/// Le petit bouton « Copier » (qui dit « Copié » juste après), à montrer au survol.
+pub fn copy_button(key: impl Into<SharedString>, text: String) -> Stateful<Div> {
+    let key: SharedString = key.into();
+    let done = just_copied(&key);
+    let id = SharedString::from(format!("copy-{key}"));
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(u(sp::S2))
+        .h(u(22.))
+        .px(u(sp::S3))
+        .rounded(u(radius::SM))
+        .text_size(u(text::XS))
+        .font_weight(FontWeight::MEDIUM)
+        .line_height(relative(1.))
+        .cursor_pointer()
+        .text_color(if done { Tone::Success.text() } else { theme::text_tertiary() })
+        .hover(|s| s.bg(theme::bg_hover()).text_color(theme::text_primary()))
+        .active(|s| s.bg(theme::bg_active()))
+        .child(icon(if done { IconName::Check } else { IconName::Copy }, 12., if done { Tone::Success.text() } else { theme::text_tertiary() }))
+        .child(if done { "Copié" } else { "Copier" })
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            copy_text(key.clone(), text.clone(), cx);
+        })
 }
 
 #[cfg(test)]

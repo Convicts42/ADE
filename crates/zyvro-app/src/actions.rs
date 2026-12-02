@@ -40,6 +40,8 @@ actions!(
         NextIntent,
         RenameIntent,
         CopyProjectPath,
+        // Le fil d'intention : chercher (Ctrl+F).
+        FindInThread,
     ]
 );
 
@@ -62,7 +64,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl--", ZoomOut, None),
         KeyBinding::new("ctrl-0", ZoomReset, None),
         // La recherche de l'écran ouvert (la Mémoire).
-        KeyBinding::new("ctrl-f", FocusSearch, None),
         // Les onglets de projet : suivant, précédent, ou le n-ième.
         KeyBinding::new("ctrl-tab", NextProject, None),
         KeyBinding::new("ctrl-shift-tab", PrevProject, None),
@@ -97,6 +98,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Close, Some("ChecksForm > Input")),
         KeyBinding::new("escape", Close, Some("KnowledgeView > Input")),
         KeyBinding::new("escape", Close, Some("SidebarRename > Input")),
+        // Le fil : Ctrl+F cherche (depuis le champ, le fil intercepte la recherche du champ).
+        KeyBinding::new("ctrl-f", FindInThread, None),
+        KeyBinding::new("escape", Close, Some("ThreadFind > Input")),
     ]);
 }
 
