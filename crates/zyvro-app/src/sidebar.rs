@@ -19,6 +19,8 @@ pub(crate) const DONE_SHOWN: usize = 12;
 pub(crate) struct Row {
     pub(crate) id: IntentId,
     pub(crate) title: String,
+    /// Le texte complet de l'intention, pour l'infobulle.
+    pub(crate) full: String,
     pub(crate) note: String,
     pub(crate) tone: Option<Tone>,
     pub(crate) waiting: usize,
@@ -39,7 +41,7 @@ pub(crate) fn sidebar_rows(s: &ProjectState, manager_on: Option<&str>, held: Opt
             continue;
         }
         let open: Vec<_> = s.open_decisions().filter(|d| s.intent_of(d) == Some(intent.id)).collect();
-        let row = |note: String, tone: Option<Tone>| Row { id: intent.id, title: intent.title(), note: ui::capitalize(&note), tone, waiting: open.len() };
+        let row = |note: String, tone: Option<Tone>| Row { id: intent.id, title: intent.title(), full: intent.text.trim().chars().take(400).collect(), note: ui::capitalize(&note), tone, waiting: open.len() };
         if let Some(first) = open.first() {
             waiting.push(row(first.kind.label().to_owned(), Some(Tone::Attention)));
             continue;
@@ -237,7 +239,7 @@ fn intent_row(row: Row, view: View, fits: usize, cx: &mut Context<Workspace>) ->
     let on = view == View::Intent(row.id);
     let id = row.id;
     let long = row.title.chars().count() > fits;
-    let tooltip = long.then(|| row.title.clone());
+    let tooltip = (long || row.full.trim() != row.title).then(|| row.full.clone());
     ui::list_row_detail(SharedString::from(format!("intent-{id}")), Lead::Dot(row.tone), row.title, row.note, on)
         .when_some(tooltip, |d, t| d.tooltip(ui::tooltip(t)))
         .on_click(cx.listener(move |this, _, w, cx| this.select_intent(id, w, cx)))

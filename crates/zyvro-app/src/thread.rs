@@ -595,7 +595,13 @@ impl Workspace {
                 rows.event(step_row(&step.text));
             }
         } else if intent.awaits_manager() {
-            let why = if self.agents.paused() { "les agents sont suspendus" } else { "il répond dès qu’il est libre, ou quand Codex sort de sa pause" };
+            let why = if !self.agents.config().enabled {
+                "les agents sont désactivés (ZYVRO_AGENTS=off)"
+            } else if self.agents.paused() {
+                "les agents sont suspendus"
+            } else {
+                "il répond dès qu’il est libre"
+            };
             rows.event(event_line(event_icon(IconName::Clock, theme::text_tertiary()), format!("En attente du manager : {why}")));
         }
         let rows = rows.finish();

@@ -2574,6 +2574,15 @@ fn plan_ids(tasks: &[&Task]) -> String {
     tasks.iter().map(|t| t.id.to_string()).collect::<Vec<_>>().join(", ")
 }
 
+/// Les demandes que Zyvro poserait sur cet état : plans à lancer et
+/// livraisons à valider. Pour les démonstrations (exemple `ui_demo`) et les tests.
+pub fn pending_asks(s: &ProjectState) -> Vec<Value> {
+    let (mut asks, _) = plan_proposals(s, None);
+    let (ready, _) = deliveries(s, None);
+    asks.extend(ready.iter().filter_map(|id| s.intents.get(id)).map(|i| delivery_ask(s, i)));
+    asks
+}
+
 /// Les décisions « Plan à lancer » à poser, et celles devenues sans objet.
 fn plan_proposals(s: &ProjectState, busy: Option<&str>) -> (Vec<Value>, Vec<(DecisionId, &'static str)>) {
     let open: Vec<&Decision> = s.open_decisions().filter(|d| d.kind == DecisionKind::Plan).collect();

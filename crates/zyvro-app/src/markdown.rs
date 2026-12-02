@@ -457,8 +457,36 @@ fn highlight(span: &Span) -> HighlightStyle {
     style
 }
 
+/// Une espace fine insécable de part et d'autre du code en ligne : son fond
+/// ne colle plus aux lettres voisines (GPUI ne sait pas rembourrer un surlignage).
+fn pad_code(t: &Inline) -> Inline {
+    const PAD: char = '\u{202F}';
+    if !t.spans.iter().any(|s| s.marks.code) {
+        return t.clone();
+    }
+    let mut text = String::with_capacity(t.text.len() + 6 * t.spans.len());
+    let mut spans = Vec::with_capacity(t.spans.len());
+    let mut at = 0;
+    for s in &t.spans {
+        text.push_str(&t.text[at..s.range.start]);
+        let start = text.len();
+        if s.marks.code {
+            text.push(PAD);
+        }
+        text.push_str(&t.text[s.range.clone()]);
+        if s.marks.code {
+            text.push(PAD);
+        }
+        spans.push(Span { range: start..text.len(), marks: s.marks, link: s.link.clone() });
+        at = s.range.end;
+    }
+    text.push_str(&t.text[at..]);
+    Inline { text, spans }
+}
+
 /// Du texte en ligne : ses styles par plages ; les liens web s'ouvrent au clic.
 fn inline(id: SharedString, t: &Inline) -> AnyElement {
+    let t = &pad_code(t);
     let styled = StyledText::new(t.text.clone())
         .with_highlights(t.spans.iter().map(|s| (s.range.clone(), highlight(s))).collect::<Vec<_>>())
         .with_font_family_overrides(
@@ -497,6 +525,13 @@ mod tests {
         assert_eq!(blocks.len(), 2);
         let Block::Paragraph(p) = &blocks[0] else { panic!("paragraphe attendu") };
         assert_eq!(p.text, "Première ligne\nsuite du paragraphe");
+    }
+
+    #[test]
+    fn code_en_ligne_rembourre() {
+        let t = pad_code(&parse_inline("voir `few` et **gras**"));
+        assert_eq!(t.text, "voir \u{202F}few\u{202F} et gras");
+        assert_eq!(spans(&t), vec![("\u{202F}few\u{202F}", CODE), ("gras", BOLD)]);
     }
 
     #[test]
