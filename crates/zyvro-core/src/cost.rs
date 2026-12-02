@@ -137,6 +137,9 @@ pub struct Run {
     pub intent: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    /// L'effort de réflexion demandé à ce lancement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<crate::models::Effort>,
     pub started_at: u64,
     pub ended_at: u64,
     pub tokens: Tokens,
@@ -406,6 +409,7 @@ mod tests {
             task: task.map(Into::into),
             intent: None,
             model: None,
+            effort: None,
             started_at: ended_at.saturating_sub(1000),
             ended_at,
             tokens: Tokens { input, output, cache_read: 10_000, cache_write: 0 },

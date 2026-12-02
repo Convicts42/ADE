@@ -115,6 +115,7 @@ fn demo_agents(s: &ProjectState, now: u64) -> Vec<AgentInfo> {
         out.push(AgentInfo {
             kind: AgentKind::Session,
             provider: zyvro_core::cost::Provider::Claude,
+            choice: Some("Sonnet · effort élevé".into()),
             name: "démo-session".into(),
             target: t.id.to_string(),
             title: t.title.clone(),
@@ -127,6 +128,7 @@ fn demo_agents(s: &ProjectState, now: u64) -> Vec<AgentInfo> {
         out.push(AgentInfo {
             kind: AgentKind::Reviewer,
             provider: zyvro_core::cost::Provider::Codex,
+            choice: Some("Codex · effort élevé".into()),
             name: "démo-relecture".into(),
             target: t.id.to_string(),
             title: t.title.clone(),
@@ -899,7 +901,12 @@ fn agent_head(who: Identity, name: &str, task_line: String, ms: u64) -> Div {
 /// « T-4 · Brancher le cache dans le chargeur ».
 fn task_line(a: &AgentInfo, task: Option<&Task>) -> String {
     let title = task.map_or(a.title.as_str(), |t| t.title.as_str());
-    if title.is_empty() { a.target.clone() } else { format!("{} · {title}", a.target) }
+    let line = if title.is_empty() { a.target.clone() } else { format!("{} · {title}", a.target) };
+    // Son modèle et son effort d'abord : la ligne se coupe à droite.
+    match &a.choice {
+        Some(choice) => format!("{choice} — {line}"),
+        None => line,
+    }
 }
 
 /// La carte d'un agent : cliquable, elle ouvre la revue de sa tâche.
@@ -1184,6 +1191,9 @@ mod tests {
             summary: None,
             report: None,
             closed: None,
+            model: None,
+            effort: None,
+            choice_why: None,
             touches: Vec::new(),
             created_at: 0,
             updated_at: 0,
@@ -1191,7 +1201,7 @@ mod tests {
     }
 
     fn agent(kind: AgentKind, target: &str) -> AgentInfo {
-        AgentInfo { kind, provider: zyvro_core::cost::Provider::Claude, name: "a".into(), target: target.into(), title: String::new(), started_at: 0, tokens: 0, steps: Vec::new() }
+        AgentInfo { kind, provider: zyvro_core::cost::Provider::Claude, choice: None, name: "a".into(), target: target.into(), title: String::new(), started_at: 0, tokens: 0, steps: Vec::new() }
     }
 
     #[test]

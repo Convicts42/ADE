@@ -664,7 +664,8 @@ fn bench_card(a: AgentInfo, intent: Option<IntentId>, about: String, now: u64, o
                         .flex_1()
                         .min_w_0()
                         .child(div().text_size(u(text::BASE)).font_weight(FontWeight::SEMIBOLD).line_height(relative(leading::TIGHT)).child(name))
-                        .child(div().truncate().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(format!("{} · {}", a.target, a.title))),
+                        .child(div().truncate().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(format!("{} · {}", a.target, a.title)))
+                        .when_some(a.choice.clone(), |d, c| d.child(div().truncate().text_size(u(text::XS)).text_color(theme::text_disabled()).child(c))),
                 )
                 .child(
                     div()

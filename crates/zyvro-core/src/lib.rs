@@ -18,6 +18,7 @@ pub mod icon;
 pub mod ids;
 pub mod knowledge;
 pub mod model;
+pub mod models;
 pub mod policy;
 pub mod review;
 pub mod state;

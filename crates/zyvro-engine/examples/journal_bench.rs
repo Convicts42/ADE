@@ -112,6 +112,7 @@ fn generate(dir: &Path, tasks: u32) {
                     task: Some(task.clone()),
                     intent: Some(intent.clone()),
                     model: Some("claude-sonnet-5-5".into()),
+                    effort: None,
                     started_at: w.at - 600_000,
                     ended_at: w.at,
                     tokens: Tokens { input: 40, output: 3_000, cache_read: 400_000, cache_write: 25_000 },

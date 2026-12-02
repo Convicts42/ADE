@@ -30,6 +30,7 @@ use zyvro_core::event::EventKind;
 use zyvro_core::ids::{DecisionId, IntentId, TaskId};
 use zyvro_core::knowledge::{self as kn, KnowledgeKind, ProjectMap};
 use zyvro_core::review::{AgentReview, MAX_REVIEW_ROUNDS, Verdict};
+use zyvro_core::models::{self, Effort, ModelTier};
 use zyvro_core::policy::Policy;
 use zyvro_core::text::{format_duration, format_moment};
 use crate::steps::{self, STEPS_KEPT, Step};
@@ -51,8 +52,9 @@ pub struct AgentsConfig {
     /// Sessions Claude Code simultanées au plus, imposées par
     /// `ZYVRO_MAX_SESSIONS` ; sinon le réglage du projet.
     pub max_sessions: Option<usize>,
-    /// Modèle des sessions (alias Claude Code : « sonnet », « opus »…).
-    pub session_model: String,
+    /// Modèle imposé à toutes les sessions (`ZYVRO_SESSION_MODEL`, alias Claude
+    /// Code : « sonnet », « opus »…) ; sinon celui que le manager choisit par tâche.
+    pub session_model: Option<String>,
     /// Modèle du manager quand c'est Claude Code qui tient le rôle.
     pub manager_model: String,
     /// Modèle du relecteur quand c'est Claude Code qui relit.
@@ -78,7 +80,7 @@ impl Default for AgentsConfig {
             claude: env("ZYVRO_CLAUDE").unwrap_or_else(|| "claude".into()),
             max_sessions,
             slots: env("ZYVRO_SLOTS").and_then(|v| v.parse().ok()).filter(|n: &usize| *n > 0),
-            session_model: env("ZYVRO_SESSION_MODEL").unwrap_or_else(|| "sonnet".into()),
+            session_model: env("ZYVRO_SESSION_MODEL"),
             manager_model: env("ZYVRO_MANAGER_MODEL").unwrap_or_else(|| "opus".into()),
             reviewer_model: env("ZYVRO_REVIEWER_MODEL").unwrap_or_else(|| "opus".into()),
             enabled: env("ZYVRO_AGENTS").is_none_or(|v| v != "off"),
@@ -104,6 +106,8 @@ pub struct AgentInfo {
     pub kind: AgentKind,
     /// Le fournisseur qui le fait tourner (Claude Code ou Codex).
     pub provider: Provider,
+    /// Son modèle et son effort, en clair (« Sonnet · effort élevé »).
+    pub choice: Option<String>,
     pub name: String,
     /// Intention ou tâche portée (« I-3 », « T-12 »).
     pub target: String,
@@ -1403,12 +1407,19 @@ impl Inner {
 
     fn start_reviewer(self: &Arc<Self>, task: Task) {
         let (stop_tx, stop_rx) = oneshot::channel();
+        let effort = self.engine.read(|s| reviewer_effort(s, &task));
+        let provider = self.reviewer_provider();
+        let choice = Some(match provider {
+            Provider::Claude => format!("{} · effort {}", self.capped_model(&self.config.reviewer_model), effort.label()),
+            Provider::Codex => format!("Codex · effort {}", effort.label()),
+        });
         self.book().reviewers.insert(
             task.id,
             Running {
                 info: AgentInfo {
                     kind: AgentKind::Reviewer,
-                    provider: self.reviewer_provider(),
+                    provider,
+                    choice,
                     name: reviewer_name(task.id),
                     target: task.id.to_string(),
                     title: task.title.clone(),
@@ -1425,12 +1436,12 @@ impl Inner {
             json!({ "task": task.id, "gates": [{ "gate": "review", "state": "running" }] }),
         );
         let this = self.clone();
-        tokio::spawn(async move { this.run_reviewer(task, stop_rx).await });
+        tokio::spawn(async move { this.run_reviewer(task, effort, stop_rx).await });
     }
 
     /// Un relecteur (Codex ou Claude Code, selon les réglages), en lecture seule
     /// dans le worktree de la tâche, qui rend son verdict par `zyvro_review_submit`.
-    async fn run_reviewer(self: Arc<Self>, task: Task, stop: oneshot::Receiver<()>) {
+    async fn run_reviewer(self: Arc<Self>, task: Task, effort: Effort, stop: oneshot::Receiver<()>) {
         let started_at = now_ms();
         let name = reviewer_name(task.id);
         let root = self.engine.root().to_path_buf();
@@ -1457,7 +1468,7 @@ impl Inner {
                 let log = log_path(&root, &format!("review-{}", task.id));
                 let provider = self.reviewer_provider();
                 let outcome = self
-                    .run_reader(provider, AgentKind::Reviewer, Some(task.id), &workdir, &token, &format!("review-{}", task.id), prompt, &log, stop)
+                    .run_reader(provider, AgentKind::Reviewer, Some(task.id), effort, &workdir, &token, &format!("review-{}", task.id), prompt, &log, stop)
                     .await;
                 self.mcp.revoke(&token);
                 if outcome.error.is_none() {
@@ -1468,6 +1479,7 @@ impl Inner {
                         task: Some(task.id.to_string()),
                         intent: Some(task.intent.to_string()),
                         model: outcome.model.clone(),
+                        effort: Some(effort),
                         started_at,
                         ended_at: now_ms(),
                         tokens: outcome.usage.unwrap_or_default(),
@@ -1756,6 +1768,15 @@ impl Inner {
         self.engine.read(|s| s.policy.manager)
     }
 
+    /// Un modèle Claude configuré, ramené sous le plafond des réglages s'il le dépasse.
+    fn capped_model(&self, name: &str) -> String {
+        let max = self.engine.read(|s| s.policy.max_model);
+        match ModelTier::from_name(name) {
+            Some(tier) if tier > max => max.cli().to_owned(),
+            _ => name.to_owned(),
+        }
+    }
+
     /// L'agent qui fait la relecture croisée, d'après les réglages du projet.
     fn reviewer_provider(&self) -> Provider {
         self.engine.read(|s| s.policy.reviewer)
@@ -1790,11 +1811,21 @@ impl Inner {
         for id in asked {
             self.engine.expire(id, "Le fil a repris : le manager relit tes messages et repose la question si elle bloque encore.");
         }
+        // Planifier une intention neuve, ou faire le bilan de ce qui est livré,
+        // demande plus de réflexion que répondre dans un fil déjà lancé.
+        let deep = intent.tasks.is_empty() || task_note.is_some();
+        let effort = (if deep { Effort::Xhigh } else { Effort::High }).min(self.engine.read(|s| s.policy.max_effort));
+        let provider = self.manager_provider();
+        let choice = Some(match provider {
+            Provider::Claude => format!("{} · effort {}", self.capped_model(&self.config.manager_model), effort.label()),
+            Provider::Codex => format!("Codex · effort {}", effort.label()),
+        });
         let (stop_tx, stop_rx) = oneshot::channel();
         self.book().manager = Some(Running {
             info: AgentInfo {
                 kind: AgentKind::Manager,
-                provider: self.manager_provider(),
+                provider,
+                choice,
                 name: "Manager".into(),
                 target: intent.id.to_string(),
                 title: intent.title(),
@@ -1812,7 +1843,7 @@ impl Inner {
             (a, b) => a.or(b),
         };
         let this = self.clone();
-        tokio::spawn(async move { this.run_manager(intent, note, stop_rx).await });
+        tokio::spawn(async move { this.run_manager(intent, note, effort, stop_rx).await });
     }
 
     fn maybe_start_sessions(self: &Arc<Self>) {
@@ -1849,6 +1880,7 @@ impl Inner {
                     info: AgentInfo {
                         kind: AgentKind::Session,
                         provider: Provider::Claude,
+                        choice: Some(self.engine.read(|s| models::for_session(s, s.tasks.get(&task.id).unwrap_or(&task))).label()),
                         name: name.clone(),
                         target: task.id.to_string(),
                         title: task.title.clone(),
@@ -1914,7 +1946,7 @@ impl Inner {
 
     // ------------------------------------------------------------ manager
 
-    async fn run_manager(self: Arc<Self>, intent: Intent, note: Option<String>, stop: oneshot::Receiver<()>) {
+    async fn run_manager(self: Arc<Self>, intent: Intent, note: Option<String>, effort: Effort, stop: oneshot::Receiver<()>) {
         let started_at = now_ms();
         let provider = self.manager_provider();
         let token = self.mcp.grant(Actor::Manager);
@@ -1936,12 +1968,13 @@ impl Inner {
         let about: String = intent.messages.iter().filter(|m| m.from == Actor::Human).map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n");
         let knowledge = self.engine.read(|s| knowledge_section(s, &about, KNOWLEDGE_GIVEN));
         let tasks = self.engine.read(|s| tasks_section(s, &intent));
-        let mut prompt = manager_prompt(&intent, &tasks, note.as_deref(), map.as_ref(), &knowledge);
+        let choosing = self.engine.read(|s| models::guide(s.policy.max_model, s.policy.max_effort));
+        let mut prompt = manager_prompt(&intent, &tasks, note.as_deref(), map.as_ref(), &knowledge, &choosing);
         if !self.git() {
             prompt.push_str("\n\n");
             prompt.push_str(NO_GIT_NOTE);
         }
-        let outcome = self.run_reader(provider, AgentKind::Manager, None, &at, &token, &format!("manager-{}", intent.id), prompt, &log, stop).await;
+        let outcome = self.run_reader(provider, AgentKind::Manager, None, effort, &at, &token, &format!("manager-{}", intent.id), prompt, &log, stop).await;
         self.mcp.revoke(&token);
         if outcome.error.is_none() {
             self.record_run(Run {
@@ -1951,6 +1984,7 @@ impl Inner {
                 task: None,
                 intent: Some(intent.id.to_string()),
                 model: outcome.model.clone(),
+                effort: Some(effort),
                 started_at,
                 ended_at: now_ms(),
                 tokens: outcome.usage.unwrap_or_default(),
@@ -2006,6 +2040,7 @@ impl Inner {
         provider: Provider,
         kind: AgentKind,
         task: Option<TaskId>,
+        effort: Effort,
         at: &Path,
         token: &str,
         stem: &str,
@@ -2024,6 +2059,8 @@ impl Inner {
                     .arg("mcp_servers.zyvro.bearer_token_env_var=\"ZYVRO_TOKEN\"")
                     .arg("-c")
                     .arg("mcp_servers.zyvro.default_tools_approval_mode=\"approve\"")
+                    .arg("-c")
+                    .arg(format!("model_reasoning_effort=\"{}\"", effort.cli()))
                     .arg("-")
                     .env("ZYVRO_TOKEN", token)
                     .current_dir(at);
@@ -2061,10 +2098,11 @@ impl Inner {
                 if let Err(e) = written {
                     return Outcome { error: Some(format!("la configuration MCP n’a pas pu être écrite : {e}")), ..Outcome::default() };
                 }
-                let model = if kind == AgentKind::Reviewer { &self.config.reviewer_model } else { &self.config.manager_model };
+                let model = self.capped_model(if kind == AgentKind::Reviewer { &self.config.reviewer_model } else { &self.config.manager_model });
                 let mut cmd = Command::new(&self.config.claude);
                 cmd.args(["-p", "--output-format", "stream-json", "--verbose", "--model"])
-                    .arg(model)
+                    .arg(&model)
+                    .args(["--effort", effort.cli()])
                     .arg("--strict-mcp-config")
                     .arg("--mcp-config")
                     .arg(&mcp_file)
@@ -2154,9 +2192,15 @@ impl Inner {
         let map = self.engine.read(|s| s.project_map.clone());
         let policy = self.engine.read(|s| s.policy.clone());
         let knowledge = self.engine.read(|s| knowledge_section(s, &format!("{} {}", task.title, task.brief), KNOWLEDGE_GIVEN));
+        // Le modèle et l'effort que le manager a choisis pour la tâche, un cran
+        // d'effort de plus par retour, sous le plafond des réglages.
+        let choice = self.engine.read(|s| models::for_session(s, s.tasks.get(&task.id).unwrap_or(&task)));
+        let effort = choice.effort;
+        let model = self.config.session_model.clone().unwrap_or_else(|| choice.model.cli().to_owned());
         let mut cmd = Command::new(&self.config.claude);
         cmd.args(["-p", "--output-format", "stream-json", "--verbose", "--model"])
-            .arg(&self.config.session_model)
+            .arg(&model)
+            .args(["--effort", effort.cli()])
             .arg("--strict-mcp-config")
             .arg("--mcp-config")
             .arg(&mcp_file)
@@ -2249,6 +2293,7 @@ impl Inner {
                 task: Some(task.id.to_string()),
                 intent: Some(task.intent.to_string()),
                 model: outcome.model.clone(),
+                effort: Some(effort),
                 started_at,
                 ended_at: now_ms(),
                 tokens: used,
@@ -2574,6 +2619,13 @@ fn review_step(state: &ProjectState, task: &Task, cross_review: bool, skipped: b
         },
         GateState::Pending | GateState::Waiting => ReviewStep::StartReview,
     }
+}
+
+/// L'effort du relecteur : celui de la session qu'il relit (une tâche
+/// difficile se relit avec autant de soin qu'elle s'écrit), au moins moyen.
+fn reviewer_effort(state: &ProjectState, task: &Task) -> Effort {
+    let current = state.tasks.get(&task.id).unwrap_or(task);
+    models::for_session(state, current).effort.max(Effort::Medium).min(state.policy.max_effort)
 }
 
 fn reviewer_name(task: TaskId) -> String {
@@ -3011,7 +3063,8 @@ fn tasks_section(state: &ProjectState, intent: &Intent) -> String {
             Some(t) => {
                 let report = t.report().map_or_else(String::new, |r| format!(" — {}", truncate(r, 200)));
                 let touches = if t.touches.is_empty() { String::new() } else { format!(" [touche {}]", t.touches.join(", ")) };
-                format!("- {} · {} · {}{touches}{report}", t.id, t.stage.label(), t.title)
+                let choice = models::for_session(state, t).label();
+                format!("- {} · {} · {} · {choice}{touches}{report}", t.id, t.stage.label(), t.title)
             }
             None => format!("- {id} · fusionnée depuis plus d’une semaine"),
         })
@@ -3032,7 +3085,7 @@ L’humain le voit dans la liste de ses intentions et en tête du fil."
     )
 }
 
-fn manager_prompt(intent: &Intent, tasks: &str, note: Option<&str>, map: Option<&ProjectMap>, knowledge: &str) -> String {
+fn manager_prompt(intent: &Intent, tasks: &str, note: Option<&str>, map: Option<&ProjectMap>, knowledge: &str, choosing: &str) -> String {
     let skipped = intent.messages.len().saturating_sub(THREAD_GIVEN);
     let mut thread: Vec<String> = intent
         .messages
@@ -3063,6 +3116,7 @@ Tu ne codes pas et tu ne modifies aucun fichier. Pour lire le dépôt, sers-toi 
 Budget en jetons entiers : une session coûte déjà environ 50000 jetons au démarrage, compte donc 150000 à 400000 pour une petite tâche, jusqu’à 1000000 pour une grosse. \
 Une tâche qui n’a plus d’objet (déjà faite par une autre, session finie sans rien changer, doublon) : clos-la avec zyvro_task_update (task, close : la raison en une phrase) ; elle ne retient plus la livraison de l’intention. Une tâche d’exploration (rôle explorer : audit, analyse) ne livre rien par elle-même : quand tout est fusionné, Zyvro te relance avec les comptes rendus complets pour que tu planifies la suite ; ne fais donc pas d’un audit tout le plan quand l’humain demande un résultat. Une intention livrée ou terminée se rouvre d’elle-même quand tu proposes une suite : ne demande pas à l’humain de la rouvrir. Pour chaque tâche, touches : les dossiers ou fichiers qu’elle modifiera, au plus juste (« crates/kage_i18n », « Cargo.lock » si elle ajoute une dépendance). Zyvro ne fait pas travailler en même temps deux tâches qui touchent les mêmes chemins, pour éviter les conflits de fusion : des tâches vraiment parallèles ont des touches disjointes. \
 L’humain lance le premier plan d’une intention lui-même ; ensuite, sauf s’il a coupé ce réglage, Zyvro lance tes plans suivants de cette intention sans lui demander : ne lui dis donc pas de les lancer, dis ce que tu as lancé. Tant qu’un plan n’est pas lancé, un nouveau plan remplace toutes les tâches proposées : redonne alors toutes celles que tu veux garder. Sur une intention déjà lancée, ne propose que les tâches à ajouter ; pour changer une tâche lancée qu’aucune session n’a encore prise (« Prête » plus bas), redonne-la modifiée et nomme-la dans replaces, plutôt que d’en ajouter une deuxième qui ferait le même travail.
+{choosing}
 5. Si un choix revient vraiment à l’humain et bloque, pose-lui la question avec zyvro_ask_human (intent \"{id}\", au moins deux réponses, une recommandée ; chaque réponse se suffit à elle-même, avec des valeurs concrètes : jamais « indique les valeurs dans ta réponse », l’humain répond d’un clic). Pour un détail technique que tu peux trancher avec une valeur raisonnable, tranche et dis-le plutôt que de demander. Puis termine ton tour sans attendre : sa réponse arrivera dans le fil et tu seras relancé. Tes questions restées sans réponse sont closes quand l’humain écrit : s’il n’y a pas répondu dans le fil et qu’elles bloquent encore, repose-les. Une simple précision se demande dans ton message final.
 6. N’appelle ni zyvro_task_update ni zyvro_intent_message. Ton dernier message est ta réponse dans le fil : court, en français, au tutoiement ; dis ce que tu proposes ou réponds, sans recopier le plan (l’humain le voit).{naming}
 
@@ -3879,6 +3933,9 @@ Trois lacunes, feuille de route en 2 incréments." }));
             summary: Some("NOTES.md ajouté".into()),
             report: None,
             closed: None,
+            model: None,
+            effort: None,
+            choice_why: None,
             touches: Vec::new(),
             created_at: 0,
             updated_at: 0,
@@ -3970,6 +4027,9 @@ Trois lacunes, feuille de route en 2 incréments." }));
             summary: None,
             report: None,
             closed: None,
+            model: None,
+            effort: None,
+            choice_why: None,
             touches: vec!["HELLO.md".into()],
             created_at: 0,
             updated_at: 0,
@@ -3992,7 +4052,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
             name: None,
             named_by: None,
         };
-        let prompt = manager_prompt(&intent, "- T-7 · Proposée · Ajouter HELLO.md", None, None, "");
+        let prompt = manager_prompt(&intent, "- T-7 · Proposée · Ajouter HELLO.md", None, None, "", "");
         assert!(prompt.ends_with("Pas encore de carte du projet."));
         assert!(prompt.contains("[Humain] Ajoute HELLO.md\n\n[Toi (manager)] Une tâche suffit.\n\n[Humain] En anglais."), "{prompt}");
         assert!(prompt.contains("Intention I-1 (plan proposé)."));
@@ -4001,9 +4061,9 @@ Trois lacunes, feuille de route en 2 incréments." }));
         // Sans nom, il en donne un ; nommée, on ne le lui redemande pas.
         assert!(prompt.contains("7. Cette intention n’a pas encore de titre : donne-lui-en un avec zyvro_intent_update (intent \"I-1\", title)"), "{prompt}");
         let named = Intent { name: Some("Fichier HELLO".into()), named_by: Some(Actor::Human), ..intent.clone() };
-        let prompt = manager_prompt(&named, "", None, None, "");
+        let prompt = manager_prompt(&named, "", None, None, "", "");
         assert!(prompt.contains("Intention I-1 « Fichier HELLO » (plan proposé).") && !prompt.contains("pas encore de titre"), "{prompt}");
-        assert!(manager_prompt(&intent, "", None, Some(&map), "").contains("Pars de la carte du projet"));
+        assert!(manager_prompt(&intent, "", None, Some(&map), "", "").contains("Pars de la carte du projet"));
         let checks = Checks { build: None, tests: Some("npm test".into()), format: None, after_merge: None };
         assert!(session_rules(&task, &checks, None, "").contains("pas les barrières tests : Zyvro lance lui-même"));
         assert!(allowed_tools(&checks, &Policy::default()).contains(&"Bash(npm test:*)".to_owned()));

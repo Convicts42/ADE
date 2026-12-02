@@ -68,6 +68,7 @@ pub(crate) enum ReviewDiff {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Section {
     Summary,
+    Choice,
     Report,
     Checks,
     Review,
@@ -324,6 +325,15 @@ fn open_decision(engine: &zyvro_engine::Engine, task: TaskId) -> Option<Decision
 // ---------------------------------------------------------------------------
 
 impl Workspace {
+    /// Changer le modèle ou l'effort de la session d'une tâche.
+    fn set_task_choice(&mut self, task: TaskId, mut input: serde_json::Value, cx: &mut Context<Self>) {
+        input["task"] = json!(task);
+        match self.engine.call(&Actor::Human, tools::TASK_UPDATE, input) {
+            Ok(_) => self.notify("Choix enregistré", "La prochaine session de la tâche le prendra.", cx),
+            Err(e) => self.notify("Refusé", &e.to_string(), cx),
+        }
+    }
+
     /// Clore une tâche sans rien fusionner : déjà faite, ou devenue sans objet.
     fn close_task(&mut self, task: TaskId, cx: &mut Context<Self>) {
         match self.engine.call(&Actor::Human, tools::TASK_UPDATE, json!({ "task": task, "close": "Close par toi : rien à fusionner" })) {
@@ -635,6 +645,11 @@ impl Workspace {
         let review_running = task.gates.get(GateKind::Review) == GateState::Running;
         let review_alarm = review_running || reviews.last().is_some_and(|r| r.verdict == Verdict::Changes);
         let open_summary = review.section_open(Section::Summary, true);
+        // Ouverte tant qu'aucune session ne l'a prise : c'est le moment d'ajuster.
+        let open_choice = review.section_open(Section::Choice, task.untouched());
+        let choice = self.read(|s| zyvro_core::models::for_session(s, &task));
+        let ceiling = self.read(|s| (s.policy.max_model, s.policy.max_effort));
+        let editable = self.archived.as_ref().is_none_or(|(id, _)| *id != task.intent) && !task.done() && task.closed.is_none();
         let open_report = review.section_open(Section::Report, true);
         let open_checks = review.section_open(Section::Checks, checks_alarm);
         let open_reviews = review.section_open(Section::Review, review_alarm);
@@ -653,6 +668,11 @@ impl Workspace {
         items.push(
             section(Section::Summary, "Résumé de la session", None, open_summary, cx)
                 .when(open_summary, |c| c.child(section_body().child(summary(&task))))
+                .into_any_element(),
+        );
+        items.push(
+            section(Section::Choice, "Modèle et effort", Some(meta_text(choice.short()).into_any_element()), open_choice, cx)
+                .when(open_choice, |c| c.child(section_body().child(choice_body(&task, &choice, ceiling, editable, cx))))
                 .into_any_element(),
         );
         if let Some(report) = task.report.as_deref() {
@@ -1006,6 +1026,61 @@ fn summary(task: &Task) -> Div {
         ))
 }
 
+/// Le modèle et l'effort de la session : le choix du manager, pourquoi, et
+/// de quoi le changer (au prochain lancement de la session).
+fn choice_body(
+    task: &Task,
+    choice: &zyvro_core::models::Choice,
+    (max_model, max_effort): (zyvro_core::models::ModelTier, zyvro_core::models::Effort),
+    editable: bool,
+    cx: &mut Context<Workspace>,
+) -> Div {
+    use zyvro_core::models::{DEFAULT_EFFORT, DEFAULT_MODEL, Effort, ModelTier};
+    let id = task.id;
+    let (model, effort) = (task.model.unwrap_or(DEFAULT_MODEL), task.effort.unwrap_or(DEFAULT_EFFORT));
+    let models = ui::segmented(ModelTier::ALL.map(|m| {
+        let seg = ui::segment(SharedString::from(format!("choice-model-{}", m.cli())), m.label(), model == m);
+        let seg = if m > max_model { seg.opacity(0.45).tooltip(ui::tooltip("Au-dessus du plafond des réglages")) } else { seg };
+        if editable && m != model {
+            seg.on_click(cx.listener(move |this, _, _, cx| this.set_task_choice(id, json!({ "model": m }), cx)))
+        } else {
+            seg
+        }
+    }));
+    let efforts = ui::segmented(Effort::ALL.map(|e| {
+        let seg = ui::segment(SharedString::from(format!("choice-effort-{}", e.cli())), e.label(), effort == e);
+        let seg = if e > max_effort { seg.opacity(0.45).tooltip(ui::tooltip("Au-dessus du plafond des réglages")) } else { seg };
+        if editable && e != effort {
+            seg.on_click(cx.listener(move |this, _, _, cx| this.set_task_choice(id, json!({ "effort": e }), cx)))
+        } else {
+            seg
+        }
+    }));
+    let why = match &task.choice_why {
+        Some(why) => why.clone(),
+        None if task.model.is_none() && task.effort.is_none() => "Le plan n’a rien précisé : Zyvro prend le choix par défaut.".to_owned(),
+        None => "Choisi par le manager.".to_owned(),
+    };
+    let mut notes = choice.adjustments();
+    if !notes.is_empty() {
+        notes.insert(0, format!("La prochaine session prendra {}", choice.label()));
+    }
+    let row = |title: &str, control: Div| div().flex().items_center().justify_between().gap(u(sp::S6)).child(ui::label(title)).child(control);
+    div()
+        .flex()
+        .flex_col()
+        .gap(u(sp::S5))
+        .child(row("Modèle", models))
+        .child(row("Effort", efforts))
+        .child(labeled("Pourquoi", div().text_size(u(text::SM)).line_height(relative(leading::RELAXED)).text_color(theme::text_secondary()).child(why)))
+        .when(!notes.is_empty(), |c| c.child(div().text_size(u(text::SM)).text_color(Tone::Attention.text()).child(notes.join(" ; "))))
+        .child(meta_text(if editable {
+            "Un changement vaut au prochain lancement de sa session. Le plafond se règle dans les Réglages."
+        } else {
+            "La tâche est finie : son choix ne se change plus."
+        }))
+}
+
 /// Ce que fait l'agent sur cette tâche, en direct : ses dernières étapes.
 fn live_card(agent: &AgentInfo, now: u64) -> Div {
     let (who, name) = match agent.kind {
@@ -1038,6 +1113,7 @@ fn live_card(agent: &AgentInfo, now: u64) -> Div {
                         .child("En direct"),
                 )
                 .child(div().flex_1())
+                .children(agent.choice.clone().map(meta_text))
                 .child(meta_text(format!("{} jetons", zyvro_core::cost::format_tokens(agent.tokens))))
                 .child(
                     div()

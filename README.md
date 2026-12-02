@@ -418,7 +418,9 @@ La RAM se joue donc sur les sessions. Ce qui la tient :
 ## Réglages
 
 Variables d'environnement : `ZYVRO_MAX_SESSIONS` (2), `ZYVRO_SLOTS` (emplacements de travail,
-une de plus que de sessions), `ZYVRO_SESSION_MODEL` (`sonnet`), `ZYVRO_MANAGER_MODEL` et
+une de plus que de sessions), `ZYVRO_SESSION_MODEL` (`sonnet`), (sans lui, le manager choisit pour chaque tâche un modèle Claude et un effort : Haiku pour le
+mécanique, Sonnet pour le courant, Opus pour le difficile ; plafonds dans les Réglages, un cran
+d'effort de plus à chaque retour de la tâche), `ZYVRO_MANAGER_MODEL` et
 `ZYVRO_REVIEWER_MODEL` (`opus`, quand le manager ou la relecture est Claude Code),
 `ZYVRO_AGENTS=off` (aucun lancement au démarrage), `ZYVRO_REVIEW=off` (pas de relecture croisée :
 tu relis seul), `ZYVRO_CHECK_TIMEOUT` (minutes par commande de vérification, 30),

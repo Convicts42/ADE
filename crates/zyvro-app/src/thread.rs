@@ -174,6 +174,8 @@ struct PlanRow {
     dropped: bool,
     /// Prête, mais retenue avec toutes les autres (pause de Claude…).
     held: bool,
+    /// Le modèle et l'effort de sa session.
+    choice: zyvro_core::models::Choice,
 }
 
 /// Ce qui se suit dans un fil.
@@ -203,7 +205,7 @@ fn thread_items(s: &zyvro_core::ProjectState, intent: &Intent) -> Vec<Item> {
         let waits_for = s.overlap_blocker(task).filter(|_| task.stage == Stage::Ready && !s.in_flight(task));
         let dropped = intent.status == IntentStatus::Dropped;
         let held = crate::sidebar::idle_ready(s, task);
-        plans.entry(task.created_at).or_default().push(PlanRow { task: task.clone(), flag: s.effective_flag(task), waits_for, dropped, held });
+        plans.entry(task.created_at).or_default().push(PlanRow { task: task.clone(), flag: s.effective_flag(task), waits_for, dropped, held, choice: zyvro_core::models::for_session(s, task) });
     }
     items.extend(plans.into_iter().map(|(at, tasks)| Item::Plan(at, tasks)));
     items.sort_by_key(Item::at);
@@ -1941,7 +1943,7 @@ fn manager_working(m: &AgentInfo, now: u64) -> AnyElement {
                         .h(u(sp::S8))
                         .text_size(u(text::SM))
                         .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text_primary()).child("Manager"))
-                        .child(div().text_color(theme::text_tertiary()).child(format!("· {}", m.provider.label())))
+                        .child(div().text_color(theme::text_tertiary()).child(m.choice.as_ref().map_or_else(|| format!("· {}", m.provider.label()), |c| format!("· {c}"))))
                         .child(ui::running_dot("manager-working", true))
                         .child(div().text_color(Tone::Running.text()).child("écrit sa réponse…"))
                         .child(
@@ -2081,6 +2083,26 @@ fn task_state(row: &PlanRow, session: Option<&AgentInfo>) -> (String, Option<Ton
 }
 
 /// Une tâche d'un plan : identifiant, titre, état ; dessous, ce qui s'y passe en direct.
+/// Le modèle et l'effort de la session d'une tâche, discrets ; pourquoi, au survol.
+fn choice_tag(task: &Task, choice: &zyvro_core::models::Choice) -> Stateful<Div> {
+    let mut tip = vec![format!("Session : {}", choice.label())];
+    if let Some(why) = &task.choice_why {
+        tip.push(why.clone());
+    } else if task.model.is_none() && task.effort.is_none() {
+        tip.push("par défaut : le plan n’a rien précisé".to_owned());
+    }
+    tip.extend(choice.adjustments());
+    tip.push("Se change dans la revue de la tâche".to_owned());
+    div()
+        .id(SharedString::from(format!("choice-{}", task.id)))
+        .flex_none()
+        .text_size(u(text::XS))
+        .text_color(if choice.raised > 0 || choice.capped { Tone::Attention.text() } else { theme::text_tertiary() })
+        .child(choice.short())
+        .tooltip(ui::tooltip(tip.join("
+")))
+}
+
 fn task_row(row: &PlanRow, rule: bool, session: Option<&AgentInfo>, selected: bool, compact: bool, now: u64, cx: &mut Context<Workspace>) -> Stateful<Div> {
     let task = &row.task;
     let (state, tone, lead) = task_state(row, session);
@@ -2162,6 +2184,7 @@ fn task_row(row: &PlanRow, rule: bool, session: Option<&AgentInfo>, selected: bo
                         .text_color(if merged { theme::text_secondary() } else { theme::text_primary() })
                         .child(task.title.clone()),
                 )
+                .child(choice_tag(task, &row.choice))
                 .child(ui::state_pill(state, tone, lead)),
         )
         .when_some(live, |r, live| r.child(div().pl(u(TASK_ID_COL)).mt(u(sp::S3)).text_size(u(text::XS)).text_color(theme::text_tertiary()).child(live)))

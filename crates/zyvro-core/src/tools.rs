@@ -133,6 +133,12 @@ pub struct PolicySet {
     /// L'agent de la relecture croisée : « codex » ou « claude ».
     #[serde(default)]
     pub reviewer: Option<crate::cost::Provider>,
+    /// Le modèle le plus capable qu'une session peut prendre.
+    #[serde(default)]
+    pub max_model: Option<crate::models::ModelTier>,
+    /// L'effort le plus poussé qu'un agent peut prendre.
+    #[serde(default)]
+    pub max_effort: Option<crate::models::Effort>,
 }
 
 /// Une tâche proposée dans un plan.
@@ -159,6 +165,15 @@ pub struct PlannedTask {
     /// Zyvro ne fait pas travailler en même temps deux tâches qui se recouvrent.
     #[serde(default)]
     pub touches: Vec<String>,
+    /// Le modèle Claude de la session : haiku, sonnet, opus ou fable (voir ta consigne).
+    #[serde(default)]
+    pub model: Option<crate::models::ModelTier>,
+    /// L'effort de réflexion de la session : low, medium, high, xhigh ou max.
+    #[serde(default)]
+    pub effort: Option<crate::models::Effort>,
+    /// Pourquoi ce modèle et cet effort, en quelques mots (« bug de concurrence, cause inconnue »).
+    #[serde(default)]
+    pub choice_why: Option<String>,
 }
 
 /// Proposer le découpage d'une intention en tâches (réservé au manager).
@@ -225,6 +240,15 @@ pub struct TaskUpdate {
     /// manager et l'humain ; pas une tâche en cours ni déjà fusionnée.
     #[serde(default)]
     pub close: Option<String>,
+    /// Changer le modèle de sa session (manager et humain) ; vaut au prochain lancement.
+    #[serde(default)]
+    pub model: Option<crate::models::ModelTier>,
+    /// Changer l'effort de sa session (manager et humain) ; vaut au prochain lancement.
+    #[serde(default)]
+    pub effort: Option<crate::models::Effort>,
+    /// Pourquoi ce nouveau choix, en quelques mots.
+    #[serde(default)]
+    pub choice_why: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -884,6 +908,12 @@ fn policy_set(state: &ProjectState, actor: &Actor, input: PolicySet) -> Result<O
     if let Some(reviewer) = input.reviewer {
         policy.reviewer = reviewer;
     }
+    if let Some(model) = input.max_model {
+        policy.max_model = model;
+    }
+    if let Some(effort) = input.max_effort {
+        policy.max_effort = effort;
+    }
     let policy = policy.normalized();
     require(policy != state.policy, "ces réglages sont déjà en place")?;
     let output = serde_json::to_value(&policy).unwrap_or(Value::Null);
@@ -978,6 +1008,9 @@ fn plan_commit(state: &ProjectState, actor: &Actor, input: PlanCommit, now: u64)
             summary: None,
             report: None,
             closed: None,
+            model: t.model,
+            effort: t.effort,
+            choice_why: t.choice_why.as_deref().map(str::trim).filter(|w| !w.is_empty()).map(str::to_owned),
             touches: {
                 let mut touches: Vec<String> = t.touches.iter().map(|p| crate::work::normalize_path(p)).filter(|p| !p.is_empty()).collect();
                 touches.sort();
@@ -1094,6 +1127,9 @@ fn task_update(state: &ProjectState, actor: &Actor, input: TaskUpdate) -> Result
             format!("{id} est en cours : attends qu’elle s’arrête ou passe en revue"),
         )?;
     }
+    if (input.model.is_some() || input.effort.is_some()) && !(privileged || *actor == Actor::Manager) {
+        return Err(ToolError::Forbidden("le modèle et l’effort d’une tâche reviennent au manager et à l’humain".into()));
+    }
     if (input.budget_add.is_some() || input.release_agent || input.report.is_some()) && !privileged {
         return Err(ToolError::Forbidden("seuls l’humain et Zyvro changent le budget, détachent une session ou relèvent son compte rendu".into()));
     }
@@ -1126,6 +1162,13 @@ fn task_update(state: &ProjectState, actor: &Actor, input: TaskUpdate) -> Result
         activity: input.activity,
         report: input.report.map(|r| clip_report(r.trim())).filter(|r| !r.is_empty()),
         closed: input.close.map(|why| why.trim().to_owned()),
+        model: input.model,
+        effort: input.effort,
+        choice_why: if input.model.is_some() || input.effort.is_some() {
+            input.choice_why.map(|w| w.trim().to_owned()).filter(|w| !w.is_empty()).or_else(|| (*actor == Actor::Human).then(|| "choisi par l’humain".to_owned()))
+        } else {
+            None
+        },
     };
     require(patch != TaskPatch::default(), "rien à mettre à jour")?;
     Ok(Outcome {
@@ -1938,6 +1981,7 @@ mod tests {
             task: task.map(str::to_owned),
             intent: Some("I-1".into()),
             model: None,
+            effort: None,
             started_at: 0,
             ended_at: 1,
             tokens: Tokens { input: 100, output: 50, ..Tokens::default() },
@@ -2051,6 +2095,31 @@ mod tests {
         assert_eq!(s.effective_flag(queue), None);
         assert_eq!(s.effective_flag(tests), Some(Flag::Blocked));
         assert_eq!(tests.budget_label(), "0 $ / 4 $");
+    }
+
+    #[test]
+    fn the_manager_picks_model_and_effort_the_human_can_change_them() {
+        use crate::models::{Effort, ModelTier};
+        let mut s = ProjectState::default();
+        run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "x" })).unwrap();
+        let tasks = json!([
+            { "key": "doc", "title": "Doc", "brief": "…", "role": "implementer", "budget": 150000, "model": "haiku", "effort": "low", "choice_why": "  mécanique  " },
+            { "key": "race", "title": "Course", "brief": "…", "role": "implementer", "budget": 600000, "model": "opus", "effort": "xhigh" },
+            { "key": "plain", "title": "Rien", "brief": "…", "role": "implementer", "budget": 150000 }
+        ]);
+        run(&mut s, Actor::Manager, PLAN_COMMIT, json!({ "intent": "I-1", "tasks": tasks })).unwrap();
+        let doc = &s.tasks[&TaskId(1)];
+        assert_eq!((doc.model, doc.effort, doc.choice_why.as_deref()), (Some(ModelTier::Haiku), Some(Effort::Low), Some("mécanique")));
+        assert_eq!(crate::models::for_session(&s, &s.tasks[&TaskId(3)]).short(), "Sonnet · élevé", "sans choix : le défaut");
+        // Une session ne choisit pas son propre modèle.
+        assert!(run(&mut s, Actor::Agent("t-2".into()), TASK_UPDATE, json!({ "task": "T-2", "model": "fable" })).is_err());
+        run(&mut s, Actor::Human, TASK_UPDATE, json!({ "task": "T-2", "model": "sonnet" })).unwrap();
+        let race = &s.tasks[&TaskId(2)];
+        assert_eq!((race.model, race.effort, race.choice_why.as_deref()), (Some(ModelTier::Sonnet), Some(Effort::Xhigh), Some("choisi par l’humain")));
+        // Plafond des réglages.
+        run(&mut s, Actor::Human, POLICY_SET, json!({ "max_effort": "high" })).unwrap();
+        let choice = crate::models::for_session(&s, &s.tasks[&TaskId(2)]);
+        assert_eq!((choice.effort, choice.capped), (Effort::High, true));
     }
 
     #[test]

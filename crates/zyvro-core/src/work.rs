@@ -518,6 +518,15 @@ pub struct Task {
     /// ne retient plus son intention.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<String>,
+    /// Le modèle Claude de sa session, choisi par le manager (ou l'humain).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<crate::models::ModelTier>,
+    /// L'effort de réflexion de sa session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<crate::models::Effort>,
+    /// Pourquoi ce modèle et cet effort, en quelques mots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_why: Option<String>,
     pub created_at: u64,
     pub updated_at: u64,
 }

@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, FontWeight, SharedString, div, relative};
 use serde_json::{Value, json};
 use zyvro_core::cost::Provider;
+use zyvro_core::models::{Effort, ModelTier};
 use zyvro_core::policy::Policy;
 use zyvro_core::{Action, Actor, IconName, tools};
 
@@ -149,6 +150,14 @@ impl Workspace {
                 self.agents.config().manager_model
             ),
         };
+        let max_model = ui::segmented(ModelTier::ALL.map(|m| {
+            ui::segment(SharedString::from(format!("policy-max-model-{}", m.cli())), m.label(), policy.max_model == m)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "max_model": m }), cx)))
+        }));
+        let max_effort = ui::segmented(Effort::ALL.map(|e| {
+            ui::segment(SharedString::from(format!("policy-max-effort-{}", e.cli())), e.label(), policy.max_effort == e)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "max_effort": e }), cx)))
+        }));
         let imposed = self.agents.config().max_sessions;
         let sessions = ui::segmented((1..=zyvro_core::policy::MAX_SESSIONS).map(|n| {
             ui::segment(SharedString::from(format!("policy-sessions-{n}")), n.to_string(), imposed.is_none() && policy.max_sessions == n)
@@ -202,6 +211,16 @@ impl Workspace {
             rows_card([
                 setting("Manager", Some(manager_hint.into()), manager),
                 setting("Relecture", Some(reviewer_hint.into()), reviewer),
+                setting(
+                    "Modèle des sessions, au plus",
+                    Some("Le manager choisit pour chaque tâche (Haiku pour le mécanique, Sonnet pour le courant, Opus pour le difficile) ; jamais au-dessus de ce plafond.".into()),
+                    max_model,
+                ),
+                setting(
+                    "Effort, au plus",
+                    Some("Pour toutes les sessions, le manager et la relecture. Une tâche qui revient repart avec un cran de plus, jusqu’à ce plafond.".into()),
+                    max_effort,
+                ),
                 setting("Sessions autonomes", Some("Seules les actions à risque te reviennent : publier, installer, sortir de leur dossier.".into()), free),
                 setting("Enchaîner les plans", Some("Tu lances le premier plan d’une intention ; les suivants du manager partent seuls. Tu valides le résultat à la livraison.".into()), chain),
                 setting("Fusionner les tâches vertes", Some("Vérifications passées et relecture croisée approuvée ; sinon tu relis chaque tâche.".into()), merge),
@@ -316,7 +335,11 @@ impl Workspace {
         let sessions = if self.agents.sessions_possible() {
             let imposed = if config.max_sessions.is_some() { " (imposé par ZYVRO_MAX_SESSIONS)" } else { "" };
             let free = zyvro_engine::memory::available_mb().map_or_else(String::new, |mb| format!(" ; {} de mémoire libre", zyvro_engine::memory::format_mb(mb)));
-            plain(format!("{} au plus en même temps{imposed}{free}, modèle {}.", self.agents.max_sessions(), config.session_model))
+            let model = match &config.session_model {
+                Some(m) => format!("modèle {m} imposé par ZYVRO_SESSION_MODEL"),
+                None => "modèle et effort choisis par le manager pour chaque tâche".to_owned(),
+            };
+            plain(format!("{} au plus en même temps{imposed}{free}, {model}.", self.agents.max_sessions()))
         } else {
             plain("Désactivées : ce dossier n’est pas un dépôt Git, et chaque session travaille dans son propre dossier de travail.")
         };

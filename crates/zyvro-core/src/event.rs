@@ -115,6 +115,15 @@ pub struct TaskPatch {
     /// La tâche est close sans fusion, pour cette raison.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<String>,
+    /// Nouveau modèle pour sa session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<crate::models::ModelTier>,
+    /// Nouvel effort pour sa session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<crate::models::Effort>,
+    /// Pourquoi ce choix (« choisi par l'humain »).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_why: Option<String>,
 }
 
 /// Un champ présent dans le JSON, même `null`, donne `Some(…)`.
@@ -144,9 +153,11 @@ impl EventKind {
             EventKind::IntentRead { intent, upto } => format!("Le manager lit {intent} ({upto} messages)"),
             EventKind::IntentRenamed { intent, name } => format!("{intent} s’appelle « {name} »"),
             EventKind::PolicyChanged { policy } => format!(
-                "Réglages : manager {}, relecture {}, fusion {}, pause à {} %, {} commandes autorisées",
+                "Réglages : manager {}, relecture {}, sessions jusqu’à {} effort {}, fusion {}, pause à {} %, {} commandes autorisées",
                 policy.manager.label(),
                 policy.reviewer.label(),
+                policy.max_model.label(),
+                policy.max_effort.label(),
                 if policy.auto_merge { "automatique" } else { "approuvée par l’humain" },
                 policy.pause_at,
                 policy.allowed_commands.len()
@@ -165,6 +176,10 @@ impl EventKind {
                 }
                 if let Some(activity) = &patch.activity {
                     parts.push(activity.clone());
+                }
+                if patch.model.is_some() || patch.effort.is_some() {
+                    let what: Vec<&str> = patch.model.map(|m| m.label()).into_iter().chain(patch.effort.map(|e| e.label())).collect();
+                    parts.push(format!("prendra {}", what.join(", effort ")));
                 }
                 if parts.is_empty() {
                     format!("{task} mise à jour")

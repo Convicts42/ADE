@@ -217,6 +217,15 @@ impl ProjectState {
                     if let Some(report) = &patch.report {
                         t.report = Some(report.clone());
                     }
+                    if let Some(model) = patch.model {
+                        t.model = Some(model);
+                    }
+                    if let Some(effort) = patch.effort {
+                        t.effort = Some(effort);
+                    }
+                    if let Some(why) = &patch.choice_why {
+                        t.choice_why = Some(why.clone());
+                    }
                     if let Some(why) = &patch.closed {
                         t.closed = Some(why.clone());
                         t.flag = None;

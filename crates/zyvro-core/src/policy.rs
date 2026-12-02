@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::cost::Provider;
+use crate::models::{Effort, ModelTier};
 
 /// Usage d'un abonnement à partir duquel Zyvro ne lance plus d'agent, par défaut.
 pub const DEFAULT_PAUSE_AT: u8 = 95;
@@ -46,6 +47,25 @@ pub struct Policy {
     /// L'agent qui fait la relecture croisée : Codex ou Claude Code.
     #[serde(default = "codex")]
     pub reviewer: Provider,
+    /// Le modèle le plus capable qu'une session peut prendre.
+    #[serde(default = "max_model")]
+    pub max_model: ModelTier,
+    /// L'effort le plus poussé qu'un agent peut prendre.
+    #[serde(default = "max_effort")]
+    pub max_effort: Effort,
+}
+
+/// Plafonds par défaut : Fable et l'effort maximal coûtent beaucoup pour un
+/// gain rare ; l'humain les ouvre dans les Réglages.
+pub const DEFAULT_MAX_MODEL: ModelTier = ModelTier::Opus;
+pub const DEFAULT_MAX_EFFORT: Effort = Effort::Xhigh;
+
+fn max_model() -> ModelTier {
+    DEFAULT_MAX_MODEL
+}
+
+fn max_effort() -> Effort {
+    DEFAULT_MAX_EFFORT
 }
 
 /// Sessions en parallèle par défaut.
@@ -71,7 +91,7 @@ fn pause_at() -> u8 {
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true, manager: Provider::Codex, reviewer: Provider::Codex }
+        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true, manager: Provider::Codex, reviewer: Provider::Codex, max_model: DEFAULT_MAX_MODEL, max_effort: DEFAULT_MAX_EFFORT }
     }
 }
 
