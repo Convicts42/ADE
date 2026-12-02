@@ -14,16 +14,14 @@ use zyvro_engine::engine::{local_offset_minutes, now_ms};
 
 use super::{empty_state, mono};
 use crate::knowledge_view::Field;
-use crate::theme::{self, Tone, u};
+use crate::theme::{self, Tone, leading, sp, text, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
 
 /// Tâches montrées par intention ; le reste se résume en une ligne.
 const TASKS_SHOWN: usize = 4;
-
-fn small(text: impl Into<String>) -> Div {
-    div().text_size(u(11.)).text_color(theme::text_tertiary()).child(text.into())
-}
+/// Colonne des identifiants de tâche (« T-123 »), pour aligner les titres.
+const ID_W: f32 = 48.;
 
 /// Ce qu'elle est devenue, en un mot.
 fn status_pill(e: &Entry) -> Div {
@@ -49,30 +47,20 @@ fn first_sentence(text: &str) -> String {
 
 /// Quatre chiffres pour tout le projet.
 fn overview_strip(o: &Overview, offset: i32) -> Div {
-    let stat = |value: String, label: &str| {
-        ui::card()
-            .flex()
-            .flex_col()
-            .gap(u(4.))
-            .flex_1()
-            .min_w(u(150.))
-            .px(u(16.))
-            .py(u(12.))
-            .child(div().text_size(u(20.)).font_weight(FontWeight::SEMIBOLD).child(value))
-            .child(small(label.to_owned()))
-    };
     let since = o.since.map_or_else(|| "—".to_owned(), |at| format_day(local_day(at, offset)));
     div()
         .flex()
         .flex_wrap()
-        .gap(u(12.))
-        .child(stat(o.delivered.to_string(), if o.delivered > 1 { "intentions livrées" } else { "intention livrée" }))
-        .child(stat(o.merged_tasks.to_string(), if o.merged_tasks > 1 { "tâches fusionnées" } else { "tâche fusionnée" }))
-        .child(stat(
+        .gap(u(sp::S6))
+        .child(ui::stat_tile(if o.delivered > 1 { "Intentions livrées" } else { "Intention livrée" }, o.delivered.to_string(), None, None))
+        .child(ui::stat_tile(if o.merged_tasks > 1 { "Tâches fusionnées" } else { "Tâche fusionnée" }, o.merged_tasks.to_string(), None, None))
+        .child(ui::stat_tile(
+            "Jetons hors cache",
             format_tokens(o.totals.tokens.billable()),
-            &format!("jetons hors cache · {} éq. API", format_cents(o.totals.cost_cents)),
+            Some(format!("{} éq. API", format_cents(o.totals.cost_cents)).into()),
+            None,
         ))
-        .child(stat(since, "début de l’histoire"))
+        .child(ui::stat_tile("Début de l’histoire", since, None, None))
 }
 
 impl Workspace {
@@ -91,17 +79,13 @@ impl Workspace {
         let searching = !query.trim().is_empty();
 
         if total == 0 {
-            return div()
-                .flex()
-                .flex_col()
-                .gap(u(16.))
-                .child(empty_state(
-                    IconName::Clock,
-                    None,
-                    "Rien de livré pour l’instant",
-                    "Chaque intention livrée prendra place ici, avec ses tâches, ce qu’elles ont fait et ce qu’elles ont coûté. Tu y retrouveras le fil du projet, même dans des mois.",
-                ))
-                .into_any_element();
+            return empty_state(
+                IconName::Clock,
+                None,
+                "Rien de livré pour l’instant",
+                "Chaque intention livrée prendra place ici, avec ses tâches, ce qu’elles ont fait et ce qu’elles ont coûté. Tu y retrouveras le fil du projet, même dans des mois.",
+            )
+            .into_any_element();
         }
 
         let today = local_day(now, offset);
@@ -119,70 +103,69 @@ impl Workspace {
         div()
             .flex()
             .flex_col()
-            .gap(u(14.))
+            .gap(u(sp::S7))
             .child(overview_strip(&overview, offset))
             .child(
-                div()
+                ui::input_frame(focused, false)
                     .flex()
                     .items_center()
-                    .gap(u(8.))
-                    .px(u(10.))
-                    .py(u(6.))
-                    .rounded(u(6.))
-                    .bg(gpui_kit::rgb(0x0A0B0F))
-                    .border_1()
-                    .border_color(if focused { theme::focus_ring() } else { theme::border_default() })
-                    .text_size(u(12.5))
+                    .gap(u(sp::S4))
+                    .px(u(sp::S5))
+                    .py(u(sp::S3))
                     .child(ui::icon(IconName::Search, 14., theme::text_tertiary()))
                     .child(div().flex_1().min_w_0().child(Input::new(&input))),
             )
             .when(empty, |d| {
-                d.child(div().py(u(18.)).text_size(u(12.)).text_color(theme::text_tertiary()).child(format!(
-                    "Rien ne correspond à « {} » dans les {total} intentions de l’histoire.",
-                    query.trim()
-                )))
+                d.child(ui::empty_inline(
+                    IconName::Search,
+                    format!("Rien ne correspond à « {} » parmi les {total} intentions de l’histoire.", query.trim()),
+                ))
             })
             .children(days.into_iter().map(|(day, list)| {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(u(8.))
-                    .pt(u(6.))
+                    .gap(u(sp::S4))
                     .child(
                         div()
                             .flex()
                             .items_baseline()
-                            .gap(u(8.))
-                            .child(div().text_size(u(13.)).font_weight(FontWeight::SEMIBOLD).child(day_heading(day, today)))
-                            .child(small(if list.len() > 1 { format!("{} intentions", list.len()) } else { "1 intention".to_owned() })),
+                            .gap(u(sp::S4))
+                            .pt(u(sp::S3))
+                            .child(div().text_size(u(text::BASE)).font_weight(FontWeight::SEMIBOLD).child(day_heading(day, today)))
+                            .child(ui::meta(ui::plural(list.len(), "intention"))),
                     )
                     .children(list.iter().map(|e| self.history_card(e, now, cx).into_any_element()))
             }))
             .when(more > 0, |d| {
                 d.child(
-                    div().flex().items_center().gap(u(10.)).pt(u(4.)).child(small(format!("{more} de plus, plus anciennes"))).child(
+                    div().flex().items_center().gap(u(sp::S5)).pt(u(sp::S2)).child(ui::meta(format!("{more} de plus, plus anciennes"))).child(
                         ui::button("history-more", "Montrer plus", ButtonKind::Ghost, None, true)
                             .on_click(cx.listener(|this, _, _, cx| this.show_more_history(cx))),
                     ),
                 )
             })
             .when(!searching && overview.forgotten > 0, |d| {
-                d.child(small(format!(
-                    "{} intentions plus anciennes ne sont plus que dans le journal (.zyvro/events.jsonl).",
-                    overview.forgotten
+                let n = overview.forgotten as usize;
+                d.child(ui::meta(format!(
+                    "{} plus {} ne {} plus que dans le journal du projet.",
+                    ui::plural(n, "intention"),
+                    ui::plural_word(n, "ancienne"),
+                    if n > 1 { "sont" } else { "est" }
                 )))
             })
             .into_any_element()
     }
 
-    /// Une intention de l'histoire : ce qu'elle voulait, ce que ses tâches ont fait.
-    fn history_card(&self, e: &Entry, now: u64, cx: &Context<Self>) -> Div {
+    /// Une intention de l'histoire, cliquable en entière : ce qu'elle voulait,
+    /// ce que ses tâches ont fait. Archivée, son fil se relit depuis le journal.
+    fn history_card(&self, e: &Entry, now: u64, cx: &Context<Self>) -> impl IntoElement {
         let id = e.intent;
         let mut meta = vec![e.intent.to_string()];
         let merged = e.merged();
         meta.push(match (merged, e.tasks.len()) {
             (0, 0) => "aucune tâche".to_owned(),
-            (m, n) if m == n => format!("{m} tâche{} fusionnée{}", plural(m), plural(m)),
+            (m, n) if m == n => format!("{} {}", ui::plural(m, "tâche"), ui::plural_word(m, "fusionnée")),
             (m, n) => format!("{m} sur {n} tâches fusionnées"),
         });
         if e.finished_at > e.created_at {
@@ -195,70 +178,53 @@ impl Workspace {
             }
         }
         let hidden = e.tasks.len().saturating_sub(TASKS_SHOWN);
-        let title = div()
-            .id(ElementId::Name(format!("history-{id}").into()))
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_size(u(13.5))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(e.title.clone())
-            // Archivée, son fil se relit depuis le journal : on l'ouvre aussi.
-            .cursor_pointer()
-            .hover(|h| h.text_color(theme::focus_ring()))
-            .on_click(cx.listener(move |this, _, w, cx| this.select_intent(id, w, cx)));
-        ui::card()
+        ui::card_interactive(ElementId::Name(format!("history-{id}").into()), false)
             .flex()
             .flex_col()
-            .gap(u(8.))
-            .px(u(16.))
-            .py(u(12.))
+            .gap(u(sp::S4))
+            .px(u(sp::S7))
+            .py(u(sp::S6))
+            .on_click(cx.listener(move |this, _, w, cx| this.select_intent(id, w, cx)))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(u(10.))
+                    .gap(u(sp::S5))
                     .child(status_pill(e))
-                    .child(title)
-                    .child(small(ui::ago(e.finished_at, now)))
-                    .child(ui::icon(IconName::ChevronRight, 14., theme::text_tertiary())),
+                    .child(div().flex_1().min_w_0().truncate().text_size(u(text::BASE)).font_weight(FontWeight::SEMIBOLD).child(e.title.clone()))
+                    .child(ui::meta(ui::ago(e.finished_at, now)).flex_none()),
             )
-            .child(small(meta.join(" · ")))
+            .child(ui::meta(meta.join(" · ")).font_features(theme::tabular()))
             .when(!e.tasks.is_empty(), |c| {
                 c.child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(u(5.))
-                        .pl(u(2.))
+                        .gap(u(sp::S3))
                         .children(e.tasks.iter().take(TASKS_SHOWN).map(|t| {
                             div()
                                 .flex()
                                 .items_start()
-                                .gap(u(8.))
-                                .child(div().pt(u(5.)).child(ui::dot(Some(if t.merged { Tone::Success } else { Tone::Neutral }), true)))
-                                .child(div().w(u(44.)).flex_none().child(mono(t.id.to_string())))
+                                .gap(u(sp::S4))
+                                .child(div().pt(u(sp::S2)).child(ui::dot(Some(if t.merged { Tone::Success } else { Tone::Neutral }), true)))
+                                .child(div().flex_none().min_w(u(ID_W)).child(mono(t.id.to_string())))
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(u(12.))
-                                        .line_height(relative(1.5))
+                                        .text_size(u(text::SM))
+                                        .line_height(relative(leading::NORMAL))
                                         .child(div().text_color(theme::text_primary()).child(t.title.clone()))
                                         .when_some(t.summary.as_deref().map(first_sentence).filter(|s| !s.is_empty()), |d, s| {
                                             d.child(div().text_color(theme::text_secondary()).child(s))
                                         }),
                                 )
                         }))
-                        .when(hidden > 0, |d| d.child(small(format!("et {hidden} autre{}", plural(hidden))))),
+                        .when(hidden > 0, |d| d.child(ui::meta(format!("et {} {}", hidden, ui::plural_word(hidden, "autre"))))),
                 )
             })
-            .when(!e.in_memory, |c| c.child(small("Archivée : son fil se relit depuis le journal du projet, en lecture seule.")))
+            .when(!e.in_memory, |c| c.child(ui::meta("Archivée : son fil se relit depuis le journal du projet, en lecture seule.")))
     }
-}
-
-fn plural(n: usize) -> &'static str {
-    if n > 1 { "s" } else { "" }
 }
 
 #[cfg(test)]

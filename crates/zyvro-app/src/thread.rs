@@ -628,7 +628,7 @@ impl Workspace {
             (open, history)
         });
         let first = open.first().map(|d| d.id);
-        let paused = self.agents.paused();
+        // Le bandeau « agents suspendus » est rendu par `render_now`.
         let now_sections = self.render_now(cx);
         let branch = self.snapshot.branch.clone().unwrap_or_else(|| "Ta branche".to_owned());
         let (follow_text, follow_tone, follow_button) = match self.agents.main_follow() {
@@ -690,14 +690,6 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(u(24.))
-            .when(paused, |page| {
-                page.child(
-                    div()
-                        .text_size(u(12.))
-                        .text_color(Tone::Attention.text())
-                        .child("Les agents sont suspendus : ceux qui travaillent finissent, aucun autre ne part (palette : « Suspendre ou reprendre les agents »)."),
-                )
-            })
             .when(!open.is_empty(), |page| {
                 page.child(
                     div()

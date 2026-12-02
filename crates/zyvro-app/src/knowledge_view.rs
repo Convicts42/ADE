@@ -4,7 +4,7 @@
 
 use gpui_kit::base::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Subscription, Window};
+use gpui_kit::{Context, Entity, ScrollHandle, Subscription, Window};
 use serde_json::{Value, json};
 use zyvro_core::Actor;
 use zyvro_core::ids::KnowledgeId;
@@ -34,7 +34,7 @@ pub(crate) struct Editor {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Les trois faces de l'espace Projet.
+/// Les trois faces de la Mémoire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProjectTab {
     /// Ce qui a été livré, du plus récent au plus ancien.
@@ -58,6 +58,8 @@ pub(crate) struct KnowledgeView {
     pub(crate) retiring: Option<(KnowledgeId, Entity<InputState>, Subscription)>,
     pub(crate) show_retired: bool,
     pub(crate) focused: Option<Field>,
+    /// Le défilement de la carte du projet, bornée en hauteur.
+    pub(crate) map_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -111,6 +113,7 @@ impl Workspace {
             retiring: None,
             show_retired: false,
             focused: None,
+            map_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         });
     }
@@ -122,14 +125,14 @@ impl Workspace {
             Some(k) => (k.kind, k.title.clone(), k.body.clone(), k.tags.join(", ")),
             None => (KnowledgeKind::Convention, String::new(), String::new(), String::new()),
         };
-        let title = cx.new(|cx| InputState::new(window, cx).placeholder("Titre : ce qu’il faut retenir, en une ligne").default_value(title));
+        let title = cx.new(|cx| InputState::new(window, cx).placeholder("Ce qu’il faut retenir, en une ligne").default_value(title));
         let body = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 12)
-                .placeholder("Le détail, court et vérifiable : quoi, pourquoi, comment s’en servir.")
+                .placeholder("Court et vérifiable : quoi, pourquoi, comment s’en servir.")
                 .default_value(body)
         });
-        let tags = cx.new(|cx| InputState::new(window, cx).placeholder("Étiquettes, séparées par des virgules").default_value(tags));
+        let tags = cx.new(|cx| InputState::new(window, cx).placeholder("ui, tests, rust").default_value(tags));
         let subscriptions = vec![
             watch(&title, Field::Title, window, cx, |this, _, w, cx| this.save_knowledge(w, cx)),
             watch(&body, Field::Body, window, cx, |this, ctrl, w, cx| {
@@ -191,7 +194,7 @@ impl Workspace {
         let tags: Vec<String> = editor.tags.read(cx).value().split(',').map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).collect();
         let (tool, input): (&str, Value) = match edited {
             None => (tools::KNOWLEDGE_RECORD, json!({ "kind": kind, "title": title, "body": body, "tags": tags })),
-            Some(id) => (tools::KNOWLEDGE_UPDATE, json!({ "id": id, "title": title, "body": body, "tags": tags, "note": "depuis l’écran Savoir" })),
+            Some(id) => (tools::KNOWLEDGE_UPDATE, json!({ "id": id, "title": title, "body": body, "tags": tags, "note": "depuis la Mémoire" })),
         };
         match self.engine.call(&Actor::Human, tool, input) {
             Ok(out) => {
@@ -205,7 +208,7 @@ impl Workspace {
     }
 
     pub(crate) fn start_retiring(&mut self, id: KnowledgeId, window: &mut Window, cx: &mut Context<Self>) {
-        let reason = cx.new(|cx| InputState::new(window, cx).placeholder("Pourquoi elle ne vaut plus"));
+        let reason = cx.new(|cx| InputState::new(window, cx).placeholder("Pourquoi elle ne vaut plus, en une phrase"));
         let subscription = watch(&reason, Field::Reason, window, cx, |this, _, w, cx| this.confirm_retire(w, cx));
         reason.update(cx, |input, cx| input.focus(window, cx));
         if let Some(view) = self.knowledge_view.as_mut() {
