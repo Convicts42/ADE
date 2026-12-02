@@ -76,7 +76,9 @@ pub(crate) fn sidebar_rows(s: &ProjectState, manager_on: Option<&str>, held: Opt
 
 impl Workspace {
     pub(crate) fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let manager_on = self.agents.agents().into_iter().find(|a| a.kind == AgentKind::Manager).map(|a| a.target);
+        let running = self.agents.agents();
+        let manager_on = running.iter().find(|a| a.kind == AgentKind::Manager).map(|a| a.target.clone());
+        let busy = running.len();
         let held = self.agents.start_blocker().map(|b| b.short);
         let (waiting, active, done, atelier) = self.engine.read(|s| {
             let (w, a, d) = sidebar_rows(s, manager_on.as_deref(), held.as_deref());
@@ -150,6 +152,7 @@ impl Workspace {
                         .child(ui::kbd_group(&["Ctrl", "N"])),
                 ),
             )
+            .child(div().px(u(8.)).pt(u(6.)).child(now_row(view == View::Screen(Destination::Atelier), busy, atelier as u32, cx)))
             .child(
                 div()
                     .id("sidebar-intents")
@@ -179,10 +182,7 @@ impl Workspace {
                     .py(u(8.))
                     .border_t_1()
                     .border_color(theme::border_subtle())
-                    .children(Destination::ALL.into_iter().map(|dest| {
-                        let badge = if dest == Destination::Atelier { atelier as u32 } else { 0 };
-                        nav_row(dest, view == View::Screen(dest), badge, cx)
-                    })),
+                    .children(Destination::ALL.into_iter().filter(|d| *d != Destination::Atelier).map(|dest| nav_row(dest, view == View::Screen(dest), 0, cx))),
             )
     }
 }
@@ -219,6 +219,29 @@ fn intent_row(row: Row, view: View, cx: &mut Context<Workspace>) -> impl IntoEle
                 .child(div().truncate().text_size(u(11.)).text_color(theme::text_tertiary()).child(row.note)),
         )
         .when(row.waiting > 0, |d| d.child(div().pt(u(2.)).child(ui::badge(row.waiting as u32))))
+}
+
+/// « Maintenant », en tête : combien d'agents travaillent, et ce qui t'attend hors des intentions.
+fn now_row(on: bool, busy: usize, waiting: u32, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+    let dest = Destination::Atelier;
+    div()
+        .id("now")
+        .flex()
+        .items_center()
+        .gap(u(10.))
+        .px(u(8.))
+        .h(u(32.))
+        .rounded(u(6.))
+        .cursor_pointer()
+        .when(on, |d| d.bg(theme::bg_selected()))
+        .hover(|s| s.bg(theme::bg_hover()))
+        .on_click(cx.listener(move |this, _, w, cx| this.run(Action::Navigate(dest), w, cx)))
+        .child(ui::dot(if busy > 0 { Some(Tone::Running) } else { None }, true))
+        .child(div().flex_1().text_size(u(12.5)).child(dest.label()))
+        .when(busy > 0, |d| {
+            d.child(div().text_size(u(11.)).text_color(Tone::Running.text()).child(format!("{busy} agent{}", if busy > 1 { "s" } else { "" })))
+        })
+        .when(waiting > 0, |d| d.child(ui::badge(waiting)))
 }
 
 fn nav_row(dest: Destination, on: bool, badge: u32, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {

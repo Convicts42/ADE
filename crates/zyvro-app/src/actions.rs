@@ -45,7 +45,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl--", ZoomOut, None),
         KeyBinding::new("ctrl-0", ZoomReset, None),
         KeyBinding::new("escape", Dismiss, Some(WORKSPACE)),
-        KeyBinding::new("g a", GoAtelier, Some(CHORDS)),
+        KeyBinding::new("g m", GoAtelier, Some(CHORDS)),
         KeyBinding::new("g p", GoKnowledge, Some(CHORDS)),
         KeyBinding::new("g c", GoCosts, Some(CHORDS)),
         // Dans le champ de la palette : ajoutés après ceux du champ, ils l'emportent.

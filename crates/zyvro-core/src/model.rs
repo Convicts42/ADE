@@ -28,7 +28,7 @@ impl Destination {
     /// Nom court (barre latérale, palette, en-tête).
     pub fn label(self) -> &'static str {
         match self {
-            Self::Atelier => "Atelier",
+            Self::Atelier => "Maintenant",
             Self::Knowledge => "Projet",
             Self::Costs => "Coûts",
             Self::Settings => "Réglages",
@@ -38,7 +38,7 @@ impl Destination {
     /// Nom long, pour une infobulle.
     pub fn title(self) -> &'static str {
         match self {
-            Self::Atelier => "Atelier : ce que Zyvro fait seul",
+            Self::Atelier => "Maintenant : les agents au travail, la file, la consommation",
             Self::Knowledge => "Projet : savoir, carte et décisions",
             Self::Costs => "Coûts et limites des abonnements",
             Self::Settings => "Réglages",
@@ -48,7 +48,7 @@ impl Destination {
     /// Indice court affiché à côté du nom dans la palette.
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Atelier => "ce que Zyvro fait seul, agents au travail",
+            Self::Atelier => "agents au travail, file, consommation, ce que Zyvro a fait seul",
             Self::Knowledge => "savoir, carte et décisions du projet",
             Self::Costs => "jetons, limites des abonnements",
             Self::Settings => "réglages du projet, vérifications",
@@ -59,7 +59,7 @@ impl Destination {
     pub fn summary(self) -> &'static str {
         match self {
             Self::Atelier => {
-                "Ce que Zyvro a fait seul, les agents au travail, et ce qui ne relève d’aucune intention."
+                "Tout le projet en un coup d’œil : qui travaille sur quoi en parallèle, la file des tâches, la consommation, et ce que Zyvro a fait seul."
             }
             Self::Knowledge => {
                 "Ce qui dure au-delà des intentions : ce qui a été livré, jour après jour ; tes décisions et le savoir des agents ; la carte du dépôt."
@@ -93,7 +93,7 @@ impl Destination {
     /// Raccourci affiché : « G puis A », « Ctrl , » pour Réglages.
     pub fn keys(self) -> &'static [&'static str] {
         match self {
-            Self::Atelier => &["G", "A"],
+            Self::Atelier => &["G", "M"],
             Self::Knowledge => &["G", "P"],
             Self::Costs => &["G", "C"],
             Self::Settings => &["Ctrl", ","],
@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn chords_map_to_rail_destinations() {
         assert_eq!(Destination::from_chord('p'), Some(Destination::Knowledge));
-        assert_eq!(Destination::from_chord('A'), Some(Destination::Atelier));
+        assert_eq!(Destination::from_chord('M'), Some(Destination::Atelier));
         assert_eq!(Destination::from_chord('x'), None);
     }
 

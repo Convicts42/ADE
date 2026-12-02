@@ -606,7 +606,6 @@ impl Workspace {
 
     pub(crate) fn render_atelier(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let now = now_ms();
-        let agents = self.agents.agents();
         let (open, history) = self.engine.read(|s| {
             let open: Vec<Decision> = s.open_decisions().filter(|d| s.intent_of(d).is_none()).cloned().collect();
             let mut history: Vec<(u64, AnyElementSource)> = s.notices.iter().map(|n| (n.at, AnyElementSource::Notice(n.text.clone()))).collect();
@@ -621,48 +620,8 @@ impl Workspace {
             (open, history)
         });
         let first = open.first().map(|d| d.id);
-        let working: Vec<AnyElement> = agents
-            .iter()
-            .map(|a| {
-                let kind = match a.kind {
-                    AgentKind::Manager => "Manager",
-                    AgentKind::Session => "Session",
-                    AgentKind::Reviewer => "Relecteur",
-                };
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(u(10.))
-                    .px(u(14.))
-                    .py(u(8.))
-                    .border_b_1()
-                    .border_color(theme::border_subtle())
-                    .child(ui::dot(Some(Tone::Running), true))
-                    .child(div().w(u(80.)).flex_none().text_size(u(12.)).font_weight(FontWeight::MEDIUM).child(kind))
-                    .child(mono(a.target.clone()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().truncate().text_size(u(12.)).text_color(theme::text_secondary()).child(a.title.clone()))
-                            .when_some(a.step(), |c, step| {
-                                c.child(div().truncate().text_size(u(11.)).text_color(theme::text_tertiary()).child(step.text.clone()))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(u(11.))
-                            .text_color(theme::text_tertiary())
-                            .child(format!("{} · {} jetons", ui::ago(a.started_at, now).replace("il y a ", "depuis "), zyvro_core::cost::format_tokens(a.tokens))),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        let no_agents = working.is_empty();
         let paused = self.agents.paused();
+        let now_sections = self.render_now(cx);
         let branch = self.snapshot.branch.clone().unwrap_or_else(|| "Ta branche".to_owned());
         let (follow_text, follow_tone, follow_button) = match self.agents.main_follow() {
             None | Some(git::Follow::UpToDate) | Some(git::Follow::Advanced(_)) => {
@@ -723,24 +682,14 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(u(24.))
-            .child(div().flex().flex_col().gap(u(10.)).child(section_title("Ta branche", None)).child(follow_card))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(u(10.))
-                    .child(section_title("Au travail", (!no_agents).then_some(agents.len())))
-                    .child(ui::card().overflow_hidden().children(working).when(no_agents, |c| {
-                        c.child(
-                            div()
-                                .px(u(14.))
-                                .py(u(12.))
-                                .text_size(u(12.))
-                                .text_color(theme::text_tertiary())
-                                .child(if paused { "Les agents sont suspendus (palette : « Suspendre ou reprendre les agents »)." } else { "Aucun agent ne travaille en ce moment." }),
-                        )
-                    })),
-            )
+            .when(paused, |page| {
+                page.child(
+                    div()
+                        .text_size(u(12.))
+                        .text_color(Tone::Attention.text())
+                        .child("Les agents sont suspendus : ceux qui travaillent finissent, aucun autre ne part (palette : « Suspendre ou reprendre les agents »)."),
+                )
+            })
             .when(!open.is_empty(), |page| {
                 page.child(
                     div()
@@ -751,6 +700,8 @@ impl Workspace {
                         .children(open.iter().map(|d| self.decision_card(d, None, first == Some(d.id), now, cx))),
                 )
             })
+            .children(now_sections)
+            .child(div().flex().flex_col().gap(u(10.)).child(section_title("Ta branche", None)).child(follow_card))
             .child(
                 div()
                     .flex()
