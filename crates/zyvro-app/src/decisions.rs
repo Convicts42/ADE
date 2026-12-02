@@ -7,7 +7,7 @@ use gpui_kit::{AnyElement, Context, FontWeight, div, relative};
 use zyvro_core::decision::{Decision, DecisionKind};
 
 use crate::screens::mono;
-use crate::theme::{self, FONT_MONO, Tone, u};
+use crate::theme::{self, Tone, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
 
@@ -69,7 +69,7 @@ impl Workspace {
                 .bg(gpui_kit::rgb(0x0A0B0F))
                 .border_1()
                 .border_color(theme::border_subtle())
-                .font_family(FONT_MONO)
+                .font_family(theme::font_mono())
                 .text_size(u(12.))
                 .text_color(gpui_kit::rgb(0xD5DAE3))
                 .child(c.clone())

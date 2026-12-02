@@ -12,7 +12,7 @@ use zyvro_engine::engine::now_ms;
 use super::{mono, section_title};
 use crate::actions as act;
 use crate::knowledge_view::{Editor, Field, ProjectTab};
-use crate::theme::{self, FONT_MONO, Tone, u};
+use crate::theme::{self, Tone, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
 
@@ -76,7 +76,7 @@ fn map_card(map: Option<&ProjectMap>, now: u64) -> impl IntoElement {
         )
         .child(match map {
             Some(m) => div()
-                .font_family(FONT_MONO)
+                .font_family(theme::font_mono())
                 .text_size(u(11.5))
                 .line_height(relative(1.5))
                 .text_color(theme::text_secondary())

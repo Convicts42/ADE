@@ -7,10 +7,10 @@ mod knowledge;
 mod settings;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, FontWeight, SharedString, div, relative};
-use zyvro_core::{Destination, IconName};
+use gpui_kit::{AnyElement, Context, FontWeight, div, relative};
+use zyvro_core::Destination;
 
-use crate::theme::{self, Tone, u};
+use crate::theme::{self, u};
 use crate::ui;
 use crate::workspace::Workspace;
 
@@ -56,49 +56,4 @@ fn screen_header(dest: Destination) -> impl IntoElement {
         )
 }
 
-/// ZEmpty : un état vide qui dit quoi faire, sans dramatiser.
-pub(crate) fn empty_state(icon: IconName, tone: Option<Tone>, title: &str, text: &str) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(u(12.))
-        .min_h(u(240.))
-        .p(u(28.))
-        .rounded(u(8.))
-        .border_1()
-        .border_dashed()
-        .border_color(theme::border_default())
-        .child(ui::tile(icon, 40., 20., tone))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(u(4.))
-                .child(div().text_size(u(15.)).font_weight(FontWeight::SEMIBOLD).child(title.to_owned()))
-                .child(
-                    div()
-                        .max_w(u(420.))
-                        .text_size(u(12.))
-                        .text_color(theme::text_secondary())
-                        .text_center()
-                        .child(text.to_owned()),
-                ),
-        )
-}
-
-/// Titre de section avec un compteur discret.
-pub(crate) fn section_title(title: &str, count: Option<usize>) -> Div {
-    div()
-        .flex()
-        .items_baseline()
-        .gap(u(8.))
-        .child(div().text_size(u(15.)).font_weight(FontWeight::SEMIBOLD).child(title.to_owned()))
-        .when_some(count, |d, n| d.child(div().text_size(u(12.)).text_color(theme::text_tertiary()).child(n.to_string())))
-}
-
-pub(crate) fn mono(text: impl Into<SharedString>) -> Div {
-    div().font_family(theme::FONT_MONO).text_size(u(11.)).text_color(theme::text_tertiary()).child(text.into())
-}
+pub(crate) use crate::ui::{empty_state, mono, section_title};

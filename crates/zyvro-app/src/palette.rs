@@ -10,7 +10,7 @@ use zyvro_core::command::{self, Command};
 use zyvro_core::{Action, IconName};
 
 use crate::actions as act;
-use crate::theme::{self, FONT_MONO, u};
+use crate::theme::{self, u};
 use crate::ui;
 
 pub enum PaletteEvent {
@@ -240,7 +240,7 @@ impl Render for Palette {
                                 .child("outil")
                                 .child(
                                     div()
-                                        .font_family(FONT_MONO)
+                                        .font_family(theme::font_mono())
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::text_secondary())
                                         .truncate()

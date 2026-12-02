@@ -1,7 +1,7 @@
 //! Modèle du domaine, tel que la coque le montre.
 //!
 //! Zyvro est un atelier où les agents écrivent le code et où l'humain dirige :
-//! l'humain donne une intention, un agent chef la découpe en tâches et les
+//! l'humain donne une intention, le manager la découpe en tâches et les
 //! répartit entre des agents parallèles ; Zyvro ne sollicite l'humain que
 //! quand une décision lui revient.
 
@@ -29,7 +29,7 @@ impl Destination {
     pub fn label(self) -> &'static str {
         match self {
             Self::Atelier => "Maintenant",
-            Self::Knowledge => "Projet",
+            Self::Knowledge => "Mémoire",
             Self::Costs => "Coûts",
             Self::Settings => "Réglages",
         }
@@ -38,8 +38,8 @@ impl Destination {
     /// Nom long, pour une infobulle.
     pub fn title(self) -> &'static str {
         match self {
-            Self::Atelier => "Maintenant : les agents au travail, la file, la consommation",
-            Self::Knowledge => "Projet : savoir, carte et décisions",
+            Self::Atelier => "Maintenant : qui travaille, la file, la consommation",
+            Self::Knowledge => "Mémoire : histoire, savoir et carte du projet",
             Self::Costs => "Coûts et limites des abonnements",
             Self::Settings => "Réglages",
         }
@@ -48,10 +48,10 @@ impl Destination {
     /// Indice court affiché à côté du nom dans la palette.
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Atelier => "agents au travail, file, consommation, ce que Zyvro a fait seul",
-            Self::Knowledge => "savoir, carte et décisions du projet",
+            Self::Atelier => "qui travaille, la file, la consommation",
+            Self::Knowledge => "histoire, savoir et carte du projet",
             Self::Costs => "jetons, limites des abonnements",
-            Self::Settings => "réglages du projet, vérifications",
+            Self::Settings => "autonomie, vérifications, agents",
         }
     }
 
@@ -59,15 +59,15 @@ impl Destination {
     pub fn summary(self) -> &'static str {
         match self {
             Self::Atelier => {
-                "Tout le projet en un coup d’œil : qui travaille sur quoi en parallèle, la file des tâches, la consommation, et ce que Zyvro a fait seul."
+                "Qui travaille sur quoi, ce qui attend son tour, et ce que Zyvro a fait seul."
             }
             Self::Knowledge => {
-                "Ce qui dure au-delà des intentions : ce qui a été livré, jour après jour ; tes décisions et le savoir des agents ; la carte du dépôt."
+                "Ce qui dure au-delà des intentions : ce qui a été livré, ce que les agents savent, la carte du dépôt."
             }
             Self::Costs => {
-                "Ce que consomment les agents et où en sont les abonnements : des jauges grises qui ne prennent la couleur qu’au-delà d’un seuil."
+                "Ce que consomment les agents et où en sont tes abonnements."
             }
-            Self::Settings => "Ce que Zyvro fait seul et jusqu’où, les vérifications du projet, la façon dont les agents sont lancés.",
+            Self::Settings => "Ce que Zyvro fait seul, les vérifications du projet et l’apparence.",
         }
     }
 
@@ -93,8 +93,8 @@ impl Destination {
     /// Raccourci affiché : « G puis A », « Ctrl , » pour Réglages.
     pub fn keys(self) -> &'static [&'static str] {
         match self {
-            Self::Atelier => &["G", "M"],
-            Self::Knowledge => &["G", "P"],
+            Self::Atelier => &["G", "N"],
+            Self::Knowledge => &["G", "M"],
             Self::Costs => &["G", "C"],
             Self::Settings => &["Ctrl", ","],
         }
@@ -274,8 +274,8 @@ mod tests {
 
     #[test]
     fn chords_map_to_rail_destinations() {
-        assert_eq!(Destination::from_chord('p'), Some(Destination::Knowledge));
-        assert_eq!(Destination::from_chord('M'), Some(Destination::Atelier));
+        assert_eq!(Destination::from_chord('m'), Some(Destination::Knowledge));
+        assert_eq!(Destination::from_chord('N'), Some(Destination::Atelier));
         assert_eq!(Destination::from_chord('x'), None);
     }
 

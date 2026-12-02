@@ -8,7 +8,7 @@ use zyvro_core::policy::Policy;
 use zyvro_core::{Actor, tools};
 
 use super::section_title;
-use crate::theme::{self, FONT_MONO, u};
+use crate::theme::{self, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
 
@@ -161,7 +161,7 @@ impl Workspace {
                         .rounded(u(5.))
                         .border_1()
                         .border_color(theme::border_default())
-                        .font_family(FONT_MONO)
+                        .font_family(theme::font_mono())
                         .text_size(u(12.))
                         .cursor_pointer()
                         .hover(|s| s.border_color(theme::focus_ring()))
@@ -247,6 +247,6 @@ fn block(title: &str, rows: &[(&str, String)]) -> impl IntoElement {
                 .border_b_1()
                 .border_color(theme::border_subtle())
                 .child(div().w(u(120.)).flex_none().text_size(u(12.)).font_weight(FontWeight::MEDIUM).text_color(theme::text_secondary()).child(label.to_string()))
-                .child(div().flex_1().min_w_0().truncate().font_family(FONT_MONO).text_size(u(12.)).child(value.clone()))
+                .child(div().flex_1().min_w_0().truncate().font_family(theme::font_mono()).text_size(u(12.)).child(value.clone()))
         })))
 }

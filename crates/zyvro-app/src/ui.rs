@@ -1,14 +1,30 @@
-//! Petits éléments partagés du design system : icône, touche, point d'état,
-//! compteur, jauge, tuile, avatar, bouton, pastille, barrières, étiquette.
+//! La bibliothèque de composants du design system Zyvro (voir `design/zds.css`).
+//!
+//! Tout écran se construit avec ces pièces : elles portent les états
+//! (survol, pressé, sélectionné, focus, désactivé), les échelles de
+//! `theme.rs` et le vocabulaire visuel (une teinte, une forme, un mot).
+//! Un composant qui manque s'ajoute ici, pas dans l'écran qui en a besoin.
+
+#![allow(dead_code)]
+
+use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Div, ElementId, FontWeight, Rgba, SharedString, Stateful, Svg, div, img, relative, svg};
+use gpui_kit::{
+    Animation, AnimationExt, AnyView, App, Context, Div, ElementId, FontWeight, Hsla, Rgba, ScrollHandle, SharedString, Stateful, Svg, Window,
+    div, img, pulsating_between, relative, svg,
+};
+use gpui_kit::base::{Scrollbar, ScrollbarMode};
 use zyvro_core::IconName;
 use zyvro_core::decision::{DecisionKind, Variant};
 use zyvro_core::work::{Flag, GateKind, GateState, Gates, Stage};
 
 use crate::assets::{LOGO_PATH, Shape, icon_path, shape_path};
-use crate::theme::{self, FONT_MONO, Tone, u};
+use crate::theme::{self, Identity, Tone, leading, radius, size, sp, text, u};
+
+// ---------------------------------------------------------------------------
+// Boutons
+// ---------------------------------------------------------------------------
 
 /// ZButton : primaire, secondaire, fantôme, danger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,40 +46,667 @@ impl From<Variant> for ButtonKind {
     }
 }
 
-/// Un bouton avec son raccourci affiché. `small` : 24 px au lieu de 28.
-pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: ButtonKind, key: Option<&str>, small: bool) -> Stateful<Div> {
-    let (bg, fg, border, hover_bg) = match kind {
-        ButtonKind::Primary => (theme::action_primary(), theme::text_on_solid(), None, theme::action_primary_hover()),
-        ButtonKind::Secondary => (theme::bg_hover(), theme::text_primary(), Some(theme::border_default()), theme::border_subtle()),
-        ButtonKind::Ghost => (gpui_kit::rgba(0x00000000), theme::text_secondary(), None, theme::bg_hover()),
-        ButtonKind::Danger => (gpui_kit::rgba(0x00000000), Tone::Danger.text(), Some(theme::border_default()), Tone::Danger.subtle()),
-    };
-    let on_solid = matches!(kind, ButtonKind::Primary);
+struct ButtonColors {
+    bg: Rgba,
+    fg: Rgba,
+    border: Option<Rgba>,
+    hover_bg: Rgba,
+    hover_border: Option<Rgba>,
+    active_bg: Rgba,
+}
+
+fn button_colors(kind: ButtonKind) -> ButtonColors {
+    match kind {
+        ButtonKind::Primary => ButtonColors {
+            bg: theme::action_primary(),
+            fg: theme::text_on_solid(),
+            border: None,
+            hover_bg: theme::action_primary_hover(),
+            hover_border: None,
+            active_bg: theme::action_primary_active(),
+        },
+        ButtonKind::Secondary => ButtonColors {
+            bg: theme::bg_hover(),
+            fg: theme::text_primary(),
+            border: Some(theme::border_default()),
+            hover_bg: theme::bg_active(),
+            hover_border: Some(theme::border_strong()),
+            active_bg: theme::bg_active(),
+        },
+        ButtonKind::Ghost => ButtonColors {
+            bg: theme::transparent(),
+            fg: theme::text_secondary(),
+            border: None,
+            hover_bg: theme::bg_hover(),
+            hover_border: None,
+            active_bg: theme::bg_active(),
+        },
+        ButtonKind::Danger => ButtonColors {
+            bg: theme::transparent(),
+            fg: Tone::Danger.text(),
+            border: Some(theme::border_default()),
+            hover_bg: Tone::Danger.subtle(),
+            hover_border: Some(Tone::Danger.border()),
+            active_bg: Tone::Danger.subtle(),
+        },
+    }
+}
+
+fn button_frame(id: impl Into<ElementId>, small: bool) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .gap(u(if small { 5. } else { 6. }))
-        .h(u(if small { 24. } else { 28. }))
-        .px(u(if small { 8. } else { 12. }))
-        .rounded(u(if small { 5. } else { 6. }))
-        .bg(bg)
-        .text_color(fg)
-        .text_size(u(if small { 12. } else { 12.5 }))
+        .gap(u(if small { sp::S2 + 1. } else { sp::S3 }))
+        .h(u(if small { size::CONTROL_SM } else { size::CONTROL }))
+        .px(u(if small { sp::S4 } else { sp::S6 }))
+        .rounded(u(if small { radius::SM } else { radius::MD }))
+        .text_size(u(if small { text::SM } else { text::CONTROL }))
         .font_weight(FontWeight::MEDIUM)
         .line_height(relative(1.))
         .whitespace_nowrap()
+        .border_1()
+}
+
+/// Un bouton avec son raccourci affiché. `small` : 24 px au lieu de 28.
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: ButtonKind, key: Option<&str>, small: bool) -> Stateful<Div> {
+    let c = button_colors(kind);
+    let on_solid = matches!(kind, ButtonKind::Primary);
+    let (hover_bg, hover_border, active_bg) = (c.hover_bg, c.hover_border, c.active_bg);
+    button_frame(id, small)
+        .bg(c.bg)
+        .text_color(c.fg)
+        .border_color(c.border.unwrap_or(theme::transparent()))
         .cursor_pointer()
-        .when_some(border, |d, b| d.border_1().border_color(b))
-        .hover(move |s| s.bg(hover_bg))
+        .hover(move |s| {
+            let s = s.bg(hover_bg);
+            match hover_border {
+                Some(b) => s.border_color(b),
+                None => s,
+            }
+        })
+        .active(move |s| s.bg(active_bg))
+        .focus_visible(|s| s.border_color(theme::focus_ring()))
         .child(label.into())
         .when_some(key, |d, k| d.child(kbd_in_button(k, on_solid)))
 }
 
+/// Bouton avec icône devant le libellé.
+pub fn button_icon(id: impl Into<ElementId>, icon_name: IconName, label: impl Into<SharedString>, kind: ButtonKind, small: bool) -> Stateful<Div> {
+    let c = button_colors(kind);
+    let (hover_bg, hover_border, active_bg) = (c.hover_bg, c.hover_border, c.active_bg);
+    button_frame(id, small)
+        .bg(c.bg)
+        .text_color(c.fg)
+        .border_color(c.border.unwrap_or(theme::transparent()))
+        .cursor_pointer()
+        .hover(move |s| {
+            let s = s.bg(hover_bg);
+            match hover_border {
+                Some(b) => s.border_color(b),
+                None => s,
+            }
+        })
+        .active(move |s| s.bg(active_bg))
+        .child(icon(icon_name, if small { 12. } else { 14. }, c.fg))
+        .child(label.into())
+}
+
+/// Bouton inactif : même gabarit, pas de survol, pas de clic (ne pas lui
+/// attacher de `on_click`). `busy` remplace le libellé par un état « en cours ».
+pub fn button_disabled(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: ButtonKind, small: bool) -> Stateful<Div> {
+    let c = button_colors(kind);
+    button_frame(id, small)
+        .bg(c.bg)
+        .text_color(c.fg)
+        .border_color(c.border.unwrap_or(theme::transparent()))
+        .opacity(0.45)
+        .cursor_not_allowed()
+        .child(label.into())
+}
+
+/// Bouton occupé (une lecture, un envoi) : libellé et point qui pulse, sans clic.
+pub fn button_busy(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: ButtonKind, small: bool) -> Stateful<Div> {
+    let c = button_colors(kind);
+    let id: ElementId = id.into();
+    button_frame(id.clone(), small)
+        .bg(c.bg)
+        .text_color(c.fg)
+        .border_color(c.border.unwrap_or(theme::transparent()))
+        .cursor_default()
+        .child(pulse(id, div().size(u(6.)).rounded_full().bg(c.fg)))
+        .child(label.into())
+}
+
+/// Bouton carré avec icône seule. L'infobulle est obligatoire : une icône
+/// seule ne dit pas toujours ce qu'elle fait.
+pub fn icon_button(id: impl Into<ElementId>, name: IconName, hint: impl Into<SharedString>) -> Stateful<Div> {
+    icon_button_sized(id, name, hint, size::CONTROL_SM, 14.)
+}
+
+pub fn icon_button_sized(id: impl Into<ElementId>, name: IconName, hint: impl Into<SharedString>, box_size: f32, icon_size: f32) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(u(box_size))
+        .rounded(u(radius::SM))
+        .cursor_pointer()
+        .group(HOVER)
+        .hover(|s| s.bg(theme::bg_hover()))
+        .active(|s| s.bg(theme::bg_active()))
+        .tooltip(tooltip(hint))
+        .child(icon_hover(name, icon_size, theme::text_tertiary(), theme::text_primary()))
+}
+
+/// Cadre d'un bouton icône sans icône imposée (contenu libre : glyphes de fenêtre…).
+pub fn icon_button_frame(id: impl Into<ElementId>, hint: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(u(size::CONTROL_SM))
+        .rounded(u(radius::SM))
+        .cursor_pointer()
+        .group(HOVER)
+        .hover(|s| s.bg(theme::bg_hover()))
+        .active(|s| s.bg(theme::bg_active()))
+        .tooltip(tooltip(hint))
+}
+
+// ---------------------------------------------------------------------------
+// Infobulle
+// ---------------------------------------------------------------------------
+
+/// Le contenu d'une infobulle : un texte court, et éventuellement des touches.
+pub struct TooltipView {
+    text: SharedString,
+    keys: Vec<SharedString>,
+}
+
+impl Render for TooltipView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // GPUI place l'infobulle au pointeur : un petit décalage la dégage du curseur.
+        div().pl(u(sp::S4)).pt(u(sp::S6)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(sp::S4))
+                .max_w(u(320.))
+                .px(u(sp::S4))
+                .py(u(5.))
+                .rounded(u(radius::SM))
+                .bg(theme::tooltip_bg())
+                .text_color(theme::tooltip_fg())
+                .text_size(u(text::SM))
+                .font_weight(FontWeight::MEDIUM)
+                .line_height(relative(leading::NORMAL))
+                .shadow(theme::shadow(2))
+                .child(self.text.clone())
+                .children(self.keys.iter().map(|k| {
+                    div()
+                        .flex_none()
+                        .px(u(sp::S2))
+                        .rounded(u(radius::XS))
+                        .border_1()
+                        .border_color(gpui_kit::rgba(0x00000033))
+                        .font_family(theme::font_mono())
+                        .text_size(u(text::XXS))
+                        .child(k.clone())
+                })),
+        )
+    }
+}
+
+/// À passer à `.tooltip(...)` d'un élément qui a un id.
+pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    move |_, cx| cx.new(|_| TooltipView { text: text.clone(), keys: Vec::new() }).into()
+}
+
+/// Infobulle avec raccourci (« Nouvelle intention  Ctrl N »).
+pub fn tooltip_keys(text: impl Into<SharedString>, keys: &[&str]) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    let keys: Vec<SharedString> = keys.iter().map(|k| SharedString::from(k.to_string())).collect();
+    move |_, cx| cx.new(|_| TooltipView { text: text.clone(), keys: keys.clone() }).into()
+}
+
+// ---------------------------------------------------------------------------
+// Lignes, onglets, choix
+// ---------------------------------------------------------------------------
+
+/// Ce qui précède le libellé d'une ligne de liste.
+pub enum Lead {
+    None,
+    Icon(IconName),
+    Dot(Option<Tone>),
+    /// Point qui pulse : quelque chose tourne.
+    Running,
+}
+
+/// Ligne de liste unique (barre latérale, menu, palette) : la sélection reste
+/// visible au survol, le pressé s'assombrit, le focus clavier se voit.
+/// Renvoie un `Stateful<Div>` : le clic est à attacher par l'appelant.
+pub fn list_row(id: impl Into<ElementId>, lead: Lead, label: impl Into<SharedString>, selected: bool) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let fg = if selected { theme::text_primary() } else { theme::text_secondary() };
+    let lead_el = match lead {
+        Lead::None => None,
+        Lead::Icon(name) => Some(icon_hover(name, 16., if selected { theme::text_primary() } else { theme::text_tertiary() }, theme::text_primary()).into_any_element()),
+        Lead::Dot(tone) => Some(div().flex().items_center().justify_center().size(u(16.)).child(dot(tone, true)).into_any_element()),
+        Lead::Running => Some(div().flex().items_center().justify_center().size(u(16.)).child(running_dot(id.clone(), true)).into_any_element()),
+    };
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(u(sp::S5))
+        .h(u(size::ROW))
+        .px(u(sp::S4))
+        .rounded(u(radius::MD))
+        .cursor_pointer()
+        .group(HOVER)
+        .text_size(u(text::CONTROL))
+        .text_color(fg)
+        .when(selected, |d| d.bg(theme::bg_selected()).hover(|s| s.bg(theme::bg_selected())))
+        .when(!selected, |d| d.hover(|s| s.bg(theme::bg_hover()).text_color(theme::text_primary())))
+        .active(|s| s.bg(theme::bg_active()))
+        .children(lead_el)
+        .child(div().flex_1().min_w_0().truncate().child(label.into()))
+}
+
+/// Onglets soulignés (34 px, graisse medium : la largeur ne bouge pas à la sélection).
+pub fn tabs(children: impl IntoIterator<Item = Stateful<Div>>) -> Div {
+    div().flex().flex_none().items_end().gap(u(sp::S8)).border_b_1().border_color(theme::border_subtle()).children(children)
+}
+
+/// Un onglet : à placer dans [`tabs`], le clic est à attacher.
+pub fn tab(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, count: Option<usize>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(u(sp::S3))
+        .h(u(size::CONTROL_LG))
+        .border_b_2()
+        .border_color(if on { theme::focus_ring() } else { theme::transparent() })
+        .text_size(u(text::BASE))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if on { theme::text_primary() } else { theme::text_secondary() })
+        .cursor_pointer()
+        .hover(|s| s.text_color(theme::text_primary()))
+        .child(label.into())
+        .when_some(count, |d, n| d.child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(n.to_string())))
+}
+
+/// Contrôle segmenté : un choix parmi quelques-uns.
+pub fn segmented(children: impl IntoIterator<Item = Stateful<Div>>) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .p(u(sp::S1))
+        .gap(u(sp::S1))
+        .rounded(u(7.))
+        .bg(theme::bg_inset())
+        .border_1()
+        .border_color(theme::border_subtle())
+        .children(children)
+}
+
+/// Un segment : à placer dans [`segmented`], le clic est à attacher.
+pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(u(size::CONTROL_SM - 2.))
+        .px(u(sp::S5))
+        .rounded(u(radius::SM))
+        .text_size(u(text::SM))
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .when(on, |d| d.bg(theme::bg_hover()).text_color(theme::text_primary()).border_1().border_color(theme::border_default()))
+        .when(!on, |d| d.text_color(theme::text_secondary()).hover(|s| s.text_color(theme::text_primary())))
+        .child(label.into())
+}
+
+/// Interrupteur marche/arrêt (30 × 18).
+pub fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .relative()
+        .flex_none()
+        .w(u(30.))
+        .h(u(18.))
+        .rounded_full()
+        .cursor_pointer()
+        .bg(if on { theme::action_primary() } else { theme::border_strong() })
+        .hover(move |s| s.bg(if on { theme::action_primary_hover() } else { theme::text_disabled() }))
+        .child(
+            div()
+                .absolute()
+                .top(u(3.))
+                .left(u(if on { 15. } else { 3. }))
+                .size(u(12.))
+                .rounded_full()
+                .bg(if on { theme::text_on_solid() } else { theme::text_primary() }),
+        )
+}
+
+// ---------------------------------------------------------------------------
+// Surfaces
+// ---------------------------------------------------------------------------
+
+/// Une carte (surface surélevée).
+pub fn card() -> Div {
+    div().bg(theme::bg_raised()).border_1().border_color(theme::border_subtle()).rounded(u(radius::LG))
+}
+
+/// Carte bordée d'une teinte d'état (agent en cours, échec, attente).
+pub fn card_tone(tone: Tone) -> Div {
+    div().bg(theme::bg_raised()).border_1().border_color(tone.border()).rounded(u(radius::LG))
+}
+
+/// Carte cliquable en entier : survol, pressé, sélection.
+pub fn card_interactive(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .bg(theme::bg_raised())
+        .border_1()
+        .border_color(if selected { theme::focus_ring() } else { theme::border_subtle() })
+        .rounded(u(radius::LG))
+        .cursor_pointer()
+        .when(selected, |d| d.bg(theme::bg_selected()))
+        .when(!selected, |d| d.hover(|s| s.bg(theme::bg_hover()).border_color(theme::border_default())))
+        .active(|s| s.bg(theme::bg_active()))
+}
+
+/// Surface en creux : code, pistes, cadres de saisie.
+pub fn inset() -> Div {
+    div().bg(theme::bg_inset()).border_1().border_color(theme::border_subtle()).rounded(u(radius::MD))
+}
+
+/// Un bandeau : icône teintée, titre, texte, actions à droite.
+pub fn banner(tone: Tone, icon_name: IconName, title: impl Into<SharedString>, body: Option<SharedString>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(u(sp::S5))
+        .min_h(u(48.))
+        .py(u(sp::S4))
+        .pl(u(sp::S6))
+        .pr(u(sp::S4))
+        .rounded(u(radius::LG))
+        .border_1()
+        .border_color(tone.border())
+        .bg(tone.subtle())
+        .child(icon(icon_name, 16., tone.text()))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(u(sp::S1))
+                .child(div().text_size(u(text::BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text_primary()).child(title.into()))
+                .when_some(body, |d, b| d.child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).child(b))),
+        )
+}
+
+/// Une rangée d'actions alignées à droite (boutons d'une décision, d'un bandeau).
+pub fn actions(children: impl IntoIterator<Item = impl IntoElement>) -> Div {
+    div().flex().flex_none().flex_wrap().items_center().gap(u(sp::S4)).children(children)
+}
+
+/// Le cadre d'un champ de saisie : creux, bordure qui se renforce au survol,
+/// anneau au focus. `focused` vient de l'appelant (le focus vit dans l'entrée).
+pub fn input_frame(focused: bool, invalid: bool) -> Div {
+    let border = if invalid {
+        Tone::Danger.border()
+    } else if focused {
+        theme::focus_ring()
+    } else {
+        theme::border_default()
+    };
+    div()
+        .bg(theme::bg_inset())
+        .border_1()
+        .border_color(border)
+        .rounded(u(radius::MD))
+        .text_size(u(text::BASE))
+        .when(!focused && !invalid, |d| d.hover(|s| s.border_color(theme::border_strong())))
+}
+
+/// Un champ complet : libellé au-dessus, aide ou erreur en dessous.
+pub fn field(label_text: impl Into<SharedString>, input: impl IntoElement, help: Option<SharedString>, error: Option<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(u(sp::S3))
+        .min_w_0()
+        .child(div().text_size(u(text::SM)).font_weight(FontWeight::MEDIUM).text_color(theme::text_secondary()).child(label_text.into()))
+        .child(input)
+        .when_some(error, |d, e| d.child(div().text_size(u(text::XS)).text_color(Tone::Danger.text()).child(e)))
+        .when_some(help, |d, h| d.child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(h)))
+}
+
+/// Une ligne de tableau ou de réglage (40 px, filet en bas, survol optionnel).
+pub fn row() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(u(sp::S5))
+        .min_h(u(size::ROW_TALL))
+        .px(u(sp::S6))
+        .border_b_1()
+        .border_color(theme::border_subtle())
+}
+
+/// En-tête de tableau : libellés en petites capitales.
+pub fn table_header(children: impl IntoIterator<Item = impl IntoElement>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(u(sp::S5))
+        .h(u(size::ROW_COMPACT))
+        .px(u(sp::S6))
+        .border_b_1()
+        .border_color(theme::border_subtle())
+        .text_size(u(text::XXS))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::text_tertiary())
+        .children(children)
+}
+
+/// Un chiffre clé : libellé, valeur, détail.
+pub fn stat_tile(label_text: impl Into<SharedString>, value: impl Into<SharedString>, detail: Option<SharedString>, tone: Option<Tone>) -> Div {
+    card()
+        .flex()
+        .flex_col()
+        .gap(u(sp::S2))
+        .flex_1()
+        .min_w(u(150.))
+        .px(u(sp::S7))
+        .py(u(sp::S6))
+        .child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).truncate().child(label_text.into()))
+        .child(
+            div()
+                .text_size(u(text::LG))
+                .font_weight(FontWeight::SEMIBOLD)
+                .font_features(theme::tabular())
+                .line_height(relative(leading::TIGHT))
+                .text_color(tone.map_or(theme::text_primary(), Tone::text))
+                .child(value.into()),
+        )
+        .when_some(detail, |d, t| d.child(div().text_size(u(text::XS)).text_color(theme::text_secondary()).child(t)))
+}
+
+/// Libellé et valeur au-dessus d'une jauge ; la valeur prend la teinte du seuil.
+pub fn meter_head(label_text: impl Into<SharedString>, value: impl Into<SharedString>, tone: Option<Tone>) -> Div {
+    div()
+        .flex()
+        .items_baseline()
+        .justify_between()
+        .gap(u(sp::S4))
+        .child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).truncate().child(label_text.into()))
+        .child(
+            div()
+                .flex_none()
+                .text_size(u(text::BASE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .font_features(theme::tabular())
+                .text_color(tone.map_or(theme::text_primary(), Tone::text))
+                .child(value.into()),
+        )
+}
+
+/// Un bloc gris qui tient la place pendant un chargement.
+pub fn skeleton(width: Option<f32>, height: f32) -> Div {
+    div()
+        .h(u(height))
+        .when_some(width, |d, w| d.w(u(w)))
+        .when(width.is_none(), |d| d.w_full())
+        .rounded(u(radius::SM))
+        .bg(theme::bg_hover())
+}
+
+/// Quelques lignes grises qui pulsent doucement : « ça arrive ».
+pub fn skeleton_lines(id: impl Into<ElementId>, lines: usize) -> impl IntoElement {
+    let widths = [1.0_f32, 0.92, 0.75, 0.86, 0.6];
+    pulse(
+        id,
+        div().flex().flex_col().gap(u(sp::S4)).children((0..lines).map(|i| {
+            div().h(u(10.)).w(relative(widths[i % widths.len()])).rounded(u(radius::SM)).bg(theme::bg_hover())
+        })),
+    )
+}
+
+/// ZEmpty : un état vide qui dit quoi faire, sans dramatiser.
+pub fn empty_state(icon_name: IconName, tone: Option<Tone>, title: &str, body: &str) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(u(sp::S6))
+        .min_h(u(220.))
+        .p(u(sp::S10))
+        .rounded(u(radius::LG))
+        .border_1()
+        .border_dashed()
+        .border_color(theme::border_default())
+        .child(tile(icon_name, 40., 20., tone))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(u(sp::S2))
+                .child(div().text_size(u(text::MD)).font_weight(FontWeight::SEMIBOLD).child(title.to_owned()))
+                .child(div().max_w(u(420.)).text_size(u(text::SM)).text_color(theme::text_secondary()).text_center().child(body.to_owned())),
+        )
+}
+
+/// Titre de section, avec un compteur discret.
+pub fn section_title(title: &str, count: Option<usize>) -> Div {
+    div()
+        .flex()
+        .items_baseline()
+        .gap(u(sp::S4))
+        .child(div().text_size(u(text::MD)).font_weight(FontWeight::SEMIBOLD).child(title.to_owned()))
+        .when_some(count, |d, n| d.child(div().text_size(u(text::SM)).text_color(theme::text_tertiary()).child(n.to_string())))
+}
+
+/// Texte à chasse fixe, discret (identifiants, chemins, commandes).
+pub fn mono(t: impl Into<SharedString>) -> Div {
+    div().font_family(theme::font_mono()).text_size(u(text::XS)).text_color(theme::text_tertiary()).child(t.into())
+}
+
+/// Un bloc de code : creux, mono, retour à la ligne.
+pub fn code_block(t: impl Into<SharedString>) -> Div {
+    inset()
+        .px(u(sp::S6))
+        .py(u(sp::S4))
+        .font_family(theme::font_mono())
+        .text_size(u(text::SM))
+        .line_height(relative(leading::NORMAL))
+        .text_color(theme::text_code())
+        .child(t.into())
+}
+
+/// Séparateur vertical.
+pub fn vdivider() -> Div {
+    div().w(u(1.)).flex_none().self_stretch().bg(theme::border_subtle())
+}
+
+/// Séparateur horizontal.
+pub fn hdivider() -> Div {
+    div().h(u(1.)).flex_none().w_full().bg(theme::border_subtle())
+}
+
+// ---------------------------------------------------------------------------
+// Défilement
+// ---------------------------------------------------------------------------
+
+/// Une zone qui défile verticalement, avec sa barre (discrète, visible au
+/// défilement). `content` doit avoir un id ; `handle` vit dans l'état de l'appelant.
+/// Le conteneur renvoyé prend la place disponible (`flex_1`, `min_h_0`).
+pub fn scroll_y(id: impl Into<ElementId>, handle: &ScrollHandle, content: Stateful<Div>) -> Div {
+    let id: ElementId = id.into();
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .child(content.track_scroll(handle).overflow_y_scroll().size_full())
+        .child(div().absolute().inset_0().child(Scrollbar::vertical(handle).id(id).mode(ScrollbarMode::Scrolling).viewport_from_layout()))
+}
+
+// ---------------------------------------------------------------------------
+// Mouvement
+// ---------------------------------------------------------------------------
+
+/// Fait pulser un élément (opacité 0,4 ↔ 1), sans redessiner plus de 24 fois
+/// par seconde ; immobile si le système demande de réduire les animations.
+pub fn pulse<E: IntoElement + Styled + 'static>(id: impl Into<ElementId>, el: E) -> impl IntoElement {
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(1600)).repeat().with_easing(pulsating_between(0.35, 1.0)).with_max_fps(24.),
+        |el, t| el.opacity(t),
+    )
+}
+
+/// Apparition douce (fondu de 0 à 1) d'un calque : palette, menu, toast.
+pub fn fade_in<E: IntoElement + Styled + 'static>(id: impl Into<ElementId>, el: E) -> impl IntoElement {
+    el.with_animation(id, Animation::new(Duration::from_millis(theme::motion::FAST)), |el, t| el.opacity(t))
+}
+
+/// Point « en cours » : l'anneau de [`dot`] qui pulse.
+pub fn running_dot(id: impl Into<ElementId>, small: bool) -> impl IntoElement {
+    let s = if small { 6. } else { 8. };
+    pulse(
+        id,
+        div().flex_none().size(u(s + 1.)).rounded_full().border(u(if small { 1.5 } else { 2. })).border_color(Tone::Running.solid()),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Pastilles, étiquettes, états
+// ---------------------------------------------------------------------------
+
 /// ZPill : une teinte, une forme, un mot.
-pub fn pill(text: impl Into<SharedString>, tone: Option<Tone>, small: bool) -> Div {
+pub fn pill(t: impl Into<SharedString>, tone: Option<Tone>, small: bool) -> Div {
     let (bg, fg) = match tone {
         Some(t) => (t.subtle(), t.text()),
         None => (Tone::Neutral.subtle(), Tone::Neutral.text()),
@@ -72,19 +715,19 @@ pub fn pill(text: impl Into<SharedString>, tone: Option<Tone>, small: bool) -> D
         .flex()
         .flex_none()
         .items_center()
-        .gap(u(if small { 5. } else { 6. }))
+        .gap(u(if small { sp::S2 + 1. } else { sp::S3 }))
         .h(u(if small { 18. } else { 20. }))
-        .pl(u(if small { 6. } else { 7. }))
-        .pr(u(if small { 7. } else { 8. }))
+        .pl(u(if small { sp::S3 } else { 7. }))
+        .pr(u(if small { 7. } else { sp::S4 }))
         .rounded_full()
         .bg(bg)
         .text_color(fg)
-        .text_size(u(if small { 11. } else { 11.5 }))
+        .text_size(u(if small { text::XS } else { 11.5 }))
         .font_weight(FontWeight::MEDIUM)
         .line_height(relative(1.))
         .whitespace_nowrap()
         .child(dot(tone, true))
-        .child(text.into())
+        .child(t.into())
 }
 
 pub fn flag_tone(flag: Flag) -> Tone {
@@ -124,89 +767,92 @@ pub fn decision_style(kind: DecisionKind) -> (IconName, Tone) {
 
 /// ZGates : build, tests, format, revue, approbation, fusion.
 pub fn gates(g: &Gates, small: bool) -> Div {
-    let size = if small { 14. } else { 18. };
+    let s = if small { 14. } else { 18. };
     div().flex().flex_none().gap(u(3.)).children(GateKind::ALL.map(|kind| {
         let cell = div()
             .flex()
             .items_center()
             .justify_center()
-            .size(u(size))
-            .rounded(u(if small { 3. } else { 4. }))
+            .size(u(s))
+            .rounded(u(if small { radius::XS } else { 4. }))
             .border_1()
-            .font_family(FONT_MONO)
+            .font_family(theme::font_mono())
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(u(if small { 8.5 } else { 10. }))
             .line_height(relative(1.))
             .child(kind.letter().to_string());
         match g.get(kind) {
             GateState::Pending => cell.border_dashed().border_color(theme::border_default()).text_color(theme::text_tertiary()),
-            GateState::Running => cell.bg(Tone::Running.subtle()).border_color(Tone::Running.solid()).text_color(Tone::Running.text()),
-            GateState::Passed => cell.bg(Tone::Success.subtle()).border_color(gpui_kit::rgba(0x00000000)).text_color(Tone::Success.text()),
-            GateState::Failed => cell.bg(Tone::Danger.subtle()).border_color(Tone::Danger.solid()).text_color(Tone::Danger.text()),
-            GateState::Waiting => cell.bg(Tone::Attention.subtle()).border_color(Tone::Attention.solid()).text_color(Tone::Attention.text()),
+            GateState::Running => cell.bg(Tone::Running.subtle()).border_color(Tone::Running.border()).text_color(Tone::Running.text()),
+            GateState::Passed => cell.bg(Tone::Success.subtle()).border_color(theme::transparent()).text_color(Tone::Success.text()),
+            GateState::Failed => cell.bg(Tone::Danger.subtle()).border_color(Tone::Danger.border()).text_color(Tone::Danger.text()),
+            GateState::Waiting => cell.bg(Tone::Attention.subtle()).border_color(Tone::Attention.border()).text_color(Tone::Attention.text()),
         }
     }))
 }
 
-/// ZTag : une étiquette qui informe.
-pub fn tag(text: impl Into<SharedString>) -> Div {
+/// ZTag : une étiquette qui informe. Tronquée si la place manque.
+pub fn tag(t: impl Into<SharedString>) -> Div {
     div()
         .flex()
-        .flex_none()
         .items_center()
         .gap(u(5.))
-        .h(u(20.))
-        .px(u(6.))
-        .rounded(u(4.))
+        .h(u(22.))
+        .px(u(7.))
+        .rounded(u(radius::SM))
         .border_1()
         .border_color(theme::border_subtle())
         .text_color(theme::text_secondary())
-        .text_size(u(11.5))
+        .text_size(u(text::XS))
         .line_height(relative(1.))
         .whitespace_nowrap()
         .min_w_0()
         .overflow_hidden()
-        .child(text.into())
+        .child(div().truncate().child(t.into()))
 }
 
-/// Une carte (surface surélevée).
-pub fn card() -> Div {
-    div().bg(theme::bg_raised()).border_1().border_color(theme::border_subtle()).rounded(u(8.))
+/// Marque d'identité d'un agent (Claude, Codex, Zyvro) : petite étiquette teintée.
+pub fn identity_mark(who: Identity, t: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(u(18.))
+        .px(u(sp::S3))
+        .rounded(u(radius::XS))
+        .border_1()
+        .border_color(who.border())
+        .bg(who.bg())
+        .text_color(who.fg())
+        .text_size(u(text::XXS))
+        .font_weight(FontWeight::MEDIUM)
+        .line_height(relative(1.))
+        .whitespace_nowrap()
+        .child(t.into())
 }
 
-/// Durée écoulée, lisible : « à l'instant », « il y a 4 min ».
-pub fn ago(at_ms: u64, now_ms: u64) -> String {
-    let s = now_ms.saturating_sub(at_ms) / 1000;
-    match s {
-        0..=59 => "à l’instant".to_owned(),
-        60..=3599 => format!("il y a {} min", s / 60),
-        3600..=86_399 => format!("il y a {} h", s / 3600),
-        _ => format!("il y a {} j", s / 86_400),
-    }
-}
-
-/// Nom du groupe de survol : un conteneur marqué `.group(HOVER)` fait changer
+/// Nom de groupe de survol : un conteneur marqué `.group(HOVER)` fait changer
 /// la couleur des icônes créées par [`icon_hover`] quand on le survole.
 pub const HOVER: &str = "zyvro-hover";
 
 /// ZIcon : une icône en trait. GPUI ne transmet pas la couleur du texte aux
 /// SVG : elle est donc toujours explicite.
-pub fn icon(name: IconName, size: f32, color: Rgba) -> Svg {
-    svg().path(icon_path(name, size)).size(u(size)).flex_none().text_color(color)
+pub fn icon(name: IconName, s: f32, color: Rgba) -> Svg {
+    svg().path(icon_path(name, s)).size(u(s)).flex_none().text_color(color)
 }
 
 /// Icône qui prend `hover` quand son conteneur `.group(HOVER)` est survolé.
-pub fn icon_hover(name: IconName, size: f32, color: Rgba, hover: Rgba) -> Svg {
-    icon(name, size, color).group_hover(HOVER, move |s| s.text_color(hover))
+pub fn icon_hover(name: IconName, s: f32, color: Rgba, hover: Rgba) -> Svg {
+    icon(name, s, color).group_hover(HOVER, move |st| st.text_color(hover))
 }
 
 /// Le logo Zyvro (le dégradé de marque lui est réservé).
-pub fn logo(size: f32) -> impl IntoElement {
-    img(LOGO_PATH).size(u(size)).flex_none()
+pub fn logo(s: f32) -> impl IntoElement {
+    img(LOGO_PATH).size(u(s)).flex_none()
 }
 
 /// Une touche de clavier.
-pub fn kbd(label: impl Into<SharedString>) -> Div {
+pub fn kbd(label_text: impl Into<SharedString>) -> Div {
     div()
         .flex()
         .flex_none()
@@ -214,17 +860,17 @@ pub fn kbd(label: impl Into<SharedString>) -> Div {
         .justify_center()
         .h(u(18.))
         .min_w(u(18.))
-        .px(u(4.))
+        .px(u(sp::S2))
         .rounded(u(4.))
         .border_1()
         .border_b_2()
         .border_color(theme::border_default())
         .bg(theme::bg_raised())
         .text_color(theme::text_secondary())
-        .font_family(FONT_MONO)
-        .text_size(u(10.5))
+        .font_family(theme::font_mono())
+        .text_size(u(text::XXS))
         .line_height(relative(1.))
-        .child(label.into())
+        .child(label_text.into())
 }
 
 /// Plusieurs touches côte à côte (« Ctrl K », « G P »).
@@ -238,25 +884,25 @@ pub fn kbd_group(keys: &[&str]) -> Div {
 }
 
 /// Touche discrète, à l'intérieur d'un bouton.
-pub fn kbd_in_button(label: &str, on_solid: bool) -> Div {
+pub fn kbd_in_button(label_text: &str, on_solid: bool) -> Div {
     let color = if on_solid { theme::text_on_solid() } else { theme::text_tertiary() };
-    let border = if on_solid { gpui_kit::rgba(0xFFFFFF61) } else { theme::border_default() };
+    let border = if on_solid { theme::border_on_solid() } else { theme::border_default() };
     div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .h(u(14.))
-        .min_w(u(14.))
+        .h(u(16.))
+        .min_w(u(16.))
         .px(u(3.))
-        .rounded(u(3.))
+        .rounded(u(radius::XS))
         .border_1()
         .border_color(border)
         .text_color(color)
-        .font_family(FONT_MONO)
-        .text_size(u(9.5))
+        .font_family(theme::font_mono())
+        .text_size(u(10.))
         .line_height(relative(1.))
-        .child(label.to_string())
+        .child(label_text.to_string())
 }
 
 /// Point d'état : la forme dit l'état autant que la couleur.
@@ -276,28 +922,33 @@ pub fn dot(tone: Option<Tone>, small: bool) -> impl IntoElement {
         // Triangle : un seuil est franchi.
         Some(Tone::Drift) => shape(Shape::Triangle, s + 1., Tone::Drift.solid()).into_any_element(),
         // Carré : échec.
-        Some(Tone::Danger) => div()
-            .flex_none()
-            .size(u(s))
-            .rounded(u(1.5))
-            .bg(Tone::Danger.solid())
-            .into_any_element(),
+        Some(Tone::Danger) => div().flex_none().size(u(s)).rounded(u(1.5)).bg(Tone::Danger.solid()).into_any_element(),
         Some(Tone::Accent) => disc(s, Tone::Accent.text()).into_any_element(),
         Some(tone) => disc(s, tone.solid()).into_any_element(),
         None => disc(s, Tone::Neutral.solid()).into_any_element(),
     }
 }
 
-fn disc(size: f32, color: Rgba) -> Div {
-    div().flex_none().size(u(size)).rounded_full().bg(color)
+fn disc(s: f32, color: Rgba) -> Div {
+    div().flex_none().size(u(s)).rounded_full().bg(color)
 }
 
-fn shape(shape: Shape, size: f32, color: Rgba) -> Svg {
-    svg().path(shape_path(shape)).size(u(size)).flex_none().text_color(color)
+fn shape(sh: Shape, s: f32, color: Rgba) -> Svg {
+    svg().path(shape_path(sh)).size(u(s)).flex_none().text_color(color)
 }
 
 /// Compteur ambre : n'apparaît que si quelqu'un est attendu.
 pub fn badge(count: u32) -> Div {
+    badge_tone(count, Tone::Attention)
+}
+
+/// Compteur d'une autre teinte : neutre (un simple nombre), danger (des échecs).
+pub fn badge_tone(count: u32, tone: Tone) -> Div {
+    let (bg, fg) = match tone {
+        Tone::Attention => (Tone::Attention.solid(), theme::text_on_attention()),
+        Tone::Neutral => (theme::bg_active(), theme::text_secondary()),
+        t => (t.solid(), theme::text_on_solid()),
+    };
     div()
         .flex()
         .flex_none()
@@ -305,46 +956,48 @@ pub fn badge(count: u32) -> Div {
         .justify_center()
         .h(u(16.))
         .min_w(u(16.))
-        .px(u(4.))
+        .px(u(sp::S2))
         .rounded_full()
-        .bg(Tone::Attention.solid())
-        .text_color(theme::text_on_attention())
-        .text_size(u(10.5))
+        .bg(bg)
+        .text_color(fg)
+        .text_size(u(text::XXS))
         .font_weight(FontWeight::BOLD)
+        .font_features(theme::tabular())
         .line_height(relative(1.))
         .child(count.to_string())
 }
 
 /// Jauge : neutre sous le seuil, colorée au-delà ; un repère marque le seuil.
+/// `width` : `None` pour prendre toute la largeur.
 pub fn meter(percent: u8, tone: Option<Tone>, width: f32, threshold: f32) -> Div {
+    meter_sized(percent, tone, Some(width), threshold, false)
+}
+
+pub fn meter_sized(percent: u8, tone: Option<Tone>, width: Option<f32>, threshold: f32, large: bool) -> Div {
     let fill = tone.map_or(theme::text_tertiary(), Tone::solid);
+    let h = if large { 6. } else { 4. };
     div()
         .relative()
         .flex_none()
-        .w(u(width))
-        .h(u(4.))
+        .when_some(width, |d, w| d.w(u(w)))
+        .when(width.is_none(), |d| d.w_full())
+        .h(u(h))
         .rounded_full()
         .bg(theme::border_subtle())
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .top_0()
-                .bottom_0()
-                .w(relative(f32::from(percent.min(100)) / 100.))
-                .rounded_full()
-                .bg(fill),
-        )
-        .child(
-            div()
-                .absolute()
-                .top(u(-3.))
-                .bottom(u(-3.))
-                .left(relative(threshold))
-                .w(u(2.))
-                .rounded(u(1.))
-                .bg(theme::text_secondary()),
-        )
+        .child(div().absolute().left_0().top_0().bottom_0().w(relative(f32::from(percent.min(100)) / 100.)).rounded_full().bg(fill))
+        .when(threshold > 0. && threshold < 1., |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(u(-3.))
+                    .bottom(u(-3.))
+                    .left(relative(threshold))
+                    .ml(u(-1.))
+                    .w(u(2.))
+                    .rounded(u(1.))
+                    .bg(theme::text_secondary()),
+            )
+        })
 }
 
 /// Tuile d'icône : la teinte dit le rôle.
@@ -359,38 +1012,106 @@ pub fn tile(name: IconName, tile_size: f32, icon_size: f32, tone: Option<Tone>) 
         .items_center()
         .justify_center()
         .size(u(tile_size))
-        .rounded(u(if tile_size >= 40. { 10. } else if tile_size >= 32. { 8. } else { 6. }))
+        .rounded(u(if tile_size >= 40. { 10. } else if tile_size >= 32. { radius::LG } else { radius::MD }))
         .bg(bg)
         .child(icon(name, icon_size, fg))
 }
 
 /// ZMark humain : des initiales sur l'ardoise.
-pub fn avatar(initials: &str, size: f32) -> Div {
+pub fn avatar(initials: &str, s: f32) -> Div {
     div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .size(u(size))
+        .size(u(s))
         .rounded_full()
         .bg(theme::identity_human())
         .text_color(theme::text_primary())
-        .text_size(u(if size <= 20. { 9. } else { 10. }))
+        .text_size(u(if s <= 20. { 9. } else { 10. }))
         .font_weight(FontWeight::SEMIBOLD)
         .line_height(relative(1.))
         .child(initials.to_string())
 }
 
-/// Libellé de section : petites capitales grises.
-pub fn label(text: &str) -> Div {
-    div()
-        .text_size(u(11.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::text_tertiary())
-        .child(text.to_uppercase())
+/// Libellé de section : petites capitales grises, légèrement espacées.
+pub fn label(t: &str) -> Div {
+    // GPUI n'a pas d'espacement de lettres : on le simule par la graisse et la taille.
+    div().text_size(u(text::XS)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text_tertiary()).child(t.to_uppercase())
 }
 
-/// Séparateur vertical.
-pub fn vdivider() -> Div {
-    div().w(u(1.)).flex_none().self_stretch().bg(theme::border_subtle())
+// ---------------------------------------------------------------------------
+// Mots et durées
+// ---------------------------------------------------------------------------
+
+/// Durée écoulée, lisible : « à l'instant », « il y a 4 min ».
+pub fn ago(at_ms: u64, now_ms: u64) -> String {
+    let s = now_ms.saturating_sub(at_ms) / 1000;
+    match s {
+        0..=59 => "à l’instant".to_owned(),
+        60..=3599 => format!("il y a {} min", s / 60),
+        3600..=86_399 => format!("il y a {} h", s / 3600),
+        _ => format!("il y a {} j", s / 86_400),
+    }
+}
+
+/// Une durée, courte et stable : « 42 s », « 3 min 39 », « 1 h 05 ».
+pub fn elapsed(ms: u64) -> String {
+    let s = ms / 1000;
+    match s {
+        0..=59 => format!("{s} s"),
+        60..=3599 => {
+            let (m, r) = (s / 60, s % 60);
+            if r == 0 { format!("{m} min") } else { format!("{m} min {r:02}") }
+        }
+        _ => {
+            let (h, m) = (s / 3600, (s % 3600) / 60);
+            format!("{h} h {m:02}")
+        }
+    }
+}
+
+/// « 1 tâche », « 3 tâches » ; `plural(0, …)` donne « 0 tâche ».
+pub fn plural(n: usize, word: &str) -> String {
+    format!("{n} {}", plural_word(n, word))
+}
+
+/// Le mot seul, accordé : « fusionnée » / « fusionnées ».
+pub fn plural_word(n: usize, word: &str) -> String {
+    if n > 1 && !word.ends_with('s') && !word.ends_with('x') { format!("{word}s") } else { word.to_owned() }
+}
+
+/// Première lettre en capitale (« terminée » → « Terminée »).
+pub fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+/// Une couleur du thème en Hsla (pour les API GPUI qui l'exigent).
+pub fn hsla(c: Rgba) -> Hsla {
+    Hsla::from(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durees_lisibles() {
+        assert_eq!(elapsed(42_000), "42 s");
+        assert_eq!(elapsed(180_000), "3 min");
+        assert_eq!(elapsed(219_000), "3 min 39");
+        assert_eq!(elapsed(3_900_000), "1 h 05");
+    }
+
+    #[test]
+    fn accords() {
+        assert_eq!(plural(1, "tâche"), "1 tâche");
+        assert_eq!(plural(3, "tâche"), "3 tâches");
+        assert_eq!(plural_word(2, "fusionnée"), "fusionnées");
+        assert_eq!(capitalize("terminée"), "Terminée");
+    }
 }

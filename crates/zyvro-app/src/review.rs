@@ -21,7 +21,7 @@ use zyvro_engine::{AgentInfo, AgentKind, git};
 
 use crate::actions as act;
 use crate::screens::{empty_state, mono, section_title};
-use crate::theme::{self, FONT_MONO, Tone, u};
+use crate::theme::{self, Tone, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
 
@@ -338,7 +338,7 @@ fn header(task: &Task, flag: Option<zyvro_core::work::Flag>, panel: bool) -> imp
                 .child(ui::tag(task.lane.label()))
                 .child(ui::tag(format!("Budget {}", task.budget_label())))
                 .when_some(task.agent.clone(), |d, a| d.child(ui::tag(format!("Session {a}"))))
-                .child(ui::tag(git::task_branch(task.id)).font_family(FONT_MONO))
+                .child(ui::tag(git::task_branch(task.id)).font_family(theme::font_mono()))
                 .child(div().ml(u(8.)).child(ui::gates(&task.gates, false)))
                 .when(!panel, |d| {
                     d.child(
@@ -500,7 +500,7 @@ fn report_line(line: &str) -> AnyElement {
             return div().into_any_element();
         }
         return div()
-            .font_family(FONT_MONO)
+            .font_family(theme::font_mono())
             .text_size(u(11.))
             .text_color(theme::text_secondary())
             .child(trimmed.to_owned())
@@ -578,7 +578,7 @@ fn checks_card(run: Option<&CheckRun>, running: bool) -> impl IntoElement {
                                 .py(u(8.))
                                 .rounded(u(6.))
                                 .bg(gpui_kit::rgb(0x0A0B0F))
-                                .font_family(FONT_MONO)
+                                .font_family(theme::font_mono())
                                 .text_size(u(11.))
                                 .line_height(relative(1.45))
                                 .text_color(theme::text_secondary())
@@ -757,7 +757,7 @@ fn file_card(index: usize, file: &FileDiff, mut budget: usize) -> impl IntoEleme
                 .border_b_1()
                 .border_color(theme::border_subtle())
                 .child(ui::icon(IconName::File, 14., theme::text_secondary()))
-                .child(div().font_family(FONT_MONO).text_size(u(12.)).child(file.path.clone()))
+                .child(div().font_family(theme::font_mono()).text_size(u(12.)).child(file.path.clone()))
                 .when_some(badge, |d, b| d.child(ui::tag(b)))
                 .when(file.binary, |d| d.child(ui::tag("binaire")))
                 .child(
@@ -765,7 +765,7 @@ fn file_card(index: usize, file: &FileDiff, mut budget: usize) -> impl IntoEleme
                         .ml_auto()
                         .flex()
                         .gap(u(8.))
-                        .font_family(FONT_MONO)
+                        .font_family(theme::font_mono())
                         .text_size(u(12.))
                         .child(div().text_color(Tone::Success.text()).child(format!("+{}", file.added)))
                         .child(div().text_color(Tone::Danger.text()).child(format!("−{}", file.removed))),
@@ -777,7 +777,7 @@ fn file_card(index: usize, file: &FileDiff, mut budget: usize) -> impl IntoEleme
                 .overflow_x_scroll()
                 .flex()
                 .flex_col()
-                .font_family(FONT_MONO)
+                .font_family(theme::font_mono())
                 .text_size(u(12.))
                 .line_height(u(20.))
                 .text_color(gpui_kit::rgb(0xD5DAE3))

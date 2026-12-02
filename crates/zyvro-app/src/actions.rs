@@ -1,7 +1,7 @@
 //! Actions GPUI et raccourcis clavier.
 //!
 //! Chaque action GPUI se traduit en une [`zyvro_core::Action`] : le cœur reste
-//! la seule source de vérité de ce que l'app sait faire. Les accords « G puis P »
+//! la seule source de vérité de ce que l’app sait faire. Les accords « G puis M »
 //! sont des raccourcis à deux touches natifs de GPUI (avec délai d'expiration).
 
 use gpui_kit::{App, KeyBinding, actions};
@@ -45,8 +45,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl--", ZoomOut, None),
         KeyBinding::new("ctrl-0", ZoomReset, None),
         KeyBinding::new("escape", Dismiss, Some(WORKSPACE)),
-        KeyBinding::new("g m", GoAtelier, Some(CHORDS)),
-        KeyBinding::new("g p", GoKnowledge, Some(CHORDS)),
+        KeyBinding::new("g n", GoAtelier, Some(CHORDS)),
+        KeyBinding::new("g m", GoKnowledge, Some(CHORDS)),
+        KeyBinding::new("g r", GoSettings, Some(CHORDS)),
         KeyBinding::new("g c", GoCosts, Some(CHORDS)),
         // Dans le champ de la palette : ajoutés après ceux du champ, ils l'emportent.
         KeyBinding::new("up", SelectPrev, Some(PALETTE_INPUT)),

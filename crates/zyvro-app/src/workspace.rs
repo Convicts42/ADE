@@ -402,7 +402,7 @@ impl Workspace {
                         Signal::Decision(id) => {
                             let d = s.decisions.get(id).filter(|d| d.is_open())?;
                             let intent = s.intent_of(d);
-                            let place = intent.and_then(|i| s.intents.get(&i)).map_or_else(|| "Atelier".to_owned(), |i| i.title());
+                            let place = intent.and_then(|i| s.intents.get(&i)).map_or_else(|| "Maintenant".to_owned(), |i| i.title());
                             let view = intent.map_or(View::Screen(Destination::Atelier), View::Intent);
                             Some((root.clone(), view, format!("{prefix}{} · {place}", d.kind.label()), d.title.clone()))
                         }

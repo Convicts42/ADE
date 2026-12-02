@@ -81,6 +81,7 @@ fn main() {
 
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        theme::pick_fonts(&cx.text_system().all_font_names());
         apply_base_theme(cx);
         actions::bind_keys(cx);
         // L'icône de la zone de notification : sans elle, fermer la fenêtre quitte Zyvro.

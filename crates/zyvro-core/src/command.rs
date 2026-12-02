@@ -93,8 +93,8 @@ pub fn registry() -> Vec<Command> {
         Command::new(
             "zyvro_intent_new",
             Work,
-            "Donner une intention",
-            "l’agent chef la découpe en tâches",
+            "Nouvelle intention",
+            "le manager la découpe en tâches",
             IconName::Sparkle,
             &["Ctrl", "N"],
             NewIntent,
@@ -261,9 +261,9 @@ mod tests {
             search(&all, q).into_iter().map(|c| c.title.clone()).collect()
         };
         // Le titre comme l'indice comptent : « barre des tâches » répond aussi.
-        assert!(titles("savoir carte").contains(&"Projet".to_owned()));
+        assert!(titles("savoir carte").contains(&"Mémoire".to_owned()));
         assert_eq!(titles("zoom arr"), vec!["Zoom arrière"]);
-        assert!(titles("intention").contains(&"Donner une intention".to_owned()));
+        assert!(titles("intention").contains(&"Nouvelle intention".to_owned()));
         assert!(titles("introuvable").is_empty());
         assert_eq!(search(&all, "  ").len(), all.len());
     }

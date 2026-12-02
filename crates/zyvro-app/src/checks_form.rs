@@ -14,7 +14,7 @@ use zyvro_engine::checks::detect_in;
 
 use crate::actions as act;
 use crate::screens::section_title;
-use crate::theme::{self, FONT_MONO, Tone, u};
+use crate::theme::{self, Tone, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
 
@@ -212,7 +212,7 @@ impl Workspace {
                                     .bg(gpui_kit::rgb(0x0A0B0F))
                                     .border_1()
                                     .border_color(if focused { theme::focus_ring() } else { theme::border_default() })
-                                    .font_family(FONT_MONO)
+                                    .font_family(theme::font_mono())
                                     .text_size(u(12.))
                                     .child(Input::new(input)),
                             )
