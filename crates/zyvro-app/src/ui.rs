@@ -1095,6 +1095,48 @@ pub fn hsla(c: Rgba) -> Hsla {
     Hsla::from(c)
 }
 
+// ---------------------------------------------------------------------------
+// Menus flottants (ajoutés avec le fil d'intention)
+// ---------------------------------------------------------------------------
+
+/// La surface d'un petit menu flottant (« … ») : à poser dans un `anchored()`
+/// différé ; les entrées sont des [`menu_item`].
+pub fn menu(children: impl IntoIterator<Item = impl IntoElement>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .min_w(u(180.)) // Assez pour « Annuler les fusions » sans retour à la ligne.
+        .p(u(sp::S2))
+        .rounded(u(radius::LG))
+        .bg(theme::bg_raised())
+        .border_1()
+        .border_color(theme::border_default())
+        .shadow(theme::shadow(2))
+        .children(children)
+}
+
+/// Une entrée de menu : icône, libellé ; `danger` pour ce qui détruit. Le clic est à attacher.
+pub fn menu_item(id: impl Into<ElementId>, icon_name: IconName, label_text: impl Into<SharedString>, danger: bool) -> Stateful<Div> {
+    let fg = if danger { Tone::Danger.text() } else { theme::text_primary() };
+    let icon_fg = if danger { Tone::Danger.text() } else { theme::text_secondary() };
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(u(sp::S4))
+        .h(u(size::ROW_COMPACT))
+        .px(u(sp::S4))
+        .rounded(u(radius::SM))
+        .cursor_pointer()
+        .text_size(u(text::CONTROL))
+        .text_color(fg)
+        .whitespace_nowrap()
+        .hover(move |s| s.bg(if danger { Tone::Danger.subtle() } else { theme::bg_hover() }))
+        .active(|s| s.bg(theme::bg_active()))
+        .child(icon(icon_name, 14., icon_fg))
+        .child(label_text.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
