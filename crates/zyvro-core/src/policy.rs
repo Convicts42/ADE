@@ -158,6 +158,14 @@ fn is_inside(path: &str, inside: &[String]) -> bool {
 /// Les commandes qui publient, installent, arrêtent des programmes ou
 /// touchent au système, et celles qui effacent ou écrivent hors du dossier.
 fn command_risk(command: &str, inside: &[String]) -> Option<&'static str> {
+    // Le texte d'un heredoc (un script Python, un Cargo.toml) n'est pas une
+    // commande : ses « // » et ses « -> » ne sont ni des chemins ni des
+    // redirections. Seul un chemin de disque hors de l'emplacement y compte.
+    let (command, bodies) = split_heredocs(command);
+    let separators = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '(' | ')' | ',' | '=' | '[' | ']' | '{' | '}' | ';');
+    if bodies.split(separators).filter(|w| looks_like_drive_path(w)).any(|w| !is_inside(w, inside)) {
+        return Some("efface ou écrit hors de son emplacement de travail");
+    }
     let line = command.to_lowercase();
     let words: Vec<&str> = line
         .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '{' | '}' | '='))
@@ -202,6 +210,47 @@ fn command_risk(command: &str, inside: &[String]) -> Option<&'static str> {
         }
     }
     None
+}
+
+/// Sépare une commande de shell des textes qu'elle donne en heredoc
+/// (`<<'EOF'` … `EOF`, `<<-X`) ou en here-string PowerShell (`@'` … `'@`).
+/// Rend les lignes de commande et, à part, le texte de ces documents.
+fn split_heredocs(command: &str) -> (String, String) {
+    let (mut lines, mut bodies) = (Vec::new(), Vec::new());
+    let mut until: Option<String> = None;
+    for line in command.lines() {
+        if let Some(end) = &until {
+            if line.trim() == end.as_str() {
+                until = None;
+            } else {
+                bodies.push(line);
+            }
+            continue;
+        }
+        lines.push(line);
+        let trimmed = line.trim_end();
+        if trimmed.ends_with("@'") {
+            until = Some("'@".to_owned());
+        } else if trimmed.ends_with("@\"") {
+            until = Some("\"@".to_owned());
+        } else if let Some(at) = line.find("<<").filter(|&i| !line[i + 2..].starts_with('<')) {
+            let rest = line[at + 2..].trim_start_matches('-').trim_start().trim_start_matches(['\'', '"']);
+            let word: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            if !word.is_empty() {
+                until = Some(word);
+            }
+        }
+    }
+    (lines.join("\n"), bodies.join("\n"))
+}
+
+/// Un chemin absolu sur un disque, tel que Windows ou Git Bash l'écrit
+/// (`D:/x`, `D:` puis barre inverse, `/d/x`) ; pas `//!` ni `/regex/`.
+fn looks_like_drive_path(word: &str) -> bool {
+    let b = word.as_bytes();
+    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\');
+    let bash = b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b'/';
+    drive || bash
 }
 
 #[cfg(test)]
@@ -276,5 +325,23 @@ mod tests {
         assert!(shell("echo x > D:/Projects/kage/README.md").is_some());
         assert!(shell("git config --global user.name x").is_some());
         assert!(risk("Write", serde_json::json!({ "file_path": "D:/Projects/kage/src/lib.rs" })).is_some());
+    }
+
+    /// Les demandes du 2 décembre sur kage : le texte du heredoc était lu
+    /// comme une commande (« //! » pris pour un chemin, « -> » pour une redirection).
+    #[test]
+    fn a_heredoc_body_is_text_not_a_command() {
+        let python = "cd crates/kage_editor && python - <<'E'\np='src/lib.rs';s=open(p).read()\ns=s.replace(\"//! * [`io`]\",\"//! * [`project`]\")\nfn run() -> Result<(), E> {}\nopen(p,'w').write(s)\nE";
+        assert_eq!(shell(python), None);
+        let cargo = "cat > games/hollowfield/Cargo.toml <<'EOF'\n[workspace]\nkage = { path = \"../../crates/kage\" }\n# see https://doc.rust-lang.org/cargo/ -> here\nEOF";
+        assert_eq!(shell(cargo), None);
+        assert_eq!(shell("cat <<-X > notes.md\n\t/// doc\n\tX\ncargo test"), None);
+        assert_eq!(shell("Set-Content a.txt @'\n// x -> y\n'@"), None);
+        // Ce qui suit le heredoc est une commande comme une autre.
+        assert!(shell("cat > a.txt <<'EOF'\nx\nEOF\nrm -rf /d/Projects/kage/assets").is_some());
+        // La cible d'écriture reste lue, et un chemin de disque dans le texte compte.
+        assert!(shell("cat > D:/Projects/kage/README.md <<'EOF'\nx\nEOF").is_some());
+        assert!(shell("python - <<'EOF'\nopen('D:/Projects/kage/src/a.rs','w').write('x')\nEOF").is_some());
+        assert_eq!(shell("python - <<'EOF'\nopen('/d/Projects/kage/.zyvro/worktrees/slot-1/a.rs','w')\nEOF"), None);
     }
 }

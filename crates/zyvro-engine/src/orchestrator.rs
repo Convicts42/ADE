@@ -403,6 +403,7 @@ impl Inner {
             // Le journal de Zyvro n'a rien à faire dans les commits du projet, même
             // avant la première session.
             exclude_data_dir(this.engine.root()).await;
+            this.ask_untrack_data_dir().await;
             // Avant toute livraison : les fusions qu'une fermeture a laissées sans vérification.
             this.unchecked().await;
             // La branche du projet suit celle de Zyvro dès que le dossier est propre.
@@ -411,6 +412,43 @@ impl Inner {
                 tokio::time::sleep(FOLLOW_EVERY).await;
             }
         });
+    }
+
+    /// Le projet a commité `.zyvro/` : l'humain choisit, une fois, de l'en
+    /// retirer (un commit sur sa branche). La branche suit de toute façon.
+    async fn ask_untrack_data_dir(&self) {
+        let root = self.engine.root().to_path_buf();
+        if !tokio::task::spawn_blocking(move || git::tracks_data_dir(&root)).await.unwrap_or(false) {
+            return;
+        }
+        let untrack = action_id("untrack", DATA_TARGET);
+        if self.engine.read(|s| s.decisions.values().any(|d| d.actions.iter().any(|a| a.id == untrack))) {
+            return;
+        }
+        self.system(
+            tools::ASK_HUMAN,
+            json!({
+                "kind": "question",
+                "title": "Le dossier .zyvro est commité dans ton dépôt",
+                "body": "Son journal change à chaque action de Zyvro : il n’a rien à faire dans l’historique de ton projet, ni dans les dossiers des sessions. Je peux le retirer du suivi de Git en un commit sur ta branche ; les fichiers restent sur ton disque.",
+                "facts": [{ "label": "Commit", "text": "git rm -r --cached .zyvro, puis « Retire .zyvro du suivi Git »" }],
+                "actions": [
+                    { "id": untrack, "label": "Le retirer du suivi", "key": "R", "variant": "primary" },
+                    { "id": action_id("keep", DATA_TARGET), "label": "Le garder", "key": "G", "variant": "secondary" }
+                ]
+            }),
+        );
+    }
+
+    /// Retire `.zyvro/` du suivi, sous le verrou des fusions : la branche du
+    /// projet ne bouge pas pendant ce commit.
+    async fn untrack_data_dir(self: Arc<Self>) {
+        let _turn = self.merging.lock().await;
+        let root = self.engine.root().to_path_buf();
+        match tokio::task::spawn_blocking(move || git::untrack_data_dir(&root)).await.unwrap_or_else(|e| Err(e.to_string())) {
+            Ok(commit) => self.notice(format!("Le dossier .zyvro n’est plus suivi par Git (commit {commit} sur ta branche). Ses fichiers sont toujours là.")),
+            Err(e) => self.notice(format!("Le dossier .zyvro n’a pas pu sortir du suivi de Git : {}", truncate(e.trim(), 300))),
+        }
     }
 
     fn system(&self, tool: &str, input: Value) -> Option<Value> {
@@ -855,6 +893,12 @@ impl Inner {
         for (id, answer, note) in answered {
             self.book().handled.insert(id);
             let Some((verb, target)) = answer.split_once('/') else { continue };
+            if target == DATA_TARGET {
+                if verb == "untrack" {
+                    tokio::spawn(self.clone().untrack_data_dir());
+                }
+                continue;
+            }
             if target == CHECKS_TARGET {
                 // L'humain accepte exactement les commandes qu'on lui a montrées.
                 let input = match verb {
@@ -911,6 +955,11 @@ impl Inner {
                             tools::TASK_UPDATE,
                             json!({ "task": task, "clear_flag": true, "release_agent": true, "stage": "ready", "activity": "Relancée à ta demande" }),
                         );
+                    }
+                    // Rien à faire : la tâche est close, sa place se libère.
+                    "close" => {
+                        self.book().held_tasks.remove(&task);
+                        self.system(tools::TASK_UPDATE, json!({ "task": task, "close": "Déjà fait : rien à changer (close par toi)" }));
                     }
                     "stop" => {
                         self.book().held_tasks.insert(task);
@@ -1862,9 +1911,21 @@ impl Inner {
         let started_at = now_ms();
         let token = self.mcp.grant(Actor::Manager);
         let root = self.engine.root().to_path_buf();
+        // Le manager lit le code tel que Zyvro l'a fusionné : le dossier de
+        // l'humain peut avoir du retard (main suit quand il est propre), et un
+        // plan fait sur ce retard refait ce qui est déjà fusionné.
+        let at = {
+            let root = root.clone();
+            tokio::task::spawn_blocking(move || {
+                let dir = git::integration_dir(&root);
+                if git::is_worktree(&dir) { dir } else { root }
+            })
+            .await
+            .unwrap_or_else(|_| self.engine.root().to_path_buf())
+        };
         let mut cmd = Command::new(&self.config.codex);
         cmd.args(["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C"])
-            .arg(&root)
+            .arg(&at)
             .arg("-c")
             .arg(format!("mcp_servers.zyvro.url=\"{}\"", self.mcp.url()))
             .arg("-c")
@@ -1873,7 +1934,10 @@ impl Inner {
             .arg("mcp_servers.zyvro.default_tools_approval_mode=\"approve\"")
             .arg("-")
             .env("ZYVRO_TOKEN", &token)
-            .current_dir(&root);
+            .current_dir(&at);
+        if let Some(limit) = git::ceiling(&at) {
+            cmd.env("GIT_CEILING_DIRECTORIES", limit);
+        }
         let log = log_path(&root, &format!("manager-{}", intent.id));
         let map = self.engine.read(|s| s.project_map.clone());
         let about: String = intent.messages.iter().filter(|m| m.from == Actor::Human).map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n");
@@ -2199,7 +2263,13 @@ impl Inner {
                 Some(last) => format!("{why} Son dernier message : {}", truncate(last, 300)),
                 None => why,
             };
-            self.fail_task(&current, &why, Some(&log));
+            if current.flag == Some(Flag::Blocked) {
+                self.fail_task(&current, &why, Some(&log));
+            } else {
+                // Souvent, c'est déjà fait (une autre tâche l'a fusionné) : se
+                // clore en un clic, sans retenir la livraison de l'intention.
+                self.nothing_changed(&current, &why, &log);
+            }
         } else if current.stage < Stage::Review {
             // La session a fini sans rendre compte : on le fait pour elle.
             let summary = outcome.last_message.unwrap_or_default();
@@ -2231,6 +2301,30 @@ impl Inner {
     fn claude_exhausted(&self) -> bool {
         let now = now_ms();
         self.engine.read(|s| s.costs.current(Provider::Claude, now).any(UsageLimit::exhausted))
+    }
+
+    /// Une session a fini sans rien changer : l'humain clôt la tâche (c'est
+    /// déjà fait), la relance, ou la laisse.
+    fn nothing_changed(&self, task: &Task, why: &str, log: &Path) {
+        self.book().held_tasks.insert(task.id);
+        self.system(tools::TASK_UPDATE, json!({ "task": task.id, "flag": "failed", "release_agent": true, "activity": "Rien changé : déjà fait ?" }));
+        self.system(
+            tools::ASK_HUMAN,
+            json!({
+                "kind": "fail",
+                "title": format!("{} n’a rien changé : déjà fait ?", task.id),
+                "task": task.id,
+                "facts": [
+                    { "label": "Pourquoi", "text": truncate(why, 600) },
+                    { "label": "Journal", "text": log.display().to_string() }
+                ],
+                "actions": [
+                    { "id": action_id("close", task.id), "label": "Clore : déjà fait", "key": "C", "variant": "primary" },
+                    { "id": action_id("retry", task.id), "label": "Relancer", "key": "E", "variant": "secondary" },
+                    { "id": action_id("stop", task.id), "label": "Laisser en l’état", "key": "X", "variant": "danger" }
+                ]
+            }),
+        );
     }
 
     fn fail_task(&self, task: &Task, why: &str, log: Option<&Path>) {
@@ -2354,6 +2448,8 @@ fn check_rounds(state: &ProjectState, task: TaskId) -> usize {
 
 /// La cible des actions de la question sur les vérifications du projet.
 const CHECKS_TARGET: &str = "checks";
+/// Les décisions sur le dossier de Zyvro lui-même (`untrack/zyvro`).
+const DATA_TARGET: &str = "zyvro";
 
 /// Les vérifications du projet passent avant toute relecture : `None` quand
 /// elles sont faites et réussies sur le commit à relire (ou qu'il n'y en a pas).
@@ -2463,7 +2559,7 @@ Brief du manager :
 
 Compte rendu de la session : {activity}
 {previous}{checked}
-Changements de la branche par rapport à la branche principale ({stats}) :
+Changements de la branche depuis son point de départ sur zyvro/integration, la branche où Zyvro fusionne ({stats}). Pour comparer toi-même, utilise git diff zyvro/integration...HEAD, jamais main : la branche de l’humain peut avoir du retard et tu prendrais des fusions déjà faites pour des changements de la tâche.
 ```diff
 {shown}
 ```
@@ -2528,6 +2624,7 @@ fn truncate(s: &str, max: usize) -> String {
 /// dont l'intention n'a pas été abandonnée.
 fn startable(s: &ProjectState, t: &Task) -> bool {
     t.stage == Stage::Ready
+        && t.closed.is_none()
         && t.agent.is_none()
         && s.effective_flag(t).is_none()
         && s.intents.get(&t.intent).is_none_or(|i| i.status != IntentStatus::Dropped)
@@ -2664,7 +2761,7 @@ fn deliveries(s: &ProjectState, busy: Option<&str>) -> (Vec<IntentId>, Vec<(Deci
         .values()
         // Lancée et finie ; ou livrée sans décision ouverte (un retour échoué, puis laissé).
         .filter(|i| matches!(i.status, IntentStatus::Planned | IntentStatus::Delivered) && !i.tasks.is_empty())
-        .filter(|i| i.tasks.iter().all(|t| s.tasks.get(t).is_none_or(|t| t.stage == Stage::Merged)))
+        .filter(|i| i.tasks.iter().all(|t| s.tasks.get(t).is_none_or(Task::done)))
         .filter(|i| !i.awaits_manager() && busy != Some(i.id.to_string().as_str()))
         .filter(|i| !s.open_decisions().any(|d| d.intent == Some(i.id)))
         .map(|i| i.id)
@@ -2886,7 +2983,7 @@ Tu ne codes pas et tu ne modifies aucun fichier. Pour lire le dépôt, sers-toi 
 3. Le savoir du projet qui semble s’appliquer est donné plus bas : respecte les décisions de l’humain, reprends les conventions dans les briefs. Cherche (zyvro_knowledge_search) seulement ce qui manque.
 4. S’il faut du travail, propose le plan avec zyvro_plan_commit : des tâches petites et vérifiables (une session chacune), un brief précis (quoi, où, limites, comment vérifier), un rôle, des dépendances seulement quand elles sont réelles ; mais une tâche qui documente, teste ou utilise ce qu’une autre crée en dépend, même si elles touchent des fichiers différents (chaque session part de la branche principale telle qu’elle est à son lancement). \
 Budget en jetons entiers : une session coûte déjà environ 50000 jetons au démarrage, compte donc 150000 à 400000 pour une petite tâche, jusqu’à 1000000 pour une grosse. \
-Une tâche d’exploration (rôle explorer : audit, analyse) ne livre rien par elle-même : quand tout est fusionné, Zyvro te relance avec les comptes rendus complets pour que tu planifies la suite ; ne fais donc pas d’un audit tout le plan quand l’humain demande un résultat. Une intention livrée ou terminée se rouvre d’elle-même quand tu proposes une suite : ne demande pas à l’humain de la rouvrir. Pour chaque tâche, touches : les dossiers ou fichiers qu’elle modifiera, au plus juste (« crates/kage_i18n », « Cargo.lock » si elle ajoute une dépendance). Zyvro ne fait pas travailler en même temps deux tâches qui touchent les mêmes chemins, pour éviter les conflits de fusion : des tâches vraiment parallèles ont des touches disjointes. \
+Une tâche qui n’a plus d’objet (déjà faite par une autre, session finie sans rien changer, doublon) : clos-la avec zyvro_task_update (task, close : la raison en une phrase) ; elle ne retient plus la livraison de l’intention. Une tâche d’exploration (rôle explorer : audit, analyse) ne livre rien par elle-même : quand tout est fusionné, Zyvro te relance avec les comptes rendus complets pour que tu planifies la suite ; ne fais donc pas d’un audit tout le plan quand l’humain demande un résultat. Une intention livrée ou terminée se rouvre d’elle-même quand tu proposes une suite : ne demande pas à l’humain de la rouvrir. Pour chaque tâche, touches : les dossiers ou fichiers qu’elle modifiera, au plus juste (« crates/kage_i18n », « Cargo.lock » si elle ajoute une dépendance). Zyvro ne fait pas travailler en même temps deux tâches qui touchent les mêmes chemins, pour éviter les conflits de fusion : des tâches vraiment parallèles ont des touches disjointes. \
 L’humain lance le plan lui-même. Tant qu’il ne l’a pas lancé, un nouveau plan remplace toutes les tâches proposées : redonne alors toutes celles que tu veux garder. Sur une intention déjà lancée, ne propose que les tâches à ajouter ; pour changer une tâche lancée qu’aucune session n’a encore prise (« Prête » plus bas), redonne-la modifiée et nomme-la dans replaces, plutôt que d’en ajouter une deuxième qui ferait le même travail.
 5. Si un choix revient vraiment à l’humain et bloque, pose-lui la question avec zyvro_ask_human (intent \"{id}\", au moins deux réponses, une recommandée ; chaque réponse se suffit à elle-même, avec des valeurs concrètes : jamais « indique les valeurs dans ta réponse », l’humain répond d’un clic). Pour un détail technique que tu peux trancher avec une valeur raisonnable, tranche et dis-le plutôt que de demander. Puis termine ton tour sans attendre : sa réponse arrivera dans le fil et tu seras relancé. Tes questions restées sans réponse sont closes quand l’humain écrit : s’il n’y a pas répondu dans le fil et qu’elles bloquent encore, repose-les. Une simple précision se demande dans ton message final.
 6. N’appelle ni zyvro_task_update ni zyvro_intent_message. Ton dernier message est ta réponse dans le fil : court, en français, au tutoiement ; dis ce que tu proposes ou réponds, sans recopier le plan (l’humain le voit).{naming}
@@ -3213,7 +3310,7 @@ const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 fn alive_tasks(s: &ProjectState) -> HashSet<TaskId> {
     s.tasks
         .values()
-        .filter(|t| t.stage != Stage::Merged && s.intents.get(&t.intent).is_none_or(|i| i.status != IntentStatus::Dropped))
+        .filter(|t| !t.done() && s.intents.get(&t.intent).is_none_or(|i| i.status != IntentStatus::Dropped))
         .map(|t| t.id)
         .collect()
 }
@@ -3417,6 +3514,29 @@ Trois lacunes, feuille de route en 2 incréments." }));
         j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("suite")] }));
         assert_eq!(s.intents[&IntentId(1)].status, IntentStatus::Planned);
         assert_eq!(deliveries(&s, None).1.len(), 1);
+
+        // La suite était déjà faite (bot-bcso, T-12 et T-13) : la session finit
+        // sans rien changer, et la tâche close ne retient plus la livraison.
+        j.call(&mut s, Actor::Human, tools::PLAN_LAUNCH, json!({ "intent": "I-1" }));
+        let suite = *s.intents[&IntentId(1)].tasks.last().unwrap();
+        j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": suite, "stage": "running", "agent": "t-4" }));
+        let running = tools::execute(&s, &Actor::Manager, tools::TASK_UPDATE, json!({ "task": suite, "close": "déjà fait" }), 9_000);
+        assert!(running.is_err(), "pas pendant que la session travaille");
+        j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": suite, "stage": "ready", "flag": "failed", "release_agent": true }));
+        assert_eq!(deliveries(&s, None).0, Vec::<IntentId>::new(), "une tâche en échec retient l’intention");
+        let by_session = tools::execute(&s, &Actor::Agent("t-4".into()), tools::TASK_UPDATE, json!({ "task": suite, "close": "fini" }), 9_000);
+        assert!(by_session.is_err(), "une session ne clôt pas sa tâche");
+        j.call(&mut s, Actor::Manager, tools::TASK_UPDATE, json!({ "task": suite, "close": "Déjà fait par T-3" }));
+        let closed = &s.tasks[&suite];
+        assert_eq!((closed.closed.as_deref(), closed.flag, closed.done()), (Some("Déjà fait par T-3"), None, true));
+        assert!(!startable(&s, closed), "une tâche close ne repart pas");
+        assert!(!alive_tasks(&s).contains(&suite), "son emplacement de travail se libère");
+        // La livraison d'avant la suite a expiré (Zyvro le fait à son passage).
+        let (_, stale) = deliveries(&s, None);
+        for (id, _) in stale {
+            j.call(&mut s, Actor::System, tools::DECISION_RESOLVE, json!({ "decision": id, "answer": tools::EXPIRED }));
+        }
+        assert_eq!(deliveries(&s, None).0, vec![IntentId(1)]);
     }
 
     #[test]
@@ -3640,6 +3760,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
             activity: Some("Vérifications du projet en cours".into()),
             summary: Some("NOTES.md ajouté".into()),
             report: None,
+            closed: None,
             touches: Vec::new(),
             created_at: 0,
             updated_at: 0,
@@ -3719,6 +3840,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
             activity: None,
             summary: None,
             report: None,
+            closed: None,
             touches: vec!["HELLO.md".into()],
             created_at: 0,
             updated_at: 0,

@@ -514,6 +514,10 @@ pub struct Task {
     /// Deux tâches qui se recouvrent ne travaillent pas en même temps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub touches: Vec<String>,
+    /// Close sans rien fusionner, et pourquoi (« déjà fait par T-7 ») : elle
+    /// ne retient plus son intention.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<String>,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -538,6 +542,11 @@ impl Task {
     /// tâche qui ne déclare rien n'en recouvre aucune.
     pub fn overlap_with(&self, other: &Task) -> Option<&str> {
         self.touches.iter().find(|a| other.touches.iter().any(|b| paths_overlap(a, b))).map(String::as_str)
+    }
+
+    /// Finie : fusionnée, ou close sans rien à fusionner.
+    pub fn done(&self) -> bool {
+        self.stage == Stage::Merged || self.closed.is_some()
     }
 
     /// Pas encore commencée : proposée, ou lancée sans qu'aucune session l'ait

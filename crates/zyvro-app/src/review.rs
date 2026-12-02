@@ -324,6 +324,14 @@ fn open_decision(engine: &zyvro_engine::Engine, task: TaskId) -> Option<Decision
 // ---------------------------------------------------------------------------
 
 impl Workspace {
+    /// Clore une tâche sans rien fusionner : déjà faite, ou devenue sans objet.
+    fn close_task(&mut self, task: TaskId, cx: &mut Context<Self>) {
+        match self.engine.call(&Actor::Human, tools::TASK_UPDATE, json!({ "task": task, "close": "Close par toi : rien à fusionner" })) {
+            Ok(_) => self.notify("Tâche close", "Elle ne retient plus la livraison de son intention.", cx),
+            Err(e) => self.notify("Refusé", &e.to_string(), cx),
+        }
+    }
+
     pub(crate) fn open_review(&mut self, task: TaskId, with_note: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.review = Some(Review {
             task,
@@ -901,10 +909,21 @@ fn header(task: &Task, flag: Option<Flag>, live: Option<&AgentInfo>, panel: bool
                         .items_center()
                         .gap(u(sp::S4))
                         .mt(u(sp::S5))
-                        .child(ui::pill(task.stage.label(), ui::stage_tone(task.stage), true))
+                        .child(match &task.closed {
+                            Some(_) => ui::pill("Close", None, true),
+                            None => ui::pill(task.stage.label(), ui::stage_tone(task.stage), true),
+                        })
                         .when_some(flag, |d, f| d.child(ui::pill(f.label(), Some(ui::flag_tone(f)), true)))
                         .children(worker_mark(task, live))
                         .child(div().flex_1())
+                        .when(closable(task, flag), |d| {
+                            let id = task.id;
+                            d.child(
+                                ui::button("review-close-task", "Clore : déjà faite", ButtonKind::Secondary, None, true)
+                                    .tooltip(ui::tooltip("Rien à fusionner : la tâche est close et ne retient plus la livraison de l’intention"))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.close_task(id, cx))),
+                            )
+                        })
                         .child(div().id("review-gates").child(ui::gates(&task.gates, true)).tooltip(ui::tooltip(gates_legend()))),
                 )
                 .child(
@@ -922,6 +941,14 @@ fn header(task: &Task, flag: Option<Flag>, live: Option<&AgentInfo>, panel: bool
                         .child(ui::mono(git::task_branch(task.id)).truncate()),
                 ),
         )
+}
+
+/// Une tâche arrêtée (échec, interruption) qu'on peut clore sans fusion :
+/// souvent, une autre a déjà fait le travail.
+fn closable(task: &Task, flag: Option<Flag>) -> bool {
+    !task.done()
+        && matches!(flag, Some(Flag::Failed | Flag::Interrupted))
+        && !matches!(task.stage, Stage::Running | Stage::Verifying | Stage::Approved)
 }
 
 /// Une section repliable : en-tête cliquable, résumé à droite ; le corps est

@@ -514,7 +514,7 @@ impl Workspace {
         }
 
         let total = rows.len() + archived;
-        let merged = archived + rows.iter().filter(|r| r.task.stage == Stage::Merged).count();
+        let merged = archived + rows.iter().filter(|r| r.task.done()).count();
         let at_work: Vec<&AgentInfo> = rows.iter().filter_map(|r| agent_on(&agents, r.task.id)).collect();
         let live = !at_work.is_empty() || manager_live;
         if live {
@@ -1179,6 +1179,7 @@ mod tests {
             activity: None,
             summary: None,
             report: None,
+            closed: None,
             touches: Vec::new(),
             created_at: 0,
             updated_at: 0,

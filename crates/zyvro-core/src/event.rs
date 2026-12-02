@@ -112,6 +112,9 @@ pub struct TaskPatch {
     /// Le compte rendu complet de la session (son dernier message), relevé par Zyvro.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
+    /// La tâche est close sans fusion, pour cette raison.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<String>,
 }
 
 /// Un champ présent dans le JSON, même `null`, donne `Some(…)`.

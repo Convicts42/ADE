@@ -384,17 +384,45 @@ pub fn branch_head(root: &Path, task: TaskId) -> Option<String> {
     git_text(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", task_branch(task))]).ok().map(|s| s.trim().to_owned())
 }
 
+/// Ce que l'état du dossier ne regarde jamais : le dossier de Zyvro, même si
+/// le projet l'a commité (son journal change sans cesse).
+const NOT_THE_PROJECT: &str = ":(exclude).zyvro";
+
 /// Des fichiers suivis par Git ont des modifications non commitées. Les
-/// fichiers non suivis (artefacts de build…) ne comptent pas.
+/// fichiers non suivis (artefacts de build…) et `.zyvro/` ne comptent pas.
 pub fn is_dirty(dir: &Path) -> bool {
-    git_text(dir, &["status", "--porcelain", "--untracked-files=no"]).map_or(true, |s| !s.trim().is_empty())
+    git_text(dir, &["status", "--porcelain", "--untracked-files=no", "--", ".", NOT_THE_PROJECT]).map_or(true, |s| !s.trim().is_empty())
+}
+
+/// Le projet a commité le dossier de Zyvro (un `git add -A` avant que Zyvro
+/// ne l'exclue) : son journal se retrouve dans l'historique et dans chaque
+/// emplacement de travail.
+pub fn tracks_data_dir(root: &Path) -> bool {
+    git_text(root, &["ls-files", "--", DATA_DIR]).is_ok_and(|s| !s.trim().is_empty())
+}
+
+/// Retire `.zyvro/` du suivi de Git, sur la branche du projet, en un commit ;
+/// les fichiers restent sur le disque. Refusé si l'humain a déjà indexé
+/// autre chose : ce commit ne doit emporter que ça. Rend le commit.
+pub fn untrack_data_dir(root: &Path) -> Result<String, String> {
+    if !git(root, &["diff", "--cached", "--quiet"]).is_ok_and(|o| o.status.success()) {
+        return Err("des changements sont déjà indexés dans ton dossier : commite-les ou retire-les de l’index, puis réessaie".to_owned());
+    }
+    git_text(root, &["rm", "-r", "-q", "--cached", "--", DATA_DIR])?;
+    let message = "Retire .zyvro du suivi Git (le journal de Zyvro reste local)";
+    if let Err(e) = git_text(root, &["commit", "-q", "-m", message]) {
+        // Rien ne reste à moitié fait : les fichiers redeviennent suivis.
+        let _ = git(root, &["reset", "-q", "--", DATA_DIR]);
+        return Err(e);
+    }
+    git_text(root, &["rev-parse", "--short", "HEAD"]).map(|s| s.trim().to_owned())
 }
 
 /// Le travail d'une session n'est pas tout commité : fichiers suivis modifiés,
 /// ou nouveaux fichiers que Git ne suit pas et n'ignore pas (un test écrit et
 /// jamais ajouté). Ce que `.gitignore` écarte (target/…) ne compte pas.
 pub fn has_uncommitted_work(dir: &Path) -> bool {
-    git_text(dir, &["status", "--porcelain"]).map_or(true, |s| !s.trim().is_empty())
+    git_text(dir, &["status", "--porcelain", "--", ".", NOT_THE_PROJECT]).map_or(true, |s| !s.trim().is_empty())
 }
 
 /// La branche courante du projet, si elle en a une (pas de HEAD détachée).
@@ -977,5 +1005,62 @@ En cours d'écriture.
         assert_eq!(follow(&dir), Follow::UpToDate, "rien de neuf chez Zyvro");
         assert_eq!(merge_task(&dir, TaskId(9), "absente"), MergeOutcome::Missing);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Le cas de bot-bcso le 2 décembre : `git add -A` avait commité `.zyvro/`
+    /// avant que Zyvro ne l'exclue ; son journal changeant sans cesse, main ne
+    /// suivait jamais et onze fusions sont restées chez Zyvro.
+    #[test]
+    fn a_committed_zyvro_folder_never_holds_main_back_and_can_leave_git() {
+        let dir = repo("tracked");
+        let run = |args: &[&str]| assert!(git(&dir, args).unwrap().status.success(), "git {args:?}");
+        std::fs::create_dir_all(dir.join(".zyvro").join("logs")).unwrap();
+        std::fs::write(dir.join(".zyvro").join("events.jsonl"), "{}
+").unwrap();
+        std::fs::write(dir.join(".zyvro").join("logs").join("m.jsonl"), "{}
+").unwrap();
+        run(&["add", "-f", ".zyvro"]);
+        run(&["commit", "-qm", "initial commit"]);
+        assert!(tracks_data_dir(&dir));
+        commit_on_branch(&dir, "zyvro/T-1", "A.md", "a
+");
+        assert!(matches!(merge_task(&dir, TaskId(1), "A"), MergeOutcome::Merged { .. }));
+        // Le journal avance pendant ce temps.
+        std::fs::write(dir.join(".zyvro").join("events.jsonl"), "{}
+{}
+").unwrap();
+        assert!(matches!(follow(&dir), Follow::Advanced(_)), "le journal ne compte pas comme ton travail");
+        assert!(dir.join("A.md").exists());
+
+        // Retiré du suivi : les fichiers restent, l'historique ne les reprend plus.
+        let commit = untrack_data_dir(&dir).expect("retrait");
+        assert!(!commit.is_empty());
+        assert!(!tracks_data_dir(&dir));
+        assert_eq!(std::fs::read_to_string(dir.join(".zyvro").join("events.jsonl")).unwrap(), "{}
+{}
+");
+        assert!(dir.join(".zyvro").join("logs").join("m.jsonl").exists());
+        assert!(!is_dirty(&dir));
+        // La suite des fusions passe toujours, et main suit sans rien effacer.
+        commit_on_branch(&dir, "zyvro/T-2", "B.md", "b
+");
+        assert!(matches!(merge_task(&dir, TaskId(2), "B"), MergeOutcome::Merged { .. }));
+        assert!(matches!(follow(&dir), Follow::Advanced(_)));
+        assert!(dir.join("B.md").exists() && dir.join(".zyvro").join("events.jsonl").exists());
+
+        // Quelque chose d'indexé par l'humain : le retrait ne l'emporte pas avec lui.
+        let other = repo("tracked-staged");
+        std::fs::create_dir_all(other.join(".zyvro")).unwrap();
+        std::fs::write(other.join(".zyvro").join("events.jsonl"), "{}
+").unwrap();
+        assert!(git(&other, &["add", "-f", ".zyvro"]).unwrap().status.success());
+        assert!(git(&other, &["commit", "-qm", "journal"]).unwrap().status.success());
+        std::fs::write(other.join("README.md"), "à moi
+").unwrap();
+        assert!(git(&other, &["add", "README.md"]).unwrap().status.success());
+        assert!(untrack_data_dir(&other).is_err());
+        assert!(tracks_data_dir(&other));
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(other).ok();
     }
 }

@@ -767,7 +767,7 @@ impl Workspace {
                 totals.merge(&c.totals);
             }
             let titles: BTreeMap<_, _> = s.tasks.values().map(|t| (t.id, t.title.clone())).collect();
-            let merged = intent.tasks.iter().filter(|t| s.tasks.get(t).is_none_or(|t| t.stage == Stage::Merged)).count();
+            let merged = intent.tasks.iter().filter(|t| s.tasks.get(t).is_none_or(Task::done)).count();
             // Ce qui t'attend, dans l'ordre de « Ton tour ».
             let turn: Vec<Decision> = turn_order(s, intent.id).into_iter().filter_map(|d| s.decisions.get(&d).cloned()).collect();
             // Les plans lancés : leurs tâches et l'heure du lancement.
@@ -2075,6 +2075,7 @@ fn task_state(row: &PlanRow, session: Option<&AgentInfo>) -> (String, Option<Ton
     let (task, flag) = (&row.task, row.flag);
     let after = |ids: &[TaskId]| ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
     match (task.stage, flag) {
+        _ if task.closed.is_some() => ("Close".to_owned(), None, PillLead::Icon(IconName::Check)),
         (Stage::Merged, _) if row.dropped => ("Fusion annulée".to_owned(), None, PillLead::Icon(IconName::Undo)),
         _ if row.dropped => ("Abandonnée".to_owned(), None, PillLead::None),
         (_, Some(Flag::Failed)) => ("En échec".to_owned(), Some(Tone::Danger), PillLead::Icon(IconName::Alert)),
@@ -2142,6 +2143,7 @@ fn task_row(row: &PlanRow, rule: bool, session: Option<&AgentInfo>, selected: bo
                 }
                 (Stage::Ready, Some((other, path))) => Some(format!("{other} modifie aussi {path} : elle partira après sa fusion, pour éviter un conflit")),
                 (Stage::Merged, _) => None,
+                _ if task.closed.is_some() => task.closed.clone(),
                 _ if row.flag == Some(Flag::Failed) => task.summary.clone().or_else(|| task.activity.clone()),
                 _ => task.activity.clone(),
             };
@@ -2149,7 +2151,7 @@ fn task_row(row: &PlanRow, rule: bool, session: Option<&AgentInfo>, selected: bo
         }
     };
     let id = task.id;
-    let merged = task.stage == Stage::Merged;
+    let merged = task.done();
     div()
         .id(SharedString::from(format!("task-{id}")))
         .flex()

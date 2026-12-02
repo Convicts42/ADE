@@ -217,6 +217,11 @@ impl ProjectState {
                     if let Some(report) = &patch.report {
                         t.report = Some(report.clone());
                     }
+                    if let Some(why) = &patch.closed {
+                        t.closed = Some(why.clone());
+                        t.flag = None;
+                        t.agent = None;
+                    }
                     t.updated_at = event.at;
                 }
             }
@@ -290,7 +295,7 @@ impl ProjectState {
     /// travail fusionné est archivé).
     pub fn task_done(&self, id: TaskId) -> bool {
         match self.tasks.get(&id) {
-            Some(t) => t.stage.satisfies_dependents(),
+            Some(t) => t.stage.satisfies_dependents() || t.closed.is_some(),
             None => self.task_known(id),
         }
     }
@@ -310,7 +315,7 @@ impl ProjectState {
             .values()
             .filter(|t| old(t.updated_at) && !waiting.contains(&t.id))
             .filter(|t| {
-                t.stage == Stage::Merged
+                t.done()
                     || (dropped.contains(&t.intent) && !matches!(t.stage, Stage::Running | Stage::Verifying))
             })
             .map(|t| t.id)
@@ -387,7 +392,7 @@ impl ProjectState {
     /// qu'elle modifie entrera en conflit avec une autre qui touche les mêmes chemins.
     pub fn in_flight(&self, task: &Task) -> bool {
         !task.untouched()
-            && task.stage != Stage::Merged
+            && !task.done()
             && self.intents.get(&task.intent).is_none_or(|i| i.status != IntentStatus::Dropped)
     }
 

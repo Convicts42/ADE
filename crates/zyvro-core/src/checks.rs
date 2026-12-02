@@ -76,6 +76,8 @@ impl Scope {
         }
         let arg = match self {
             Scope::Packages(names) => names.iter().map(|n| format!("-p {n}")).collect::<Vec<_>>().join(" "),
+            // `cargo fmt` ne connaît pas `--workspace` : tout le workspace, c'est `--all`.
+            Scope::Workspace if is_cargo_fmt(command) => "--all".to_owned(),
             Scope::Workspace => "--workspace".to_owned(),
             Scope::Nothing => return None,
         };
@@ -89,6 +91,11 @@ impl Scope {
             Scope::Nothing => "aucune crate".to_owned(),
         }
     }
+}
+
+fn is_cargo_fmt(command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    words.windows(2).any(|w| w == ["cargo", "fmt"])
 }
 
 /// Le `name` de la section `[package]` d'un Cargo.toml.
@@ -446,6 +453,9 @@ mod tests {
         assert_eq!(Scope::Nothing.expand("npm test").as_deref(), Some("npm test"));
         assert_eq!(Scope::of(&changed(&["crates/kage_core/src/a.rs", "Cargo.lock"]), manifests), Scope::Workspace);
         assert_eq!(Scope::Workspace.expand("cargo xtask gate {packages}").as_deref(), Some("cargo xtask gate --workspace"));
+        // Le format deviné sur kage échouait à chaque changement de configuration.
+        assert_eq!(Scope::Workspace.expand("cargo fmt --check {packages}").as_deref(), Some("cargo fmt --check --all"));
+        assert_eq!(Scope::Packages(vec!["a".into()]).expand("cargo fmt --check {packages}").as_deref(), Some("cargo fmt --check -p a"));
         assert_eq!(command_prefix("cargo xtask gate {packages} --full"), "cargo xtask gate");
     }
 

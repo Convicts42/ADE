@@ -211,6 +211,11 @@ pub struct TaskUpdate {
     #[serde(default)]
     #[schemars(skip)]
     pub report: Option<String>,
+    /// Clore la tâche sans rien fusionner, avec la raison (« déjà fait par
+    /// T-7 ») : elle ne retient plus la livraison de son intention. Pour le
+    /// manager et l'humain ; pas une tâche en cours ni déjà fusionnée.
+    #[serde(default)]
+    pub close: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -541,7 +546,7 @@ pub fn catalog() -> Vec<ToolSpec> {
         ToolSpec {
             name: TASK_UPDATE,
             title: "Mettre à jour une tâche",
-            description: "Rend compte de l’avancement : étape, barrières (build, tests, format, revue, approbation, fusion), consommation, activité, exception.",
+            description: "Rend compte de l’avancement : étape, barrières (build, tests, format, revue, approbation, fusion), consommation, activité, exception. Le manager y clôt aussi une tâche devenue sans objet (close).",
             read_only: false,
             schema: schema::<TaskUpdate>,
         },
@@ -954,6 +959,7 @@ fn plan_commit(state: &ProjectState, actor: &Actor, input: PlanCommit, now: u64)
             activity: None,
             summary: None,
             report: None,
+            closed: None,
             touches: {
                 let mut touches: Vec<String> = t.touches.iter().map(|p| crate::work::normalize_path(p)).filter(|p| !p.is_empty()).collect();
                 touches.sort();
@@ -1061,6 +1067,15 @@ fn task_update(state: &ProjectState, actor: &Actor, input: TaskUpdate) -> Result
             ),
         )?;
     }
+    if let Some(why) = &input.close {
+        require(privileged || *actor == Actor::Manager, "seuls le manager, l’humain et Zyvro closent une tâche")?;
+        require(!why.trim().is_empty(), "dis pourquoi la tâche est close")?;
+        require(!task.done(), format!("{id} est déjà finie"))?;
+        require(
+            !matches!(task.stage, Stage::Running | Stage::Verifying | Stage::Approved),
+            format!("{id} est en cours : attends qu’elle s’arrête ou passe en revue"),
+        )?;
+    }
     if (input.budget_add.is_some() || input.release_agent || input.report.is_some()) && !privileged {
         return Err(ToolError::Forbidden("seuls l’humain et Zyvro changent le budget, détachent une session ou relèvent son compte rendu".into()));
     }
@@ -1092,6 +1107,7 @@ fn task_update(state: &ProjectState, actor: &Actor, input: TaskUpdate) -> Result
         release_agent: input.release_agent,
         activity: input.activity,
         report: input.report.map(|r| clip_report(r.trim())).filter(|r| !r.is_empty()),
+        closed: input.close.map(|why| why.trim().to_owned()),
     };
     require(patch != TaskPatch::default(), "rien à mettre à jour")?;
     Ok(Outcome {
