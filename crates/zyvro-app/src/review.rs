@@ -30,7 +30,8 @@ const MAX_LINES: usize = 1200;
 
 pub(crate) enum ReviewDiff {
     Loading,
-    Ready(Arc<Vec<FileDiff>>),
+    /// Le diff, et le commit de fusion quand il vient de là (branche supprimée).
+    Ready(Arc<Vec<FileDiff>>, Option<String>),
     Failed(String),
 }
 
@@ -81,11 +82,19 @@ impl Workspace {
     fn load_diff(&mut self, task: TaskId, cx: &mut Context<Self>) {
         let root = self.engine.root().to_path_buf();
         cx.spawn(async move |this, cx| {
-            let diff = cx.background_executor().spawn(async move { git::task_diff(&root, task) }).await;
+            // Sa branche, sinon (fusionnée, branche supprimée) ce que sa fusion a apporté.
+            let diff = cx
+                .background_executor()
+                .spawn(async move {
+                    git::task_diff(&root, task)
+                        .map(|files| (files, None))
+                        .or_else(|e| git::merged_task_diff(&root, task).map(|(sha, files)| (files, Some(sha))).map_err(|_| e))
+                })
+                .await;
             this.update(cx, |ws, cx| {
                 if let Some(review) = ws.review.as_mut().filter(|r| r.task == task) {
                     review.diff = match diff {
-                        Ok(files) => ReviewDiff::Ready(Arc::new(files)),
+                        Ok((files, merge)) => ReviewDiff::Ready(Arc::new(files), merge),
                         Err(e) => ReviewDiff::Failed(e),
                     };
                     cx.notify();
@@ -199,7 +208,8 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn render_review(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// La revue ; `panel` : dans le panneau à droite du fil, plus serrée.
+    pub(crate) fn render_review(&mut self, panel: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(review) = self.review.as_ref() else { return div().into_any_element() };
         let task_id = review.task;
         let reviews: Vec<AgentReview> = self.engine.read(|s| s.reviews.get(&task_id).cloned().unwrap_or_default());
@@ -212,27 +222,29 @@ impl Workspace {
         let note_focused = review.note_focused(window, cx);
         let diff = match &review.diff {
             ReviewDiff::Loading => None,
-            ReviewDiff::Ready(files) => Some(Ok(files.clone())),
+            ReviewDiff::Ready(files, merge) => Some(Ok((files.clone(), merge.clone()))),
             ReviewDiff::Failed(e) => Some(Err(e.clone())),
         };
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(u(20.))
-            .w_full()
-            .min_h_full()
-            .max_w(u(1180.))
-            .mx_auto()
-            .px(u(40.))
-            .py(u(28.))
-            .child(
-                div().flex().child(
-                    ui::button("review-back", "Retour", ButtonKind::Ghost, Some("Échap"), true)
+        let page = div().flex().flex_col().w_full().min_h_full();
+        let page = if panel { page.gap(u(16.)).px(u(20.)).py(u(16.)) } else { page.gap(u(20.)).max_w(u(1180.)).mx_auto().px(u(40.)).py(u(28.)) };
+        page.child(if panel {
+            div()
+                .flex()
+                .items_center()
+                .gap(u(8.))
+                .child(div().flex_1().text_size(u(11.)).text_color(theme::text_tertiary()).child(format!("Revue de {task_id}, à côté du fil")))
+                .child(
+                    ui::button("review-back", "Fermer", ButtonKind::Ghost, Some("Échap"), true)
                         .on_click(cx.listener(|this, _, w, cx| this.close_review(w, cx))),
-                ),
+                )
+        } else {
+            div().flex().child(
+                ui::button("review-back", "Retour", ButtonKind::Ghost, Some("Échap"), true)
+                    .on_click(cx.listener(|this, _, w, cx| this.close_review(w, cx))),
             )
-            .child(header(&task, flag))
+        })
+            .child(header(&task, flag, panel))
             .child(summary(&task))
             .when(check_run.is_some() || checks_running(&task), |page| page.child(checks_card(check_run.as_ref(), checks_running(&task))))
             .when(!reviews.is_empty() || task.gates.get(GateKind::Review) == GateState::Running, |page| {
@@ -257,7 +269,7 @@ impl Workspace {
                     .child("Fusionnée : sa branche a été supprimée, son travail est dans la branche de Zyvro.")
                     .into_any_element(),
                 Some(Err(e)) => empty_state(IconName::Alert, Some(Tone::Drift), "Diff indisponible", &e).into_any_element(),
-                Some(Ok(files)) => diff_view(&files).into_any_element(),
+                Some(Ok((files, merge))) => diff_view(&files, merge.as_deref()).into_any_element(),
             })
             .into_any_element()
     }
@@ -293,7 +305,7 @@ impl Workspace {
     }
 }
 
-fn header(task: &Task, flag: Option<zyvro_core::work::Flag>) -> impl IntoElement {
+fn header(task: &Task, flag: Option<zyvro_core::work::Flag>, panel: bool) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
@@ -304,7 +316,7 @@ fn header(task: &Task, flag: Option<zyvro_core::work::Flag>) -> impl IntoElement
                 .items_center()
                 .gap(u(10.))
                 .child(mono(task.id.to_string()).text_size(u(13.)))
-                .child(div().text_size(u(20.)).font_weight(FontWeight::SEMIBOLD).line_height(relative(1.25)).child(task.title.clone()))
+                .child(div().text_size(u(if panel { 16. } else { 20. })).font_weight(FontWeight::SEMIBOLD).line_height(relative(1.25)).child(task.title.clone()))
                 .child(ui::pill(task.stage.label(), ui::stage_tone(task.stage), false))
                 .when_some(flag, |d, f| d.child(ui::pill(f.label(), Some(ui::flag_tone(f)), false))),
         )
@@ -320,30 +332,46 @@ fn header(task: &Task, flag: Option<zyvro_core::work::Flag>) -> impl IntoElement
                 .when_some(task.agent.clone(), |d, a| d.child(ui::tag(format!("Session {a}"))))
                 .child(ui::tag(git::task_branch(task.id)).font_family(FONT_MONO))
                 .child(div().ml(u(8.)).child(ui::gates(&task.gates, false)))
-                .child(
-                    div()
-                        .text_size(u(11.))
-                        .text_color(theme::text_tertiary())
-                        .child(GateKind::ALL.map(|g| format!("{} {}", g.letter(), g.label())).join(" · ")),
-                ),
+                .when(!panel, |d| {
+                    d.child(
+                        div()
+                            .text_size(u(11.))
+                            .text_color(theme::text_tertiary())
+                            .child(GateKind::ALL.map(|g| format!("{} {}", g.letter(), g.label())).join(" · ")),
+                    )
+                }),
         )
 }
 
 fn summary(task: &Task) -> impl IntoElement {
+    // Le compte rendu de la session quand elle en a rendu un ; la dernière
+    // activité (souvent celle de Zyvro : vérifiée, fusionnée…) dit où en est la tâche.
+    let report = task.summary.clone().or_else(|| task.activity.clone());
+    let status = task.activity.clone().filter(|a| task.summary.as_ref().is_some_and(|s| s != a));
     ui::card()
         .flex()
         .flex_col()
         .gap(u(10.))
         .px(u(16.))
         .py(u(14.))
-        .when_some(task.activity.clone(), |c, activity| {
+        .when_some(report, |c, report| {
             c.child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(u(4.))
                     .child(ui::label("Ce que dit la session"))
-                    .child(div().text_size(u(13.)).line_height(relative(1.5)).child(activity)),
+                    .child(div().text_size(u(13.)).line_height(relative(1.5)).child(report)),
+            )
+        })
+        .when_some(status, |c, status| {
+            c.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(u(4.))
+                    .child(ui::label("Où elle en est"))
+                    .child(div().text_size(u(12.)).line_height(relative(1.5)).text_color(theme::text_secondary()).child(status)),
             )
         })
         .child(
@@ -520,7 +548,7 @@ fn note_box(input: Entity<TextareaState>, focused: bool, cx: &mut Context<Worksp
         )
 }
 
-fn diff_view(files: &[FileDiff]) -> impl IntoElement {
+fn diff_view(files: &[FileDiff], merge: Option<&str>) -> impl IntoElement {
     let stats = DiffStats::of(files);
     let mut budget = MAX_LINES;
     let total: usize = files.iter().flat_map(|f| f.hunks.iter()).map(|h| h.lines.len() + 1).sum();
@@ -528,7 +556,13 @@ fn diff_view(files: &[FileDiff]) -> impl IntoElement {
         .flex()
         .flex_col()
         .gap(u(12.))
-        .child(section_title("Diff", None).child(div().text_size(u(12.)).text_color(theme::text_tertiary()).child(stats.label())))
+        .child(
+            section_title(if merge.is_some() { "Ce que la fusion a apporté" } else { "Diff" }, None)
+                .child(div().text_size(u(12.)).text_color(theme::text_tertiary()).child(stats.label()))
+                .when_some(merge, |d, sha| {
+                    d.child(div().text_size(u(11.)).text_color(theme::text_tertiary()).child(format!("commit {} · sa branche a été supprimée", &sha[..sha.len().min(7)])))
+                }),
+        )
         .when(files.is_empty(), |d| {
             d.child(div().text_size(u(12.)).text_color(theme::text_tertiary()).child("Aucun changement sur la branche."))
         })
@@ -648,8 +682,13 @@ fn diff_line(kind: LineKind, old: Option<u32>, new: Option<u32>, text: &str) -> 
 }
 
 impl Workspace {
-    /// Ouvre la revue d'une tâche par-dessus le fil ; Échap y revient.
+    /// Ouvre la revue d'une tâche à côté du fil ; un second clic sur la même
+    /// tâche (ou Échap) la referme.
     pub(crate) fn go_review(&mut self, task: TaskId, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_review(task, false, window, cx);
+        if self.review.as_ref().is_some_and(|r| r.task == task && !r.writing()) {
+            self.close_review(window, cx);
+        } else {
+            self.open_review(task, false, window, cx);
+        }
     }
 }

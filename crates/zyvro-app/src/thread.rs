@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, relative};
 use serde_json::json;
 use zyvro_core::decision::{Decision, DecisionKind};
-use zyvro_core::ids::IntentId;
+use zyvro_core::ids::{IntentId, TaskId};
 use zyvro_core::tools;
 use zyvro_core::work::{Flag, Intent, IntentStatus, Message, Stage, Task};
 use zyvro_core::{Actor, IconName};
@@ -169,6 +169,7 @@ impl Workspace {
 
     pub(crate) fn render_thread(&mut self, id: IntentId, cx: &mut Context<Self>) -> AnyElement {
         let now = now_ms();
+        let open_task = self.review.as_ref().map(|r| r.task);
         let agents = self.agents.agents();
         let data = self.engine.read(|s| {
             let intent = s.intents.get(&id)?.clone();
@@ -223,7 +224,7 @@ impl Workspace {
                     self.decision_card(d, title, first_open == Some(d.id), now, cx)
                 }
                 Item::Decision(d) => resolved_line(d, now),
-                Item::Plan(_, tasks) => plan_card(tasks, &sessions, now, cx),
+                Item::Plan(_, tasks) => plan_card(tasks, &sessions, open_task, now, cx),
             });
         }
         if let Some(b) = blocker.as_ref().filter(|_| !stuck.is_empty()) {
@@ -747,8 +748,9 @@ fn working_row(text: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// Les tâches d'un plan, en direct ; un clic ouvre la revue de la tâche.
-fn plan_card(tasks: &[PlanRow], sessions: &BTreeMap<String, AgentInfo>, now: u64, cx: &mut Context<Workspace>) -> AnyElement {
+/// Les tâches d'un plan, en direct ; un clic ouvre la revue de la tâche à
+/// côté du fil (`open` : celle qui l'est déjà).
+fn plan_card(tasks: &[PlanRow], sessions: &BTreeMap<String, AgentInfo>, open: Option<TaskId>, now: u64, cx: &mut Context<Workspace>) -> AnyElement {
     let proposed = tasks.iter().all(|row| row.task.stage == Stage::Draft);
     let title = if proposed {
         format!("Plan proposé · {} tâche{}", tasks.len(), if tasks.len() > 1 { "s" } else { "" })
@@ -761,11 +763,11 @@ fn plan_card(tasks: &[PlanRow], sessions: &BTreeMap<String, AgentInfo>, now: u64
         .flex_col()
         .gap(u(6.))
         .child(div().text_size(u(11.)).text_color(theme::text_tertiary()).child(title))
-        .child(ui::card().overflow_hidden().children(tasks.iter().map(|row| task_row(row, sessions.get(&row.task.id.to_string()), now, cx))))
+        .child(ui::card().overflow_hidden().children(tasks.iter().map(|row| task_row(row, sessions.get(&row.task.id.to_string()), open == Some(row.task.id), now, cx))))
         .into_any_element()
 }
 
-fn task_row(row: &PlanRow, session: Option<&AgentInfo>, now: u64, cx: &mut Context<Workspace>) -> AnyElement {
+fn task_row(row: &PlanRow, session: Option<&AgentInfo>, selected: bool, now: u64, cx: &mut Context<Workspace>) -> AnyElement {
     let (task, flag) = (&row.task, row.flag);
     let tone = if row.dropped { None } else { flag.map(ui::flag_tone).or_else(|| ui::stage_tone(task.stage)) };
     let state = match (task.stage, flag) {
@@ -810,7 +812,8 @@ fn task_row(row: &PlanRow, session: Option<&AgentInfo>, now: u64, cx: &mut Conte
         .border_b_1()
         .border_color(theme::border_subtle())
         .cursor_pointer()
-        .hover(|s| s.bg(theme::bg_hover()))
+        .when(selected, |r| r.bg(theme::bg_selected()))
+        .when(!selected, |r| r.hover(|s| s.bg(theme::bg_hover())))
         .on_click(cx.listener(move |this, _, w, cx| this.go_review(id, w, cx)))
         .child(div().pt(u(5.)).child(ui::dot(tone, true)))
         .child(

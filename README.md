@@ -406,8 +406,12 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
   « Plan à lancer », la livraison à valider, et les décisions déjà tranchées en une ligne. Le
   manager au travail s'y voit aussi. En bas, le champ pour lui écrire (Ctrl ⏎ envoie, Échap
   quitte le champ) ; une suite sur une intention terminée rouvre la discussion. Un clic sur une
-  tâche ouvre sa revue : compte rendu, brief, vérifications, tours de relecture, diff (Échap
-  revient au fil). Les touches affichées répondent à la première décision ouverte du fil.
+  tâche ouvre sa revue **à côté du fil**, qui reste lisible (la tâche y est surlignée) : compte
+  rendu de la session, où elle en est, brief, vérifications, tours de relecture, diff. Une tâche
+  fusionnée montre ce que sa fusion a apporté (le commit « Fusionne T-n », sa branche étant
+  supprimée). Un second clic sur la tâche, ou Échap, referme le panneau ; une fenêtre trop étroite
+  (moins de 1 180 px au zoom courant) ouvre la revue en plein écran, comme hors d'un fil. Les
+  touches affichées répondent à la première décision ouverte du fil.
 - **Les notifications** : quand la fenêtre n'est pas sous tes yeux (cachée, ou une autre
   application au premier plan), Zyvro te prévient par une notification Windows de ce qui vient
   d'arriver pour toi — une décision ouverte (plan à lancer, question, livraison, permission…) ou
@@ -455,9 +459,10 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
 
 ## Prochaines étapes
 
-1. La revue d'une tâche en panneau latéral, à côté du fil.
-2. Mesurer la RAM d'une session au travail (et pas seulement au repos) pour régler le plafond,
-   une fois la limite Claude de la semaine réinitialisée.
+1. Que les sessions tiennent vraiment la carte à jour : pendant I-3 sur kage, trois crates ont été
+   travaillées et la carte est restée à sa version 2.
+2. Régler le plafond de sessions d'après la mesure au travail (I-3 sur kage : 230 à 300 Mo par
+   session Claude, 15 Mo pour Zyvro ; le pic, 3 Go, vient de rustc pendant les vérifications).
 3. Un instantané de l'état quand le journal deviendra vraiment gros : à deux ans de travail
    intensif l'ouverture prend 0,46 s, elle en prendrait environ 2,5 à dix ans.
 4. Lire depuis le journal sur disque le fil complet d'une intention archivée, et les chapitres

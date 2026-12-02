@@ -588,10 +588,30 @@ impl Render for Workspace {
                             .min_w_0()
                             .flex()
                             .child(match (self.review.is_some(), self.view) {
+                                // La revue à côté du fil, quand la fenêtre est assez large.
+                                (true, View::Intent(id)) if side_by_side(window) => div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .flex()
+                                    .child(div().flex_1().min_w(u(420.)).min_h_0().child(self.render_thread(id, cx)))
+                                    .child(
+                                        div()
+                                            .id("review-panel")
+                                            .w(relative(0.52))
+                                            .min_w(u(480.))
+                                            .flex_none()
+                                            .h_full()
+                                            .overflow_y_scroll()
+                                            .border_l_1()
+                                            .border_color(theme::border_subtle())
+                                            .bg(theme::bg_panel())
+                                            .child(self.render_review(true, window, cx)),
+                                    ),
                                 (false, View::Intent(id)) => div().flex_1().min_w_0().min_h_0().child(self.render_thread(id, cx)),
                                 (false, View::NewIntent) => div().flex_1().min_w_0().min_h_0().child(self.render_new_intent(cx)),
                                 (true, _) => div().flex_1().min_w_0().child(
-                                    div().id("main").size_full().overflow_y_scroll().child(self.render_review(window, cx)),
+                                    div().id("main").size_full().overflow_y_scroll().child(self.render_review(false, window, cx)),
                                 ),
                                 (false, View::Screen(_)) => div().flex_1().min_w_0().child(
                                     div().id("main").size_full().overflow_y_scroll().child(self.render_screen(cx)),
@@ -606,6 +626,12 @@ impl Render for Workspace {
             .child(self.render_status_bar(cx))
             .when(self.menu_open, |root| root.child(self.render_app_menu(cx)))
     }
+}
+
+/// Assez de place pour le fil et la revue côte à côte (barre latérale, fil
+/// de 420 px, revue de 480 px au moins, au zoom courant).
+fn side_by_side(window: &Window) -> bool {
+    window.viewport_size().width / window.rem_size() >= 1180. / REM_PX
 }
 
 /// Le voile sous un calque : un clic dessus le ferme.

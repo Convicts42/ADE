@@ -350,6 +350,19 @@ pub fn task_diff(root: &Path, task: TaskId) -> Result<Vec<FileDiff>, String> {
     task_diff_text(root, task).map(|text| parse_unified(&text))
 }
 
+/// Ce que la dernière fusion de la tâche a apporté (sa branche, une fois
+/// supprimée) : le diff de son commit « Fusionne T-n » sur la branche de Zyvro,
+/// par rapport à son premier parent. Avec ce commit.
+pub fn merged_task_diff(root: &Path, task: TaskId) -> Result<(String, Vec<FileDiff>), String> {
+    let grep = format!("--grep=Fusionne {task} :");
+    let sha = git_text(root, &["log", base_ref(root), "--merges", "-F", &grep, "-1", "--format=%H"])?.trim().to_owned();
+    if sha.is_empty() {
+        return Err(format!("aucune fusion de {task} sur la branche de Zyvro"));
+    }
+    let text = git_text(root, &["diff", "--no-color", "--no-ext-diff", "--find-renames", &format!("{sha}^1"), &sha])?;
+    Ok((sha, parse_unified(&text)))
+}
+
 /// Le diff brut de la branche d'une tâche, tel qu'un relecteur le lit.
 pub fn task_diff_text(root: &Path, task: TaskId) -> Result<String, String> {
     let branch = task_branch(task);
@@ -696,6 +709,21 @@ mod tests {
         for n in 1..=3 {
             assert!(task_dir(&dir, TaskId(n)).is_some(), "T-{n} a sa branche dans un emplacement");
         }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_merged_task_still_shows_what_it_brought() {
+        let dir = repo("apport");
+        commit_on_branch(&dir, "zyvro/T-7", "A.md", "a
+");
+        let MergeOutcome::Merged { commit, .. } = merge_task(&dir, TaskId(7), "A") else { panic!() };
+        cleanup_task(&dir, TaskId(7));
+        assert!(task_diff(&dir, TaskId(7)).is_err(), "sa branche est partie");
+        let (sha, files) = merged_task_diff(&dir, TaskId(7)).unwrap();
+        assert!(sha.starts_with(&commit));
+        assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["A.md"]);
+        assert!(merged_task_diff(&dir, TaskId(70)).is_err(), "T-70 n’est pas T-7");
         std::fs::remove_dir_all(dir).ok();
     }
 
