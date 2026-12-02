@@ -16,6 +16,7 @@ mod decisions;
 mod icons;
 mod instance;
 mod knowledge_view;
+mod markdown;
 mod now;
 mod overlays;
 mod palette;
