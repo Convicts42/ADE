@@ -115,6 +115,35 @@ tu tranches ; le reste suit les **réglages du projet** au lieu de te poser des 
    tâche refusionnée après une annulation n'est défaite qu'une fois. Son travail reste dans
    l'historique Git.
 
+**La feuille de route.** Ce que le projet veut atteindre au-delà d'une intention : des étapes
+(`R-1`, `R-2`…) rangées en **Maintenant**, **Ensuite** et **Plus tard**, chacune avec ce qui la
+rendra atteinte (« div exportée, division par zéro refusée, testée par npm test »). Tu les écris ;
+le manager peut en proposer (`zyvro_roadmap_add`), que tu gardes ou écartes d'un clic. Ensuite le
+travail s'y rattache de lui-même :
+
+- **Le manager reçoit la feuille de route** (l'étape de l'intention en détail, le reste en
+  titres) et rattache chaque intention à l'étape qu'elle sert (`zyvro_intent_update`,
+  `milestone`) ; « Lancer » sur une étape ouvre une intention déjà rattachée. Chaque session sait,
+  en une ligne, quelle étape sert sa tâche.
+- **Au bilan**, il note ce que l'intention a fait avancer et, si ce qu'elle visait est atteint, le
+  dit (`zyvro_roadmap_update`, avec la raison) ; il nomme la prochaine étape. La livraison le montre
+  (« R-1 Fonctions de calcul de base · avance : mul ajoutée et testée ; il reste div »).
+- **Elle reste à toi** : le manager ne réécrit, ne déplace ni n'écarte que ses propres
+  propositions encore en attente ; garder, rouvrir, écarter, ranger reviennent à l'humain. Les
+  sessions et les relecteurs la lisent sans y écrire.
+- **Enchaîner la feuille de route** (Réglages, coupé par défaut, `chain_roadmap`) : quand plus
+  aucune intention n'est en cours (ni ouverte, ni lancée, ni livrée à valider), Zyvro ouvre
+  l'intention de la première étape de « Maintenant » qu'aucune intention n'a encore servie ; le
+  manager la planifie et tu lances son plan, comme toujours. Une étape déjà commencée, même
+  abandonnée, ne se rouvre jamais seule.
+
+Elle ne quitte jamais la mémoire, et chaque étape garde la liste de ses intentions même archivées.
+Essayé le 2 décembre 2026 sur un petit dépôt Node, manager Claude (Sonnet) : pour « ajoute mul »,
+sans étape donnée, le manager a rattaché l'intention à « Fonctions de calcul de base », la session
+(Haiku) a livré en 11 s ; au bilan, il a noté l'avancement, laissé l'étape ouverte (div manquait)
+et nommé la suivante. Validée, la livraison a laissé place, réglage activé, à l'intention de la
+prochaine étape de « Maintenant », planifiée et en attente de lancement.
+
 Essayé le 1er décembre 2026 sur un petit dépôt Node, avec Codex seul (aucune session Claude) :
 « Ajoute une licence au projet. » Le manager a écrit la carte, demandé quelle licence (réponse en
 un clic, gardée comme décision), puis le titulaire ; la réponse écrite librement dans le fil a
@@ -361,9 +390,9 @@ entrée typée dont le schéma JSON est publié aux agents.
 
 | Outil                     | Qui                      | Effet                                                     |
 | ------------------------- | ------------------------ | --------------------------------------------------------- |
-| `zyvro_intent_submit`     | humain, manager          | Donne une intention, premier message de son fil           |
+| `zyvro_intent_submit`     | humain, manager ; Zyvro pour une étape | Donne une intention, premier message de son fil ; `milestone` la rattache à une étape |
 | `zyvro_intent_message`    | humain, manager          | Écrit dans le fil ; un message de l'humain est remis au manager |
-| `zyvro_intent_update`     | humain, manager, Zyvro   | Clôt, abandonne ou rouvre une intention                   |
+| `zyvro_intent_update`     | humain, manager, Zyvro   | Clôt, abandonne ou rouvre une intention, la renomme, la rattache à une étape (`milestone`) |
 | `zyvro_plan_commit`       | manager                  | Propose un plan (dépendances, rôles, budgets, chemins touchés ; cycles et budgets écrits en milliers refusés) ; remplace les tâches proposées, et celles qu'il nomme (`replaces`) tant qu'aucune session ne les a prises |
 | `zyvro_plan_launch`       | humain, Zyvro sur ta réponse | Lance les tâches proposées d'une intention            |
 | `zyvro_policy_set`        | humain                   | Réglages : fusion automatique, seuil d'usage, commandes autorisées |
@@ -375,6 +404,9 @@ entrée typée dont le schéma JSON est publié aux agents.
 | `zyvro_knowledge_record` / `_search` | tous (décisions : humain) | Enregistre (doublons refusés) et cherche, par pertinence, dans le savoir du projet |
 | `zyvro_knowledge_update` / `_retire` | tous ; ce qui vient de l'humain : lui seul | Corrige ou retire une entrée du savoir |
 | `zyvro_costs`             | tous                     | Jetons consommés (jour, 7 et 30 jours, par tâche) et limites des abonnements |
+| `zyvro_roadmap`           | tous                     | La feuille de route : étapes par horizon, intentions, avancement |
+| `zyvro_roadmap_add`       | humain ; manager (proposée) | Ajoute une étape (doublons refusés)                    |
+| `zyvro_roadmap_update`    | humain ; manager (avancement, atteinte, ses propositions) | Réécrit, range, garde, écarte, rouvre une étape ; note son avancement |
 | `zyvro_review_submit`     | relecteur (jamais l'auteur) | Rend la relecture croisée demandée : verdict, résumé, points précis |
 | `zyvro_checks_set`        | humain, Zyvro (adoption) | Commandes de vérification du projet (build, tests, format) |
 | `zyvro_project_map` / `_update` | tous (lecture) ; agents, humain (écriture) | La carte du projet, lue et réécrite en entier |
@@ -433,7 +465,8 @@ fait aussi tourner l'orchestrateur (manager, sessions, relectures, fusions).
 
 Les **réglages du projet** sont dans son journal (`zyvro_policy_set`) : fusion automatique des
 tâches vertes (oui par défaut), seuil d'usage où Zyvro arrête de lancer des agents sur un
-abonnement (95 %), commandes que les sessions lancent sans demander.
+abonnement (95 %), commandes que les sessions lancent sans demander, enchaînement des plans (oui)
+et de la feuille de route (non).
 
 ## L'interface
 
@@ -467,6 +500,14 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
 - **L'Atelier** : les agents au travail (manager, sessions, relecteurs ; jetons, depuis quand), les
   décisions qui ne relèvent d'aucune intention, et ce que Zyvro a fait seul (vérifications
   adoptées, pause d'un abonnement, fusion annulée…).
+- **La Feuille de route** (G F) : les étapes proposées par le manager (Garder, Écarter), puis
+  Maintenant, Ensuite et Plus tard ; chaque étape dit ce qui la rend atteinte, où elle en est (pas
+  commencée, en cours, livrée à valider, à reprendre), ses tâches fusionnées, ses intentions (un
+  clic ouvre le fil) et son dernier avancement. On l'ajoute, la réécrit, la monte ou la descend, la
+  change d'horizon, la lance, la dit atteinte ou l'écarte ; les atteintes et écartées sont repliées
+  en bas. Vide, l'écran propose d'en écrire une ou de la demander au manager. Dans un fil, une puce
+  dit l'étape servie et permet d'en changer ; « Maintenant » montre la prochaine étape que Zyvro
+  ouvrira si le réglage est activé.
 - **Le Projet**, ce qui dure au-delà des intentions, en trois onglets :
   - **Histoire** (d'abord) : quatre chiffres pour tout le projet (intentions livrées, tâches
     fusionnées, jetons et coût, début), puis les intentions livrées, validées, annulées ou
@@ -496,7 +537,7 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
 | Ctrl N             | Nouvelle intention (Ctrl Entrée pour envoyer)         |
 | Ctrl Entrée        | Envoyer au manager, dans le fil                       |
 | Ctrl K             | Palette de commandes                                  |
-| G puis A/P/C       | Atelier, Projet, Coûts                                |
+| G puis N/F/M/C     | Maintenant, Feuille de route, Mémoire, Coûts          |
 | Ctrl ,             | Réglages                                              |
 | Ctrl + / - / 0     | Zoom                                                  |
 | Alt                | Menu de l'app                                         |
