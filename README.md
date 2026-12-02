@@ -139,7 +139,10 @@ de plus »).
 **Après fusion.** Une commande à part (« Après fusion » dans les Réglages) se lance sur la branche
 de Zyvro, dans son dossier, après chaque fusion : pour kage, `cargo xtask gate --workspace`, comme
 le veut son guide. Les fusions attendent leur tour ; la branche de la tâche n'est nettoyée, et ta
-branche ne suit, qu'une fois la branche de Zyvro vérifiée. Si elle ne passe plus, Zyvro annule la
+branche ne suit, qu'une fois la branche de Zyvro vérifiée ; l'intention n'est livrée qu'après.
+Une vérification interrompue (Zyvro fermé pendant qu'elle tournait) est retrouvée au démarrage
+suivant, d'après Git : toute fusion « Fusionne T-n » que ta branche n'a pas et qu'aucune
+vérification n'a couverte est revérifiée avant que quoi que ce soit ne suive. Si elle ne passe plus, Zyvro annule la
 fusion d'office, tout de suite et avant toute autre fusion (`git revert -m 1`, un commit « Annule
 la fusion de T-n… ») : la tâche repart à sa session, sur sa branche intacte, avec la recette —
 intégrer la branche de Zyvro, annuler l'annulation (`git revert`), corriger, repasser en revue.

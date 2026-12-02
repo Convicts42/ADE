@@ -148,6 +148,10 @@ struct Book {
     follow: Option<git::Follow>,
     /// Intentions dont le retour est en cours.
     reverting: HashSet<IntentId>,
+    /// Tâches fusionnées que la vérification après fusion n'a pas encore
+    /// couvertes : leur intention n'est pas livrée, la branche du projet ne
+    /// les suit pas.
+    unchecked: HashSet<TaskId>,
 }
 
 struct Inner {
@@ -382,12 +386,49 @@ impl Inner {
     /// vérifications.
     async fn sync_main(self: Arc<Self>) {
         let _turn = self.merging.lock().await;
+        // Une vérification après fusion interrompue (Zyvro fermé pendant
+        // qu'elle tournait) est refaite avant que quoi que ce soit ne suive.
+        if !self.main_broken()
+            && let Some(command) = self.engine.read(|s| s.checks.as_ref().and_then(|c| c.after_merge.clone()))
+            && let Some((commit, task)) = self.unchecked().await.into_iter().next()
+        {
+            self.check_main(task, commit, git::INTEGRATION.to_owned(), command).await;
+            return;
+        }
         self.follow_locked().await;
+    }
+
+    /// Les fusions que la vérification après fusion n'a pas couvertes, la plus
+    /// récente d'abord (rien quand le projet n'en a pas) ; tenues à jour dans le carnet.
+    async fn unchecked(&self) -> Vec<(String, TaskId)> {
+        let configured = self.engine.read(|s| s.checks.as_ref().is_some_and(|c| c.after_merge.is_some()));
+        let merges = if configured {
+            let root = self.engine.root().to_path_buf();
+            let checked = self.engine.read(|s| s.main_check.as_ref().map(|c| c.run.commit.clone()));
+            tokio::task::spawn_blocking(move || git::unchecked_merges(&root, checked.as_deref())).await.unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let tasks: HashSet<TaskId> = merges.iter().map(|(_, t)| *t).collect();
+        let changed = {
+            let mut book = self.book();
+            let changed = book.unchecked != tasks;
+            book.unchecked = tasks;
+            changed
+        };
+        if changed {
+            self.engine.poke();
+        }
+        merges
     }
 
     /// Comme [`Self::sync_main`] ; l'appelant tient le verrou des fusions.
     async fn follow_locked(&self) {
         if self.main_broken() {
+            return;
+        }
+        // Rien de non vérifié ne passe sur la branche du projet.
+        if !self.unchecked().await.is_empty() {
             return;
         }
         let root = self.engine.root().to_path_buf();
@@ -589,6 +630,8 @@ impl Inner {
         // avant la première session.
         if self.git {
             exclude_data_dir(self.engine.root()).await;
+            // Avant toute livraison : les fusions qu'une fermeture a laissées sans vérification.
+            self.unchecked().await;
             // La branche du projet suit celle de Zyvro dès que le dossier est propre.
             let this = self.clone();
             tokio::spawn(async move {
@@ -881,7 +924,12 @@ impl Inner {
             self.engine.expire(id, why);
         }
         for intent in ready {
-            if self.book().reverting.contains(&intent) {
+            // Pas livrée tant que sa fusion n'est pas vérifiée sur la branche de Zyvro.
+            let (reverting, unchecked) = {
+                let book = self.book();
+                (book.reverting.contains(&intent), book.unchecked.clone())
+            };
+            if reverting || self.engine.read(|s| unchecked.iter().any(|t| s.tasks.get(t).is_some_and(|t| t.intent == intent))) {
                 continue;
             }
             let delivered = self.engine.read(|s| s.intents.get(&intent).is_some_and(|i| i.status == IntentStatus::Delivered));
@@ -1317,6 +1365,7 @@ impl Inner {
         let tail = check.run.results[0].output.clone();
         let ran = check.run.results[0].command.clone();
         let _ = self.engine.record(vec![EventKind::MainChecked { check }]);
+        self.unchecked().await;
         if passed {
             self.system(tools::TASK_UPDATE, json!({ "task": task, "activity": format!("Fusionnée dans {into} ({commit}) ; {into} vérifiée") }));
             let _ = tokio::task::spawn_blocking(move || git::cleanup_task(&root, task)).await;
@@ -1448,6 +1497,10 @@ impl Inner {
 
         match outcome {
             MergeOutcome::Merged { commit, into } => {
+                let after = self.engine.read(|s| s.checks.as_ref().and_then(|c| c.after_merge.clone()));
+                if after.is_some() {
+                    self.book().unchecked.insert(task);
+                }
                 self.system(
                     tools::TASK_UPDATE,
                     json!({
@@ -1457,7 +1510,6 @@ impl Inner {
                         "activity": format!("Fusionnée dans {into} ({commit})")
                     }),
                 );
-                let after = self.engine.read(|s| s.checks.as_ref().and_then(|c| c.after_merge.clone()));
                 match after {
                     // Sous le verrou des fusions : la suivante attend le verdict sur main.
                     Some(command) => self.check_main(task, commit, into, command).await,

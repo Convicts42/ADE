@@ -460,6 +460,34 @@ pub fn live_merges(root: &Path, tasks: &[TaskId]) -> Result<Vec<(String, TaskId)
     Ok(merges)
 }
 
+/// Les fusions de tâches que la branche de Zyvro porterait sur celle du projet
+/// sans qu'une vérification après fusion les ait couvertes : ni dans la
+/// branche du projet, ni avant `checked` (le dernier commit vérifié, réussi ou
+/// non). La plus récente d'abord. Une vérification interrompue (Zyvro fermé
+/// pendant qu'elle tournait) laisse sa fusion ici.
+pub fn unchecked_merges(root: &Path, checked: Option<&str>) -> Vec<(String, TaskId)> {
+    if !branch_exists(root, INTEGRATION) {
+        return Vec::new();
+    }
+    let Some(user) = current_branch(root).filter(|b| !b.starts_with("zyvro/")) else { return Vec::new() };
+    let mut args = vec!["log".to_owned(), "--merges".into(), "--format=%H%x09%s".into(), "-F".into(), "--grep=Fusionne T-".into(), INTEGRATION.into()];
+    args.push(format!("^{user}"));
+    // Un commit disparu (historique réécrit) ne couvre plus rien.
+    if let Some(c) = checked.filter(|c| git(root, &["rev-parse", "--verify", "--quiet", &format!("{c}^{{commit}}")]).is_ok_and(|o| o.status.success())) {
+        args.push(format!("^{c}"));
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    git_text(root, &args)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let (sha, subject) = line.split_once('\t')?;
+            let task = subject.strip_prefix("Fusionne ")?.split([' ', ':']).next()?.parse().ok()?;
+            Some((sha.to_owned(), task))
+        })
+        .collect()
+}
+
 /// Annule ces fusions (les plus récentes d'abord) en un seul commit, avec ce
 /// message ; renvoie ce commit. Ne touche à rien si la branche courante a des
 /// modifications non commitées ou si une annulation coince.
@@ -640,6 +668,25 @@ mod tests {
         run(&["rm", "-q", "C.md"]);
         run(&["commit", "-qm", "Retire C"]);
         assert_eq!(git_text(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap(), start, "main revient à son état d’avant");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn merges_left_unchecked_are_found_again() {
+        let dir = repo("non-verifiees");
+        commit_on_branch(&dir, "zyvro/T-1", "A.md", "a\n");
+        let MergeOutcome::Merged { commit: first, .. } = merge_task(&dir, TaskId(1), "A") else { panic!() };
+        commit_on_branch(&dir, "zyvro/T-12", "B.md", "b\n");
+        let MergeOutcome::Merged { commit: second, .. } = merge_task(&dir, TaskId(12), "B") else { panic!() };
+        let tasks = |checked: Option<&str>| unchecked_merges(&dir, checked).into_iter().map(|(_, t)| t).collect::<Vec<_>>();
+        // Zyvro fermé pendant les vérifications : rien n'est couvert.
+        assert_eq!(tasks(None), vec![TaskId(12), TaskId(1)], "la plus récente d’abord");
+        assert_eq!(tasks(Some(&first)), vec![TaskId(12)], "ce qui précède le commit vérifié est couvert");
+        assert_eq!(tasks(Some(&second)), Vec::<TaskId>::new());
+        assert_eq!(tasks(Some("0123456789abcdef0123456789abcdef01234567")), vec![TaskId(12), TaskId(1)], "un commit inconnu ne couvre rien");
+        // Ce que la branche du projet a déjà n'attend plus rien.
+        assert!(matches!(follow(&dir), Follow::Advanced(_)));
+        assert!(tasks(None).is_empty());
         std::fs::remove_dir_all(dir).ok();
     }
 
