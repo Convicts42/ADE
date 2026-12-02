@@ -985,6 +985,25 @@ fn task_update(state: &ProjectState, actor: &Actor, input: TaskUpdate) -> Result
         }
 
     let privileged = matches!(actor, Actor::Human | Actor::System);
+    // Rendre compte, c'est aussi laisser la carte juste pour les suivants : une
+    // session qui a travaillé dans une zone dont la carte ne dit rien l'y ajoute
+    // avant sa review (dans le même tour, presque sans frais). Pas quand la
+    // carte est presque pleine : on ne coince jamais une session.
+    let session = matches!(actor, Actor::Agent(name) if !name.starts_with("relecture-"));
+    if session
+        && input.stage == Some(Stage::Review)
+        && task.stage != Stage::Review
+        && let Some(map) = state.project_map.as_ref().filter(|m| m.has_room())
+    {
+        let missing = map.unmapped(&task.touches);
+        require(
+            missing.is_empty(),
+            format!(
+                "avant la review : la carte du projet ne dit rien de {}, où tu as travaillé. Ajoute-y l’essentiel pour les agents suivants (à quoi ça sert, fichiers clés, comment le tester) avec zyvro_project_map_update, en gardant le reste, puis repasse en review.",
+                missing.join(", ")
+            ),
+        )?;
+    }
     if (input.budget_add.is_some() || input.release_agent) && !privileged {
         return Err(ToolError::Forbidden("seuls l’humain et Zyvro changent le budget ou détachent une session".into()));
     }
@@ -1688,6 +1707,33 @@ mod tests {
 
         assert!(s.archive(now + 50 * day), "la réponse de quota part après sa fenêtre");
         assert!(!s.decisions.contains_key(&DecisionId(2)));
+    }
+
+    #[test]
+    fn a_session_leaves_the_map_right_before_its_review() {
+        let mut s = ProjectState::default();
+        run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "Tests" })).unwrap();
+        let task = |key: &str, touches: &[&str]| json!({ "key": key, "title": key, "brief": "", "role": "implementer", "budget": 100000, "touches": touches });
+        run(&mut s, Actor::Manager, PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("vfs", &["crates/kage_vfs"]), task("doc", &["README.md"])] })).unwrap();
+        run(&mut s, Actor::Human, PLAN_LAUNCH, json!({ "intent": "I-1" })).unwrap();
+        let session = Actor::Agent("t-1".into());
+        let review = |task: &str| json!({ "task": task, "stage": "review", "activity": "fait" });
+        // Sans carte, rien n'est exigé (le manager l'écrira).
+        run(&mut s, session.clone(), TASK_UPDATE, json!({ "task": "T-1", "stage": "running" })).unwrap();
+        run(&mut s, Actor::Manager, PROJECT_MAP_UPDATE, json!({ "text": "Workspace : `crates/*` pour les crates moteur.\n`crates/kage_i18n` : localisation.", "note": "v1" })).unwrap();
+        let refused = run(&mut s, session.clone(), TASK_UPDATE, review("T-1"));
+        assert!(matches!(&refused, Err(ToolError::Invalid(m)) if m.contains("crates/kage_vfs")), "{refused:?}");
+        // La session l'ajoute (par son nom, sans le chemin, ça suffit), puis passe.
+        run(&mut s, session.clone(), PROJECT_MAP_UPDATE, json!({ "text": "Workspace : `crates/*` pour les crates moteur.\n`crates/kage_i18n` : localisation.\nkage_vfs : système de fichiers virtuel, tests/boundaries.rs.", "note": "kage_vfs" })).unwrap();
+        run(&mut s, session.clone(), TASK_UPDATE, review("T-1")).unwrap();
+        // Un fichier à la racine ne demande rien ; Zyvro et l'humain ne sont jamais retenus.
+        run(&mut s, Actor::Agent("t-2".into()), TASK_UPDATE, json!({ "task": "T-2", "stage": "running" })).unwrap();
+        run(&mut s, Actor::Agent("t-2".into()), TASK_UPDATE, review("T-2")).unwrap();
+        let map = s.project_map.clone().unwrap();
+        assert_eq!(map.unmapped(&["crates/kage_save/src/lib.rs".into(), "crates/kage_save".into(), "crates/kage_vfs/x.rs".into()]), vec!["crates/kage_save"]);
+        // Une carte presque pleine n'exige plus rien.
+        let full = ProjectMap { text: "x".repeat(MAP_MAX_CHARS - 10), ..map };
+        assert!(!full.has_room() && full.unmapped(&["crates/a".into()]) == vec!["crates/a"]);
     }
 
     #[test]

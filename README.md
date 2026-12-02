@@ -293,7 +293,13 @@ Le banc d'essai :
 **La carte du projet.** Un texte court (6 000 caractères au plus) qui dit où vivent les choses,
 comment on construit et teste, et les conventions qui comptent. Zyvro la donne d'office au manager
 et à chaque session ; le manager l'écrit après sa première exploration, et les agents la
-réécrivent quand leur travail la rend fausse (`zyvro_project_map_update`, versionnée). Essayé sur
+réécrivent quand leur travail la rend fausse (`zyvro_project_map_update`, versionnée). Une
+session qui a travaillé dans une zone dont la carte ne dit rien (« crates/kage_vfs », ni par son
+chemin ni par son nom) se voit refuser sa review tant qu'elle ne l'y a pas ajoutée : la
+correction se fait dans le même tour, presque sans frais, et sa consigne l'annonce dès le
+départ. Les fichiers à la racine ne comptent pas, et une carte presque pleine (80 % de sa
+taille) n'exige plus rien, pour ne jamais coincer une session. Sans cette règle, les trois
+sessions de I-3 sur kage ont laissé la carte à sa version 2. Essayé sur
 le dépôt de Zyvro : la première intention (sans carte) a coûté au manager 40 k jetons hors cache
 et 3 commandes d'exploration, la suivante (avec carte) 31 k et 2 commandes ciblées.
 
@@ -459,11 +465,9 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
 
 ## Prochaines étapes
 
-1. Que les sessions tiennent vraiment la carte à jour : pendant I-3 sur kage, trois crates ont été
-   travaillées et la carte est restée à sa version 2.
-2. Régler le plafond de sessions d'après la mesure au travail (I-3 sur kage : 230 à 300 Mo par
+1. Régler le plafond de sessions d'après la mesure au travail (I-3 sur kage : 230 à 300 Mo par
    session Claude, 15 Mo pour Zyvro ; le pic, 3 Go, vient de rustc pendant les vérifications).
-3. Un instantané de l'état quand le journal deviendra vraiment gros : à deux ans de travail
+2. Un instantané de l'état quand le journal deviendra vraiment gros : à deux ans de travail
    intensif l'ouverture prend 0,46 s, elle en prendrait environ 2,5 à dix ans.
-4. Lire depuis le journal sur disque le fil complet d'une intention archivée, et les chapitres
+3. Lire depuis le journal sur disque le fil complet d'une intention archivée, et les chapitres
    au-delà des 2 000 gardés, pour qui veut remonter très loin.

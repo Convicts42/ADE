@@ -2693,9 +2693,15 @@ Quand le travail est fait et vérifié : committe sur ta branche avec un message
         touches = if task.touches.is_empty() {
             String::new()
         } else {
+            let unmapped = map.filter(|m| m.has_room()).map(|m| m.unmapped(&task.touches)).unwrap_or_default();
             format!(
-                "D’après le plan, ta tâche modifie : {}. D’autres tâches travaillent en parallèle sur le reste du dépôt : restes-y autant que possible, et si tu dois modifier ailleurs, dis-le dans ton compte rendu.",
-                task.touches.join(", ")
+                "D’après le plan, ta tâche modifie : {}. D’autres tâches travaillent en parallèle sur le reste du dépôt : restes-y autant que possible, et si tu dois modifier ailleurs, dis-le dans ton compte rendu.{}",
+                task.touches.join(", "),
+                if unmapped.is_empty() {
+                    String::new()
+                } else {
+                    format!(" La carte ne dit encore rien de {} : avant ta review, ajoute-y l’essentiel de ce que tu en as appris (Zyvro refuse la review sinon).", unmapped.join(", "))
+                }
             )
         },
     )

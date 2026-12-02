@@ -7,6 +7,7 @@
 use crate::cost::Totals;
 use crate::ids::{IntentId, TaskId};
 use crate::state::ProjectState;
+use crate::text::fold;
 use crate::work::{Intent, IntentStatus, Stage, Task};
 
 /// Chapitres gardés en mémoire, au plus ; les plus anciens restent dans le journal.
@@ -95,22 +96,6 @@ impl Entry {
         }
         words.iter().all(|w| text.contains(w.as_str()))
     }
-}
-
-/// Minuscules sans accents : « Livrée » se trouve en tapant « livree ».
-fn fold(text: &str) -> String {
-    text.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'à' | 'â' | 'ä' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'î' | 'ï' => 'i',
-            'ô' | 'ö' => 'o',
-            'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            other => other,
-        })
-        .collect()
 }
 
 pub(crate) fn clip(text: &str, max: usize) -> String {

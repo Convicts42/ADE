@@ -28,6 +28,34 @@ pub struct ProjectMap {
     pub version: u32,
 }
 
+impl ProjectMap {
+    /// Il reste de la place pour y ajouter quelques lignes.
+    pub fn has_room(&self) -> bool {
+        self.text.chars().count() < MAP_MAX_CHARS * 4 / 5
+    }
+
+    /// Les zones du dépôt (deux premiers niveaux d'un chemin : « crates/kage_vfs »)
+    /// que ces chemins touchent et dont la carte ne dit rien, ni par leur
+    /// chemin ni par leur nom. Les fichiers à la racine ne comptent pas.
+    pub fn unmapped(&self, touches: &[String]) -> Vec<String> {
+        let text = fold(&self.text.replace('\\', "/"));
+        let mut missing: Vec<String> = Vec::new();
+        for path in touches {
+            let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
+            if parts.len() < 2 {
+                continue;
+            }
+            let area = format!("{}/{}", parts[0], parts[1]);
+            let name = fold(parts[1]);
+            let named = text.contains(&fold(&area)) || text.contains(&name) || text.contains(&fold(path));
+            if !named && !missing.contains(&area) {
+                missing.push(area);
+            }
+        }
+        missing
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum KnowledgeKind {
