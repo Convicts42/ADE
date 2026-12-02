@@ -1204,14 +1204,10 @@ pub fn icon_button_keys(id: impl Into<ElementId>, name: IconName, hint: impl Int
         .child(icon_hover(name, 14., theme::text_tertiary(), theme::text_primary()))
 }
 
-/// Surface d'un calque flottant (menu, palette, dialogue) : élevée, bordée, ombrée.
+/// Surface d'un calque flottant (menu, palette, dialogue) : en relief et
+/// ombrée, sans bordure (l'Atelier sépare par le ton et l'ombre).
 pub fn floating(level: u8) -> Div {
-    div()
-        .bg(theme::bg_raised())
-        .border_1()
-        .border_color(theme::border_default())
-        .rounded(u(if level >= 3 { radius::XL } else { radius::LG }))
-        .shadow(theme::shadow(level))
+    div().bg(theme::bg_raised()).rounded(u(radius::XL)).shadow(theme::shadow(level))
 }
 
 /// Une touche de raccourci et son effet, pour un pied de calque (« ↑↓ parcourir »).
@@ -1362,11 +1358,9 @@ pub fn menu(children: impl IntoIterator<Item = impl IntoElement>) -> Div {
         .flex()
         .flex_col()
         .min_w(u(180.)) // Assez pour « Annuler les fusions » sans retour à la ligne.
-        .p(u(sp::S2))
-        .rounded(u(radius::LG))
+        .p(u(sp::S3))
+        .rounded(u(radius::XL))
         .bg(theme::bg_raised())
-        .border_1()
-        .border_color(theme::border_default())
         .shadow(theme::shadow(2))
         .children(children)
 }
@@ -1380,9 +1374,9 @@ pub fn menu_item(id: impl Into<ElementId>, icon_name: IconName, label_text: impl
         .flex()
         .items_center()
         .gap(u(sp::S4))
-        .h(u(size::ROW_COMPACT))
+        .h(u(size::ROW_COMPACT + sp::S1))
         .px(u(sp::S4))
-        .rounded(u(radius::SM))
+        .rounded(u(radius::MD))
         .cursor_pointer()
         .text_size(u(text::CONTROL))
         .text_color(fg)

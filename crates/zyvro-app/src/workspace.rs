@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, DragMoveEvent, Entity, FocusHandle, KeyDownEvent, ModifiersChangedEvent, ScrollHandle, Subscription, Window, div,
-    point, px, relative,
+    ClipboardItem, Context, DragMoveEvent, Entity, ExternalPaths, FocusHandle, KeyDownEvent, ModifiersChangedEvent, Pixels, Point, ScrollHandle,
+    Subscription, Window, WindowBounds, div, point, px, relative,
 };
 use serde_json::json;
 use zyvro_core::command::{self, Command};
@@ -107,7 +107,7 @@ pub(crate) mod widths {
     pub const SIDEBAR: f32 = 264.0;
     pub const SIDEBAR_MIN: f32 = 220.0;
     pub const SIDEBAR_MAX: f32 = 380.0;
-    pub const PROGRESS: f32 = 440.0;
+    pub const PROGRESS: f32 = 400.0;
     pub const PROGRESS_MIN: f32 = 320.0;
     pub const PROGRESS_MAX: f32 = 640.0;
     pub const REVIEW_MIN: f32 = 420.0;
@@ -127,6 +127,21 @@ struct Attention {
 enum Signal {
     Decision(DecisionId),
     Reply(IntentId),
+}
+
+/// Sur quoi porte un menu contextuel (clic droit).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MenuTarget {
+    /// Une intention de la barre latérale.
+    Intent(IntentId),
+    /// Un onglet de projet (son rang).
+    Project(usize),
+}
+
+/// Un menu contextuel ouvert : sur quoi, et où (coordonnées de la fenêtre).
+pub(crate) struct ContextMenu {
+    pub(crate) target: MenuTarget,
+    pub(crate) at: Point<Pixels>,
 }
 
 /// Ce que montre la zone principale : le fil d'une intention, une nouvelle
@@ -204,6 +219,17 @@ pub struct Workspace {
     /// un Alt, qui ne doit pas ouvrir le menu.
     raised_at: Option<std::time::Instant>,
     me: Human,
+    /// Le menu contextuel ouvert (clic droit sur une intention ou un onglet).
+    pub(crate) context_menu: Option<ContextMenu>,
+    /// Le renommage d'une intention, dans sa ligne de la barre latérale.
+    pub(crate) sidebar_rename: Option<crate::sidebar::SidebarRename>,
+    /// L'abandon de cette intention attend ta confirmation.
+    pub(crate) confirm_abandon: Option<IntentId>,
+    /// Le menu de la cloche (ce qui t'attend, partout) est ouvert.
+    pub(crate) bell_open: bool,
+    /// La place de la fenêtre change : seul le dernier changement est retenu.
+    window_seq: u64,
+    window_watch: Option<Subscription>,
 }
 
 impl Workspace {
@@ -270,6 +296,12 @@ impl Workspace {
             alt_armed: false,
             raised_at: None,
             me,
+            context_menu: None,
+            sidebar_rename: None,
+            confirm_abandon: None,
+            bell_open: false,
+            window_seq: 0,
+            window_watch: None,
         };
         ws.snapshot = ws.build_snapshot();
         ws.view = ws.default_view();
@@ -600,6 +632,8 @@ impl Workspace {
         self.knowledge_view = None;
         self.checks_form = None;
         self.show_all_done = false;
+        self.sidebar_rename = None;
+        self.confirm_abandon = None;
         let view = view.unwrap_or_else(|| self.default_view());
         self.set_view(view, window, cx);
         crate::projects::remember(&self.slots, self.active_project);
@@ -795,6 +829,12 @@ impl Workspace {
             Action::Dismiss => {
                 if self.confirm_close.is_some() {
                     self.confirm_close = None;
+                } else if self.confirm_abandon.is_some() {
+                    self.confirm_abandon = None;
+                } else if self.context_menu.is_some() {
+                    self.context_menu = None;
+                } else if self.bell_open {
+                    self.bell_open = false;
                 } else if self.menu_open {
                     self.menu_open = false;
                 } else if self.palette.is_some() {
@@ -823,6 +863,18 @@ impl Workspace {
             Action::ZoomReset => self.set_zoom(Zoom::default(), window),
             Action::ToggleMaximize => window.zoom_window(),
             Action::Minimize => window.minimize_window(),
+            Action::NextDecision => self.next_decision(window, cx),
+            Action::PrevIntent => self.step_intent(-1, window, cx),
+            Action::NextIntent => self.step_intent(1, window, cx),
+            Action::RenameIntent => match self.view {
+                View::Intent(id) => self.rename_in_sidebar(id, window, cx),
+                _ => self.notify("Aucune intention ouverte", "Ouvre le fil d’une intention pour la renommer.", cx),
+            },
+            Action::CopyProjectPath => {
+                let root = self.engine.root().display().to_string();
+                cx.write_to_clipboard(ClipboardItem::new_string(root.clone()));
+                self.notify_success("Chemin copié", &root, cx);
+            }
             Action::Quit => {
                 self.agents.stop_all();
                 for opened in self.slots.iter().filter_map(|s| s.held.as_ref()) {
@@ -838,7 +890,141 @@ impl Workspace {
 
     fn close_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu_open = false;
+        self.bell_open = false;
+        self.context_menu = None;
         self.close_palette(window, cx);
+    }
+
+    /// Clic droit sur une intention ou un onglet : son menu, sous le pointeur.
+    pub(crate) fn open_context_menu(&mut self, target: MenuTarget, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        // Le clavier revient à la fenêtre : Échap ferme le menu, pas un champ.
+        self.close_palette(window, cx);
+        window.focus(&self.focus, cx);
+        self.menu_open = false;
+        self.bell_open = false;
+        self.context_menu = Some(ContextMenu { target, at });
+        cx.notify();
+    }
+
+    /// La cloche : ce qui t'attend, dans tous les projets ouverts.
+    pub(crate) fn toggle_bell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_palette(window, cx);
+        window.focus(&self.focus, cx);
+        self.menu_open = false;
+        self.context_menu = None;
+        self.bell_open = !self.bell_open;
+        cx.notify();
+    }
+
+    /// Les décisions ouvertes, tous projets confondus.
+    pub(crate) fn waiting_everywhere(&self) -> u32 {
+        self.snapshot.projects.iter().map(|p| p.waiting).sum()
+    }
+
+    /// Le moteur d'un projet ouvert, à l'écran ou non.
+    pub(crate) fn engine_of(&self, index: usize) -> Option<Arc<Engine>> {
+        if index == self.active_project {
+            return Some(self.engine.clone());
+        }
+        self.slots.get(index).and_then(|s| s.held.as_ref()).map(|o| o.engine.clone())
+    }
+
+    /// Où t'attend une décision : chaque projet ouvert, dans l'ordre des
+    /// onglets ; dans un projet, les fils dans l'ordre de la barre latérale,
+    /// puis « Maintenant » pour ce qui ne relève d'aucune intention.
+    fn decision_targets(&self) -> Vec<(usize, View)> {
+        let mut out = Vec::new();
+        for index in 0..self.slots.len() {
+            let Some(engine) = self.engine_of(index) else { continue };
+            engine.read(|s| {
+                let (waiting, _, _) = crate::sidebar::sidebar_rows(s, None, None);
+                out.extend(waiting.into_iter().map(|r| (index, View::Intent(r.id))));
+                if s.open_decisions().any(|d| s.intent_of(d).is_none()) {
+                    out.push((index, View::Screen(Destination::Atelier)));
+                }
+            });
+        }
+        out
+    }
+
+    /// « Ton tour » (Ctrl J) : la prochaine décision qui t'attend, après celle
+    /// à l'écran ; un nouvel appui passe à la suivante, d'un projet à l'autre.
+    pub(crate) fn next_decision(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let targets = self.decision_targets();
+        if targets.is_empty() {
+            self.notify_success("Rien ne t’attend", "Aucune décision ouverte : les agents avancent seuls.", cx);
+            return;
+        }
+        let here = (self.active_project, self.view);
+        let next = match targets.iter().position(|t| *t == here) {
+            Some(i) => (i + 1) % targets.len(),
+            None => targets.iter().position(|t| t.0 == self.active_project).unwrap_or(0),
+        };
+        let (project, view) = targets[next];
+        if project != self.active_project {
+            self.switch_project(project, window, cx);
+        }
+        match view {
+            View::Intent(id) => self.select_intent(id, window, cx),
+            other => self.set_view(other, window, cx),
+        }
+    }
+
+    /// Abandonner une intention (après confirmation) : ses tâches ne seront pas lancées.
+    pub(crate) fn abandon_intent(&mut self, id: IntentId, cx: &mut Context<Self>) {
+        self.confirm_abandon = None;
+        match self.engine.call(&Actor::Human, tools::INTENT_UPDATE, json!({ "intent": id, "status": "dropped" })) {
+            Ok(_) => self.notify("Intention abandonnée", "Ses tâches ne seront pas lancées. Son fil reste lisible.", cx),
+            Err(e) => self.notify_error("Abandon refusé", &e.to_string(), cx),
+        }
+        cx.notify();
+    }
+
+    /// Des fichiers déposés sur la fenêtre : chaque dossier s'ouvre comme projet.
+    fn drop_paths(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        let dirs: Vec<PathBuf> = paths.paths().iter().filter(|p| p.is_dir()).cloned().collect();
+        match dirs.first() {
+            Some(root) => {
+                if dirs.len() > 1 {
+                    self.notify("Un dossier à la fois", "Le premier s’ouvre ; dépose les autres ensuite.", cx);
+                }
+                self.close_overlays(window, cx);
+                self.add_project(root.clone(), window, cx);
+            }
+            None => self.notify_error("Dépose un dossier", "Un projet s’ouvre depuis son dossier, pas depuis un fichier.", cx),
+        }
+    }
+
+    /// Retient la place de la fenêtre à chaque changement (la dernière, une
+    /// demi-seconde après : un glisser n'écrit pas cent fois).
+    pub(crate) fn watch_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.window_watch = Some(cx.observe_window_bounds(window, |this, window, cx| this.window_moved(window, cx)));
+    }
+
+    fn window_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (bounds, maximized) = match window.window_bounds() {
+            WindowBounds::Windowed(b) => (b, false),
+            WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (b, true),
+        };
+        let state = crate::projects::WindowState {
+            x: bounds.origin.x / px(1.),
+            y: bounds.origin.y / px(1.),
+            w: bounds.size.width / px(1.),
+            h: bounds.size.height / px(1.),
+            maximized,
+        };
+        self.window_seq += 1;
+        let seq = self.window_seq;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            this.update(cx, |ws, _| {
+                if ws.window_seq == seq {
+                    crate::projects::remember_window(state);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -942,14 +1128,15 @@ impl Workspace {
 
     /// Une saisie a le clavier : les lettres et les flèches lui reviennent.
     fn typing(&self) -> bool {
-        self.review.as_ref().is_some_and(|r| r.writing())
+        self.sidebar_rename.is_some()
+            || self.review.as_ref().is_some_and(|r| r.writing())
             || self.composer.as_ref().is_some_and(|c| c.focused)
             || self.checks_form.as_ref().is_some_and(|f| f.typing())
             || self.knowledge_view.as_ref().is_some_and(|v| v.typing())
     }
 
     /// Flèches haut et bas : l'intention précédente ou suivante de la barre latérale.
-    fn step_intent(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn step_intent(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
         let show_all = self.show_all_done;
         let order: Vec<IntentId> = self.engine.read(|s| {
             let (w, a, d) = crate::sidebar::sidebar_rows(s, None, None);
@@ -1002,6 +1189,13 @@ impl Workspace {
             self.confirm_close_project(window, cx);
             return;
         }
+        if let Some(id) = self.confirm_abandon
+            && event.keystroke.key == "enter"
+        {
+            cx.stop_propagation();
+            self.abandon_intent(id, cx);
+            return;
+        }
         if self.has_overlay() || m.control || m.alt || m.platform || self.typing() {
             return;
         }
@@ -1046,7 +1240,12 @@ impl Workspace {
     }
 
     fn has_overlay(&self) -> bool {
-        self.palette.is_some() || self.menu_open || self.confirm_close.is_some()
+        self.palette.is_some()
+            || self.menu_open
+            || self.bell_open
+            || self.context_menu.is_some()
+            || self.confirm_close.is_some()
+            || self.confirm_abandon.is_some()
     }
 }
 
@@ -1091,6 +1290,12 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &act::Project6, w, cx| this.show_project(5, w, cx)))
             .on_action(cx.listener(|this, _: &act::Project7, w, cx| this.show_project(6, w, cx)))
             .on_action(cx.listener(|this, _: &act::Project8, w, cx| this.show_project(7, w, cx)))
+            .on_action(cx.listener(|this, _: &act::Project9, w, cx| this.show_project(this.slots.len().saturating_sub(1), w, cx)))
+            .on_action(cx.listener(|this, _: &act::NextDecision, w, cx| this.run(Action::NextDecision, w, cx)))
+            .on_action(cx.listener(|this, _: &act::PrevIntent, w, cx| this.run(Action::PrevIntent, w, cx)))
+            .on_action(cx.listener(|this, _: &act::NextIntent, w, cx| this.run(Action::NextIntent, w, cx)))
+            .on_action(cx.listener(|this, _: &act::RenameIntent, w, cx| this.run(Action::RenameIntent, w, cx)))
+            .on_action(cx.listener(|this, _: &act::CopyProjectPath, w, cx| this.run(Action::CopyProjectPath, w, cx)))
             .on_modifiers_changed(cx.listener(Self::on_modifiers))
             .on_key_down(cx.listener(Self::on_key_down))
             // Les bords des panneaux suivent le pointeur tant qu'on les tire.
@@ -1099,6 +1304,8 @@ impl Render for Workspace {
                 this.end_resize();
                 cx.notify();
             }))
+            // Un dossier déposé sur la fenêtre s'ouvre comme projet.
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, w, cx| this.drop_paths(paths, w, cx)))
             .when(resizing.is_some(), |d| d.cursor_col_resize())
             .relative()
             .size_full()
@@ -1112,6 +1319,7 @@ impl Render for Workspace {
             .child(self.render_title_bar(window, cx))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -1123,15 +1331,18 @@ impl Render for Workspace {
                             .min_w_0()
                             .flex()
                             .child(self.render_main(window, cx))
-                            .when_some(self.palette.as_ref(), |stage, (palette, _)| {
-                                stage.child(scrim("palette-scrim", cx).child(palette.clone()))
-                            })
                             .child(self.render_toasts(cx)),
-                    ),
+                    )
+                    // La palette s'ouvre au centre de la fenêtre, sous la recherche.
+                    .when_some(self.palette.as_ref(), |body, (palette, _)| body.child(scrim("palette-scrim", cx).child(palette.clone()))),
             )
             .child(self.render_status_bar(cx))
             .when(self.menu_open, |root| root.child(self.render_app_menu(cx)))
+            .when(self.bell_open, |root| root.child(self.render_bell_menu(cx)))
+            .when(self.context_menu.is_some(), |root| root.child(self.render_context_menu(cx)))
             .when(self.confirm_close.is_some(), |root| root.child(self.render_confirm_close(cx)))
+            .when(self.confirm_abandon.is_some(), |root| root.child(self.render_confirm_abandon(cx)))
+            .child(crate::overlays::file_drop_hint())
     }
 }
 
@@ -1161,8 +1372,6 @@ impl Workspace {
                             Some(w) => d.w(u(w)),
                             None => d.w(relative(0.52)).min_w(u(480.)),
                         })
-                        .border_l_1()
-                        .border_color(theme::border_subtle())
                         .bg(theme::bg_panel())
                         // La revue défile elle-même (en-tête et décision épinglés) :
                         // le panneau ne lui donne qu'une hauteur définie.
@@ -1183,8 +1392,6 @@ impl Workspace {
                         .w(u(self.progress_w))
                         .flex_none()
                         .h_full()
-                        .border_l_1()
-                        .border_color(theme::border_subtle())
                         .bg(theme::bg_panel())
                         .child(self.render_progress(id, cx))
                         .child(edge_handle("progress-resize", Edge::Progress, resizing).left_0()),

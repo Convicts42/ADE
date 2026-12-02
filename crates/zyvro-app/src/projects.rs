@@ -60,6 +60,29 @@ pub(crate) struct Remembered {
     /// Les largeurs des panneaux tirées à la main.
     #[serde(default)]
     pub(crate) widths: Widths,
+    /// La fenêtre de la dernière fois : position, taille, agrandie ou non.
+    #[serde(default)]
+    pub(crate) window: Option<WindowState>,
+}
+
+/// La place de la fenêtre (px logiques) ; `maximized` : agrandie, les
+/// dimensions sont alors celles qu'elle retrouve en sortant de l'agrandissement.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub(crate) struct WindowState {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) w: f32,
+    pub(crate) h: f32,
+    #[serde(default)]
+    pub(crate) maximized: bool,
+}
+
+impl WindowState {
+    /// Une place plausible : assez grande, pas celle d'une fenêtre réduite
+    /// (Windows la range alors loin hors de l'écran).
+    pub(crate) fn plausible(&self) -> bool {
+        [self.x, self.y, self.w, self.h].iter().all(|v| v.is_finite()) && self.w >= 480. && self.h >= 320. && self.x > -10_000. && self.y > -10_000.
+    }
 }
 
 /// Les largeurs des panneaux (px à 100 %) ; `None` : la largeur par défaut.
@@ -88,9 +111,18 @@ pub(crate) fn remember(slots: &[Slot], active: usize) {
     let data = Remembered {
         open: slots.iter().map(|s| s.root.clone()).collect(),
         active: slots.get(active).map(|s| s.root.clone()),
-        widths: remembered().widths,
+        ..remembered()
     };
     write(&data);
+}
+
+/// Retient la place de la fenêtre, sans toucher au reste.
+pub(crate) fn remember_window(window: WindowState) {
+    let mut data = remembered();
+    if window.plausible() && data.window != Some(window) {
+        data.window = Some(window);
+        write(&data);
+    }
 }
 
 /// Retient les largeurs des panneaux, sans toucher à la liste des projets.
@@ -158,5 +190,15 @@ mod tests {
         assert_eq!(at_launch(Some(a.clone()), last()).1, 0, "déjà ouvert : on le montre");
         assert_eq!(at_launch(None, Remembered::default()), (vec![PathBuf::from(".")], 0), "première fois : le dossier courant");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn la_place_de_la_fenetre_se_relit() {
+        let old: Remembered = serde_json::from_str(r#"{"open":[],"active":null}"#).unwrap();
+        assert_eq!(old.window, None, "un fichier plus ancien ne la retient pas");
+        let w = WindowState { x: 40., y: 30., w: 1280., h: 800., maximized: true };
+        let text = serde_json::to_string(&Remembered { window: Some(w), ..Remembered::default() }).unwrap();
+        assert_eq!(serde_json::from_str::<Remembered>(&text).unwrap().window, Some(w));
+        assert!(!WindowState { x: -32_000., y: -32_000., w: 160., h: 28., maximized: false }.plausible(), "une fenêtre réduite ne compte pas");
     }
 }
