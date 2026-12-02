@@ -212,9 +212,10 @@ impl Workspace {
     pub(crate) fn render_review(&mut self, panel: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(review) = self.review.as_ref() else { return div().into_any_element() };
         let task_id = review.task;
-        let reviews: Vec<AgentReview> = self.engine.read(|s| s.reviews.get(&task_id).cloned().unwrap_or_default());
-        let check_run: Option<CheckRun> = self.engine.read(|s| s.check_runs.get(&task_id).and_then(|v| v.last()).cloned());
-        let Some((task, flag)) = self.engine.read(|s| s.tasks.get(&task_id).map(|t| (t.clone(), s.effective_flag(t)))) else {
+        // `read` : l'état du moteur, ou celui d'une intention archivée relue du journal.
+        let reviews: Vec<AgentReview> = self.read(|s| s.reviews.get(&task_id).cloned().unwrap_or_default());
+        let check_run: Option<CheckRun> = self.read(|s| s.check_runs.get(&task_id).and_then(|v| v.last()).cloned());
+        let Some((task, flag)) = self.read(|s| s.tasks.get(&task_id).map(|t| (t.clone(), s.effective_flag(t)))) else {
             return empty_state(IconName::Alert, None, "Tâche introuvable", "Elle n’existe pas dans ce projet.").into_any_element();
         };
         let decision = open_decision(&self.engine, task_id);

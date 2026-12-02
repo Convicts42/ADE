@@ -203,11 +203,10 @@ impl Workspace {
             .text_size(u(13.5))
             .font_weight(FontWeight::SEMIBOLD)
             .child(e.title.clone())
-            .when(e.in_memory, |t| {
-                t.cursor_pointer()
-                    .hover(|h| h.text_color(theme::focus_ring()))
-                    .on_click(cx.listener(move |this, _, w, cx| this.select_intent(id, w, cx)))
-            });
+            // Archivée, son fil se relit depuis le journal : on l'ouvre aussi.
+            .cursor_pointer()
+            .hover(|h| h.text_color(theme::focus_ring()))
+            .on_click(cx.listener(move |this, _, w, cx| this.select_intent(id, w, cx)));
         ui::card()
             .flex()
             .flex_col()
@@ -222,7 +221,7 @@ impl Workspace {
                     .child(status_pill(e))
                     .child(title)
                     .child(small(ui::ago(e.finished_at, now)))
-                    .when(e.in_memory, |d| d.child(ui::icon(IconName::ChevronRight, 14., theme::text_tertiary()))),
+                    .child(ui::icon(IconName::ChevronRight, 14., theme::text_tertiary())),
             )
             .child(small(meta.join(" · ")))
             .when(!e.tasks.is_empty(), |c| {
@@ -254,7 +253,7 @@ impl Workspace {
                         .when(hidden > 0, |d| d.child(small(format!("et {hidden} autre{}", plural(hidden))))),
                 )
             })
-            .when(!e.in_memory, |c| c.child(small("Archivée : son fil complet reste dans le journal du projet.")))
+            .when(!e.in_memory, |c| c.child(small("Archivée : son fil se relit depuis le journal du projet, en lecture seule.")))
     }
 }
 

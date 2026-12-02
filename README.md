@@ -281,7 +281,11 @@ savoir du projet reste entier. L'archivage se fait aussi pendant le rejeu, tous 
 **L'histoire du projet.** Ce qu'on veut en relire ne part pas avec l'archivage : chaque intention
 garde un « chapitre » court (titre, statut, livrée quand, ses tâches et le résumé que chaque
 session a rendu, ce qu'elle a coûté, manager et relectures compris). Les 2 000 derniers chapitres
-clos restent en mémoire ; les plus anciens ne sont plus que dans le journal.
+clos restent en mémoire ; les plus anciens ne sont plus que dans le journal. Ouvrir une intention
+archivée relit son fil complet depuis le journal, hors du thread de l'interface : seuls ses
+événements (plan, tâches, décisions, vérifications, relectures, lancements) sont décodés, le
+reste est survolé. Le fil s'affiche en lecture seule, ses revues aussi ; une tâche fusionnée
+montre ce que sa fusion a apporté.
 
 Mesuré sur un journal fabriqué de deux ans de travail intensif (15 000 tâches passées chacune par
 session, permission, vérifications, relecture, revue et fusion ; 287 000 événements, 107 Mo) :
@@ -441,7 +445,7 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
     fusionnées, jetons et coût, début), puis les intentions livrées, validées, annulées ou
     abandonnées, jour par jour (« Aujourd'hui », « Hier », « lun. 30 nov. »). Chacune dit en
     combien de temps, pour combien, et ce que chaque tâche a fait (la première phrase de son
-    résumé) ; un clic ouvre son fil tant qu'il est en mémoire. La recherche trouve un mot du
+    résumé) ; un clic ouvre son fil, relu depuis le journal si elle est archivée. La recherche trouve un mot du
     titre, d'une tâche ou d'un résumé, sans accents (« bug », « corrige », « T-40 »).
   - **Savoir** : les décisions de l'humain, conventions, faits, leçons, cherchés comme les agents
     les cherchent. « Ajouter » écrit une entrée ; chaque entrée se corrige ou se retire avec sa
@@ -475,5 +479,5 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
 
 1. Un instantané de l'état quand le journal deviendra vraiment gros : à deux ans de travail
    intensif l'ouverture prend 0,46 s, elle en prendrait environ 2,5 à dix ans.
-2. Lire depuis le journal sur disque le fil complet d'une intention archivée, et les chapitres
-   au-delà des 2 000 gardés, pour qui veut remonter très loin.
+2. Les chapitres au-delà des 2 000 gardés, relus depuis le journal pour qui veut remonter très
+   loin.

@@ -91,6 +91,9 @@ pub struct Workspace {
     last_notified: Option<View>,
     /// Le retour sur cette intention attend ta confirmation.
     pub(crate) confirm_revert: Option<IntentId>,
+    /// Une intention qui a quitté la mémoire, relue depuis le journal pour
+    /// être lue (en lecture seule) ; `None` pendant la lecture.
+    pub(crate) archived: Option<(IntentId, Option<Arc<zyvro_core::ProjectState>>)>,
     /// Alt pressé seul, sans autre touche : au relâchement, le menu s'ouvre.
     alt_armed: bool,
     me: Human,
@@ -146,6 +149,7 @@ impl Workspace {
             attention: None,
             last_notified: None,
             confirm_revert: None,
+            archived: None,
             alt_armed: false,
             me,
         };
@@ -162,10 +166,50 @@ impl Workspace {
         })
     }
 
+    /// Lit l'état : celui de l'intention archivée affichée, sinon celui du moteur.
+    pub(crate) fn read<R>(&self, f: impl FnOnce(&zyvro_core::ProjectState) -> R) -> R {
+        match (&self.archived, self.view) {
+            (Some((id, Some(state))), View::Intent(shown)) if *id == shown => f(state),
+            _ => self.engine.read(f),
+        }
+    }
+
+    /// L'intention affichée n'est plus en mémoire : son fil se relit depuis le
+    /// journal, hors du thread de l'interface.
+    fn load_archived(&mut self, id: IntentId, cx: &mut Context<Self>) {
+        if self.engine.read(|s| s.intents.contains_key(&id)) || self.archived.as_ref().is_some_and(|(a, _)| *a == id) {
+            return;
+        }
+        self.archived = Some((id, None));
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let state = cx.background_executor().spawn(async move { engine.read_archived_intent(id) }).await;
+            this.update(cx, |ws, cx| {
+                if ws.archived.as_ref().is_some_and(|(a, _)| *a == id) {
+                    match state {
+                        Ok(Some(state)) => ws.archived = Some((id, Some(Arc::new(state)))),
+                        Ok(None) => ws.archived = None,
+                        Err(e) => {
+                            ws.archived = None;
+                            ws.notify("Journal illisible", &e.to_string(), cx);
+                        }
+                    }
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Change ce que montre la zone principale.
     pub(crate) fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
         self.review = None;
         self.view = view;
+        match view {
+            View::Intent(id) => self.load_archived(id, cx),
+            _ => self.archived = None,
+        }
         // Relu depuis le moteur à chaque visite ; rien n'est gardé ailleurs.
         if view == View::Screen(Destination::Settings) {
             self.open_checks_form(window, cx);

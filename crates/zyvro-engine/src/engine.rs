@@ -93,6 +93,12 @@ impl Engine {
         }))
     }
 
+    /// Le fil complet d'une intention qui a quitté la mémoire, relu depuis le
+    /// journal (lent sur un gros journal : hors du thread de l'interface).
+    pub fn read_archived_intent(&self, id: zyvro_core::ids::IntentId) -> io::Result<Option<ProjectState>> {
+        crate::log::EventLog::replay_intent(&self.root().join(DATA_DIR).join(EVENTS_FILE), id)
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -376,6 +382,32 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("zyvro-test-{name}-{}", now_ms()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn an_archived_intention_is_read_back_from_the_journal() {
+        use zyvro_core::ids::{IntentId, TaskId};
+        let dir = temp_project("relire");
+        let engine = Engine::open(&dir).unwrap();
+        let plan = |intent: &str, title: &str| json!({ "intent": intent, "tasks": [{ "key": "a", "title": title, "brief": "", "role": "implementer", "budget": 100000 }] });
+        engine.call(&Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "Streaming de textures" })).unwrap();
+        engine.call(&Actor::Manager, tools::PLAN_COMMIT, plan("I-1", "File d’E/S")).unwrap();
+        engine.call(&Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "Autre chose" })).unwrap();
+        engine.call(&Actor::Manager, tools::PLAN_COMMIT, plan("I-2", "Autre tâche")).unwrap();
+        engine.call(&Actor::Human, tools::PLAN_LAUNCH, json!({ "intent": "I-1" })).unwrap();
+        engine.call(&Actor::Agent("t-1".into()), tools::TASK_UPDATE, json!({ "task": "T-1", "stage": "review", "activity": "12 tests" })).unwrap();
+        engine.call(&Actor::System, tools::ASK_HUMAN, json!({ "kind": "review", "title": "T-1", "task": "T-1", "actions": [{ "id": "approve/T-1", "label": "Oui" }] })).unwrap();
+        engine.call(&Actor::Human, tools::DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "approve/T-1" })).unwrap();
+        let path = dir.join(DATA_DIR).join("events.jsonl");
+        let s = crate::log::EventLog::replay_intent(&path, IntentId(1)).unwrap().expect("dans le journal");
+        assert_eq!(s.intents.keys().copied().collect::<Vec<_>>(), vec![IntentId(1)], "elle seule");
+        assert_eq!(s.tasks.keys().copied().collect::<Vec<_>>(), vec![TaskId(1)]);
+        assert_eq!(s.tasks[&TaskId(1)].summary.as_deref(), Some("12 tests"));
+        assert!(s.decisions.values().any(|d| d.task == Some(TaskId(1)) && !d.is_open()), "sa décision, tranchée");
+        assert!(!s.decisions.values().any(|d| d.kind == zyvro_core::decision::DecisionKind::Plan && d.intent == Some(IntentId(2))));
+        assert!(crate::log::EventLog::replay_intent(&path, IntentId(9)).unwrap().is_none());
+        drop(engine);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

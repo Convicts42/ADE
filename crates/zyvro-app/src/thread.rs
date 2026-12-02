@@ -171,7 +171,13 @@ impl Workspace {
         let now = now_ms();
         let open_task = self.review.as_ref().map(|r| r.task);
         let agents = self.agents.agents();
-        let data = self.engine.read(|s| {
+        // Archivée : relue depuis le journal, en lecture seule.
+        let archived = self.archived.as_ref().filter(|(a, _)| *a == id).map(|(_, st)| st.is_some());
+        if archived == Some(false) {
+            return empty_state(IconName::Clock, None, "Lecture du journal…", "Cette intention a quitté la mémoire : son fil se relit depuis le journal du projet.").into_any_element();
+        }
+        let archived = archived.unwrap_or(false);
+        let data = self.read(|s| {
             let intent = s.intents.get(&id)?.clone();
             let items = thread_items(s, &intent);
             // Tout ce que l'intention a coûté (manager et relectures compris), comme dans l'histoire.
@@ -186,7 +192,7 @@ impl Workspace {
         });
         let blocker = self.agents.start_blocker();
         let Some((intent, mut items, tokens, titles, merged)) = data else {
-            return empty_state(IconName::Info, None, "Intention introuvable", "Elle a peut-être été archivée : elle reste dans le journal.").into_any_element();
+            return empty_state(IconName::Info, None, "Intention introuvable", "Elle n’est ni en mémoire ni dans le journal de ce projet.").into_any_element();
         };
         // Un nouvel élément dans le fil : on descend le voir.
         let seen = (self.view, items.len());
@@ -263,7 +269,8 @@ impl Workspace {
             .child(div().flex_1().min_w_0().truncate().text_size(u(17.)).font_weight(FontWeight::SEMIBOLD).child(intent.title()))
             .child(ui::pill(intent.status.label(), status_tone, true))
             .when(!meta.is_empty(), |h| h.child(div().flex_none().text_size(u(11.)).text_color(theme::text_tertiary()).child(meta)))
-            .when(merged > 0 && intent.status != IntentStatus::Dropped, |h| {
+            .when(archived, |h| h.child(ui::pill("archivée", None, true)))
+            .when(merged > 0 && intent.status != IntentStatus::Dropped && !archived, |h| {
                 h.child(
                     ui::button("intent-revert", "Revenir sur l’intention", ButtonKind::Ghost, None, true)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -313,7 +320,17 @@ impl Workspace {
                 )
         });
 
-        let composer = if intent.status == IntentStatus::Dropped {
+        let composer = if archived {
+            div()
+                .px(u(32.))
+                .py(u(14.))
+                .border_t_1()
+                .border_color(theme::border_subtle())
+                .text_size(u(12.))
+                .text_color(theme::text_tertiary())
+                .child("Archivée : ce fil est relu depuis le journal, en lecture seule. Pour y donner une suite, décris-la dans une nouvelle intention.")
+                .into_any_element()
+        } else if intent.status == IntentStatus::Dropped {
             div()
                 .px(u(32.))
                 .py(u(14.))
