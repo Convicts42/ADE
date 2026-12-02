@@ -679,6 +679,12 @@ impl Inner {
                 .map(|t| t.id)
                 .collect()
         });
+        // Aucune session ne tourne au démarrage : leurs demandes de permission
+        // restées ouvertes n'attendent plus personne, et retiendraient leur tâche.
+        let stale: Vec<DecisionId> = self.engine.read(|s| s.open_decisions().filter(|d| d.kind.is_permission()).map(|d| d.id).collect());
+        for id in stale {
+            self.engine.expire(id, "Zyvro a été fermé pendant la session ; elle redemandera si besoin.");
+        }
         let root = self.engine.root().to_path_buf();
         for task in orphans {
             // La conversation reprend là où elle en était, plutôt que de tout relire.
@@ -689,7 +695,7 @@ impl Inner {
             }
             self.system(
                 tools::TASK_UPDATE,
-                json!({ "task": task, "stage": "ready", "release_agent": true, "activity": "Reprise : Zyvro avait été fermé pendant la session" }),
+                json!({ "task": task, "stage": "ready", "release_agent": true, "clear_flag": true, "activity": "Reprise : Zyvro avait été fermé pendant la session" }),
             );
         }
         // Une vérification ou une relecture interrompue par la fermeture sera refaite.
@@ -1021,6 +1027,8 @@ impl Inner {
                             "task": task.id,
                             "stage": "ready",
                             "release_agent": true,
+                            // Ce que la session avait signalé (bloquée…) ne tient plus : elle reprend.
+                            "clear_flag": true,
                             "gates": failed,
                             "activity": "Les vérifications du projet échouent : la session reprend avec leur sortie"
                         }),
@@ -1054,6 +1062,7 @@ impl Inner {
                             "task": task.id,
                             "stage": "ready",
                             "release_agent": true,
+                            "clear_flag": true,
                             "gates": [{ "gate": "review", "state": "pending" }],
                             "activity": "Le relecteur demande des changements : la session reprend avec ses remarques"
                         }),
