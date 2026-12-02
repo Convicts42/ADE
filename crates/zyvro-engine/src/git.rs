@@ -71,11 +71,11 @@ fn conflicted(dir: &Path) -> Vec<String> {
 /// Renvoie son dossier.
 pub fn integration(root: &Path) -> Result<PathBuf, String> {
     let dir = integration_dir(root);
-    if !dir.join(".git").exists() {
-        let _ = git(root, &["worktree", "prune"]);
+    if !is_worktree(&dir) {
         if dir.exists() {
             std::fs::remove_dir_all(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
         }
+        let _ = git(root, &["worktree", "prune"]);
         let path = dir.display().to_string();
         if branch_exists(root, INTEGRATION) {
             git_text(root, &["worktree", "add", &path, INTEGRATION])?;
@@ -190,7 +190,30 @@ pub fn task_dir(root: &Path, task: TaskId) -> Option<PathBuf> {
     if legacy.join(".git").exists() {
         return Some(legacy);
     }
-    slots(root).into_iter().find(|(_, _, t)| *t == Some(task)).map(|(_, dir, _)| dir)
+    slots(root).into_iter().find(|(_, _, t)| *t == Some(task)).map(|(_, dir, _)| dir).filter(|dir| is_worktree(dir))
+}
+
+/// Le dossier d'un worktree de Zyvro (`.zyvro/worktrees/…`) : ce au-dessus de
+/// quoi Git ne doit jamais chercher de dépôt pour lui. Sans cette limite, un
+/// emplacement vide ou effacé à moitié laisserait Git remonter jusqu'au dépôt
+/// du projet et y appliquer `reset --hard`, `clean`, `switch`… sur le dossier
+/// de l'humain.
+pub fn ceiling(dir: &Path) -> Option<PathBuf> {
+    let parent = dir.parent()?;
+    (parent.file_name()? == "worktrees" && parent.parent()?.file_name()? == DATA_DIR).then(|| parent.to_path_buf())
+}
+
+/// `dir` est bien la racine d'un worktree en état de marche (pas un dossier
+/// vide, ni un worktree dont Git a perdu la trace).
+pub fn is_worktree(dir: &Path) -> bool {
+    if !dir.join(".git").exists() {
+        return false;
+    }
+    let Ok(top) = git_text(dir, &["rev-parse", "--show-toplevel"]) else { return false };
+    match (std::fs::canonicalize(top.trim()), std::fs::canonicalize(dir)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// Installe une tâche dans un emplacement : le sien si elle en a déjà un, sinon
@@ -216,13 +239,15 @@ pub fn take_slot(root: &Path, task: TaskId, count: usize, alive: &dyn Fn(TaskId)
     let dir = slot_dir(root, n);
     let base = git_text(root, &["rev-parse", base_ref(root)])?.trim().to_owned();
     let branch = task_branch(task);
-    if !taken.iter().any(|(m, ..)| *m == n) {
-        let _ = git(root, &["worktree", "prune"]);
-        // Un dossier resté là sans être un worktree (effacé à la main de Git) : Git
-        // ne peut pas l'occuper.
+    // Un emplacement que Git connaît encore mais dont le dossier a disparu, est
+    // vide ou ne porte plus son worktree (`.zyvro/` effacé à la main) : on le
+    // recrée. Jamais de commande Git dedans avant : elle remonterait au projet.
+    if !taken.iter().any(|(m, ..)| *m == n) || !is_worktree(&dir) {
+        // Un dossier resté là sans être un worktree : Git ne peut pas l'occuper.
         if dir.exists() {
             std::fs::remove_dir_all(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
         }
+        let _ = git(root, &["worktree", "prune"]);
         let path = dir.display().to_string();
         if branch_exists(root, &branch) {
             git_text(root, &["worktree", "add", &path, &branch])?;
@@ -245,6 +270,9 @@ pub fn take_slot(root: &Path, task: TaskId, count: usize, alive: &dyn Fn(TaskId)
 fn git(root: &Path, args: &[&str]) -> std::io::Result<Output> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(root).args(args).stdin(Stdio::null());
+    if let Some(limit) = ceiling(root) {
+        cmd.env("GIT_CEILING_DIRECTORIES", limit);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -342,6 +370,13 @@ pub fn branch_exists(root: &Path, branch: &str) -> bool {
 pub fn changed_files(root: &Path, task: TaskId) -> Result<Vec<String>, String> {
     let range = format!("{}...{}", base_ref(root), task_branch(task));
     git_text(root, &["diff", "--name-only", "--no-renames", &range]).map(|t| t.lines().map(str::to_owned).collect())
+}
+
+/// Combien de commits la branche d'une tâche a depuis son point de départ ;
+/// `None` si Git ne sait pas le dire (branche absente…).
+pub fn task_commits(root: &Path, task: TaskId) -> Option<u32> {
+    let range = format!("{}..{}", base_ref(root), task_branch(task));
+    git_text(root, &["rev-list", "--count", &range]).ok().and_then(|n| n.trim().parse().ok())
 }
 
 /// Le dernier commit de la branche d'une tâche.
@@ -737,6 +772,57 @@ mod tests {
         run(&["commit", "-qm", "Retire C"]);
         assert_eq!(git_text(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap(), start, "main revient à son état d’avant");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_slot_whose_folder_was_wiped_is_rebuilt_without_touching_the_project() {
+        // Ce qui est arrivé sur kage : `.zyvro/` effacé à la main, Git connaît
+        // encore slot-1 (détaché), puis le dossier réapparaît vide. Les commandes
+        // de l'emplacement remontaient au dépôt du projet : reset --hard, clean
+        // et switch sur le dossier de l'humain.
+        let dir = repo("efface");
+        let run = |args: &[&str]| assert!(git(&dir, args).unwrap().status.success(), "git {args:?}");
+        let nobody = |_: TaskId| false;
+        let slot = take_slot(&dir, TaskId(1), 1, &nobody).unwrap().unwrap();
+        run(&["-C", &slot.display().to_string(), "switch", "--quiet", "--detach"]);
+        std::fs::write(dir.join("notes.txt"), "à moi
+").unwrap();
+        std::fs::write(dir.join("README.md"), "# Projet
+
+En cours d'écriture.
+").unwrap();
+
+        // Dossier disparu : l'emplacement est recréé.
+        std::fs::remove_dir_all(dir.join(DATA_DIR)).unwrap();
+        let again = take_slot(&dir, TaskId(2), 1, &nobody).unwrap().unwrap();
+        assert!(is_worktree(&again));
+        assert_eq!(current_branch(&again).as_deref(), Some("zyvro/T-2"));
+
+        // Dossier vide : pareil.
+        run(&["-C", &again.display().to_string(), "switch", "--quiet", "--detach"]);
+        std::fs::remove_dir_all(&again).unwrap();
+        std::fs::create_dir_all(&again).unwrap();
+        assert!(!is_worktree(&again));
+        assert_eq!(task_dir(&dir, TaskId(2)), None, "un dossier vide n'est l'emplacement de personne");
+        let third = take_slot(&dir, TaskId(3), 1, &nobody).unwrap().unwrap();
+        assert_eq!(current_branch(&third).as_deref(), Some("zyvro/T-3"));
+
+        // Le projet n'a pas bougé : même branche, travail de l'humain intact.
+        assert_eq!(current_branch(&dir).as_deref(), Some("main"));
+        assert_eq!(std::fs::read_to_string(dir.join("notes.txt")).unwrap(), "à moi
+");
+        assert!(std::fs::read_to_string(dir.join("README.md")).unwrap().contains("En cours"));
+    }
+
+    #[test]
+    fn git_never_climbs_out_of_a_zyvro_folder() {
+        let dir = repo("plafond");
+        let empty = dir.join(DATA_DIR).join("worktrees").join("slot-9");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert_eq!(ceiling(&empty), Some(dir.join(DATA_DIR).join("worktrees")));
+        assert_eq!(ceiling(&dir), None);
+        assert!(git_text(&empty, &["rev-parse", "--show-toplevel"]).is_err(), "pas de dépôt au-dessus d'un emplacement");
+        assert!(git_text(&dir, &["rev-parse", "--show-toplevel"]).is_ok());
     }
 
     #[test]

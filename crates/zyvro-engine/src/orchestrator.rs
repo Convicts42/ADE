@@ -34,7 +34,7 @@ use zyvro_core::policy::Policy;
 use zyvro_core::text::{format_duration, format_moment};
 use crate::steps::{self, STEPS_KEPT, Step};
 use zyvro_core::tools;
-use zyvro_core::work::{GateKind, GateState, Intent, IntentStatus, Lane, Stage, Task};
+use zyvro_core::work::{Flag, GateKind, GateState, Intent, IntentStatus, Lane, Role, Stage, Task};
 use zyvro_core::{Actor, ProjectState};
 
 use crate::checks::{self as check_runner, CHECK_TIMEOUT};
@@ -1396,6 +1396,9 @@ impl Inner {
                     .arg("-")
                     .env("ZYVRO_TOKEN", &token)
                     .current_dir(&workdir);
+                if let Some(limit) = git::ceiling(&workdir) {
+                    cmd.env("GIT_CEILING_DIRECTORIES", limit);
+                }
                 let log = log_path(&root, &format!("review-{}", task.id));
                 let task_id = task.id;
                 let outcome = run_agent(cmd, prompt, &log, stop, |line| {
@@ -2020,6 +2023,10 @@ impl Inner {
             // Une demande de permission attend l'humain : pas d'abandon après une minute.
             .env("MCP_TOOL_TIMEOUT", "86400000")
             .current_dir(&workdir);
+        // Ses commandes Git restent dans son emplacement, quoi qu'il arrive au dossier.
+        if let Some(limit) = git::ceiling(&workdir) {
+            cmd.env("GIT_CEILING_DIRECTORIES", limit);
+        }
         // Sans identité Git configurée, ses commits échoueraient.
         if let Some((name, email)) = git::commit_identity(&root) {
             for (key, value) in git::identity_env(&name, &email) {
@@ -2184,6 +2191,15 @@ impl Inner {
         } else if outcome.error.is_some() || outcome.failed {
             let why = outcome.error.or(outcome.last_message).unwrap_or_else(|| "La session s’est arrêtée en erreur.".into());
             self.fail_task(&current, &why, Some(&log));
+        } else if let Some(why) = self.nothing_to_review(&current, &workdir).await {
+            // Rien à relire ni à fusionner : l'humain voit pourquoi, au lieu d'une
+            // revue vide qu'il approuverait pour rien.
+            self.system(tools::TASK_UPDATE, json!({ "task": task.id, "stage": "ready" }));
+            let why = match outcome.last_message.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+                Some(last) => format!("{why} Son dernier message : {}", truncate(last, 300)),
+                None => why,
+            };
+            self.fail_task(&current, &why, Some(&log));
         } else if current.stage < Stage::Review {
             // La session a fini sans rendre compte : on le fait pour elle.
             let summary = outcome.last_message.unwrap_or_default();
@@ -2193,6 +2209,23 @@ impl Inner {
             );
         }
         finish(&self);
+    }
+
+    /// Une session d'implémentation qui finit bloquée, ou sans aucun commit ni
+    /// modification sur sa branche, n'a rien à faire relire : pourquoi.
+    /// Les explorations (audit, analyse) ne committent rien par nature.
+    async fn nothing_to_review(&self, task: &Task, workdir: &Path) -> Option<String> {
+        if task.role == Role::Explorer || task.stage > Stage::Review {
+            return None;
+        }
+        if task.flag == Some(Flag::Blocked) {
+            return Some(format!("La session s’est déclarée bloquée : {}", task.activity.as_deref().unwrap_or("sans dire pourquoi")));
+        }
+        let (root, dir, id) = (self.engine.root().to_path_buf(), workdir.to_path_buf(), task.id);
+        let (commits, uncommitted) = tokio::task::spawn_blocking(move || (git::task_commits(&root, id), git::has_uncommitted_work(&dir)))
+            .await
+            .ok()?;
+        (commits == Some(0) && !uncommitted).then(|| "La session a fini sans rien committer : sa branche n’a aucun changement.".to_owned())
     }
 
     fn claude_exhausted(&self) -> bool {

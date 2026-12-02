@@ -170,7 +170,7 @@ fn command_risk(command: &str, inside: &[String]) -> Option<&'static str> {
     if has(&["git", "push"]) || has(&["git", "remote"]) || has(&["gh", "pr"]) || has(&["gh", "release"]) || has(&["cargo", "publish"]) || has(&["npm", "publish"]) {
         return Some("publie hors de la machine");
     }
-    if has(&["git", "config", "--global"]) || has(&["git", "config", "--system"]) || has(&["git", "worktree"]) {
+    if has(&["git", "config", "--global"]) || has(&["git", "config", "--system"]) || ["add", "remove", "move", "prune", "repair", "lock", "unlock"].iter().any(|sub| has(&["git", "worktree", sub])) {
         return Some("change la configuration Git de la machine ou des emplacements de travail");
     }
     let fetches = any(&["curl", "wget", "invoke-webrequest", "iwr", "irm", "invoke-restmethod"]);
@@ -256,6 +256,9 @@ mod tests {
         assert_eq!(shell("cargo xtask gate -p kage_vfs 2>&1 | tail -40"), None);
         assert_eq!(shell("rm -rf target/tmp && cp a.txt /tmp/b.txt"), None);
         assert_eq!(shell("rm -rf /d/Projects/kage/.zyvro/worktrees/slot-2/out"), None);
+        assert_eq!(shell("ls -la; git branch --show-current; git worktree list; ls /d/Projects/kage | head"), None, "lire la liste ne change rien");
+        assert!(shell("git worktree prune").is_some());
+        assert!(shell("git worktree add ../x zyvro/T-1").is_some());
         assert_eq!(shell("cargo test > C:/Users/me/AppData/Local/Temp/out.txt"), None);
         assert_eq!(shell("cat D:/Projects/kage/Cargo.toml"), None, "lire ailleurs ne change rien");
         assert_eq!(risk("Edit", serde_json::json!({ "file_path": "D:\\Projects\\kage\\.zyvro\\worktrees\\slot-1\\src\\a.rs" })), None);

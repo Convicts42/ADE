@@ -110,6 +110,9 @@ async fn run_one(workdir: &Path, command: &str, log: &Path, timeout: Duration) -
         c.arg("-c").arg(command);
         c
     };
+    if let Some(limit) = crate::git::ceiling(workdir) {
+        cmd.env("GIT_CEILING_DIRECTORIES", limit);
+    }
     cmd.current_dir(workdir)
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
