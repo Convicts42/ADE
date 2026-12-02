@@ -1380,7 +1380,11 @@ impl Workspace {
                 )
                 .into_any_element(),
             // L'avancement à côté du fil, toujours visible quand il y a des tâches.
-            (false, View::Intent(id)) if side_by_side(window) && self.read(|s| s.intents.get(&id).is_some_and(|i| !i.tasks.is_empty())) => div()
+            // (et avant le plan, pendant que le manager le prépare).
+            (false, View::Intent(id))
+                if side_by_side(window)
+                    && self.read(|s| s.intents.get(&id).is_some_and(|i| !i.tasks.is_empty() || i.status == zyvro_core::work::IntentStatus::Open)) =>
+            div()
                 .flex_1()
                 .min_w_0()
                 .min_h_0()

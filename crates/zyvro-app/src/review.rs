@@ -29,8 +29,8 @@ use zyvro_core::Actor;
 use zyvro_engine::{AgentInfo, AgentKind, git};
 
 use crate::actions as act;
-use crate::progress::{live_steps, worker_mark};
-use crate::theme::{self, Tone, leading, radius, size, sp, text, u};
+use crate::progress::{clock, trail, worker_mark};
+use crate::theme::{self, Identity, Tone, leading, radius, size, sp, text, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
 
@@ -48,6 +48,15 @@ const BADGE_MAX_W: f32 = 220.;
 /// Largeur d'un chiffre en chasse fixe à 12 px : la gouttière se cale sur le
 /// plus grand numéro du fichier. Hors échelle : c'est une largeur de glyphe.
 const DIGIT_W: f32 = 7.5;
+
+/// Le groupe de survol d'un en-tête de fichier : ses gestes (copier, ouvrir) y apparaissent.
+const FILE_HEAD: &str = "diff-file-head";
+
+/// La colonne des réponses d'une carte « Ton tour », au moins (comme dans le
+/// fil) ; elle s'élargit pour un libellé long.
+const DECISION_ACTIONS_W: f32 = 176.;
+/// En deçà, les réponses passent sous la question.
+const DECISION_TEXT_MIN: f32 = 220.;
 
 pub(crate) enum ReviewDiff {
     Loading,
@@ -78,6 +87,10 @@ pub(crate) struct Review {
     collapsed: HashSet<usize>,
     /// Fichiers affichés en entier malgré la limite.
     forced: HashSet<usize>,
+    /// Le fichier courant (J/K, ↓/↑ pour en changer, O pour le replier).
+    current: Option<usize>,
+    /// La place du premier fichier dans le contenu qui défile (pour y sauter).
+    first_file: usize,
 }
 
 impl Review {
@@ -321,6 +334,8 @@ impl Workspace {
             sections: [None; 4],
             collapsed: HashSet::new(),
             forced: HashSet::new(),
+            current: None,
+            first_file: 0,
         });
         self.load_diff(task, cx);
         if with_note {
@@ -452,18 +467,85 @@ impl Workspace {
             return false;
         }
         let task = review.task;
-        let Some(decision) = open_decision(&self.engine, task) else { return false };
-        let hit = decision
-            .actions
-            .iter()
-            .find(|a| a.key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case(key)))
-            .map(|a| a.id.clone());
-        match hit {
-            Some(answer) => {
-                self.answer(decision.id, &answer, Some(task), window, cx);
-                true
-            }
-            None => false,
+        let decision = open_decision(&self.engine, task);
+        let hit = decision.as_ref().and_then(|d| {
+            d.actions.iter().find(|a| a.key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case(key))).map(|a| (d.id, a.id.clone()))
+        });
+        if let Some((decision, answer)) = hit {
+            self.answer(decision, &answer, Some(task), window, cx);
+            return true;
+        }
+        // Parcourir les changements au clavier.
+        match key {
+            "j" | "down" => self.step_file(1, cx),
+            "k" | "up" => self.step_file(-1, cx),
+            "o" => self.toggle_current_file(cx),
+            _ => false,
+        }
+    }
+
+    /// Le nombre de fichiers du diff affiché (0 tant qu'il se calcule).
+    fn diff_files(&self) -> usize {
+        match self.review.as_ref().map(|r| &r.diff) {
+            Some(ReviewDiff::Ready(view)) => view.files.len(),
+            _ => 0,
+        }
+    }
+
+    /// Passe au fichier suivant (`delta` 1) ou précédent (-1), et y saute.
+    fn step_file(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        let count = self.diff_files();
+        let Some(r) = self.review.as_mut() else { return false };
+        if count == 0 {
+            return false;
+        }
+        let next = match r.current {
+            Some(i) => (i as isize + delta).clamp(0, count as isize - 1) as usize,
+            None if delta > 0 => 0,
+            None => count - 1,
+        };
+        r.current = Some(next);
+        let item = r.first_file + next;
+        self.jump_to_file(next, item, cx);
+        true
+    }
+
+    /// Replie ou déplie le fichier courant (le premier, si aucun).
+    fn toggle_current_file(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.diff_files() == 0 {
+            return false;
+        }
+        let Some(r) = self.review.as_mut() else { return false };
+        let index = *r.current.get_or_insert(0);
+        self.toggle_file(index, cx);
+        true
+    }
+
+    /// Le chemin d'un fichier du diff, tel que Git le donne (relatif au projet).
+    fn file_path(&self, index: usize) -> Option<String> {
+        match self.review.as_ref().map(|r| &r.diff) {
+            Some(ReviewDiff::Ready(view)) => view.files.get(index).map(|f| format!("{}{}", f.dir, f.name)),
+            _ => None,
+        }
+    }
+
+    fn copy_file_path(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(path) = self.file_path(index) {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(path.clone()));
+            self.notify_success("Chemin copié", &path, cx);
+        }
+    }
+
+    /// Ouvre le fichier avec l'application par défaut : celui du dossier de
+    /// travail de la tâche s'il existe encore, sinon celui du projet.
+    fn open_file(&mut self, index: usize, cx: &mut Context<Self>) {
+        let (Some(path), Some(task)) = (self.file_path(index), self.review.as_ref().map(|r| r.task)) else { return };
+        let root = self.engine.root().to_path_buf();
+        let place = git::task_dir(&root, task).map(|d| d.join(&path)).filter(|p| p.exists()).unwrap_or_else(|| root.join(&path));
+        if place.exists() {
+            cx.open_with_system(&place);
+        } else {
+            self.notify("Fichier introuvable", &format!("{path} n’existe pas (ou plus) dans le projet."), cx);
         }
     }
 
@@ -489,6 +571,7 @@ impl Workspace {
             if !r.collapsed.remove(&index) {
                 r.collapsed.insert(index);
             }
+            r.current = Some(index);
             cx.notify();
         }
     }
@@ -505,6 +588,7 @@ impl Workspace {
     fn jump_to_file(&mut self, index: usize, item: usize, cx: &mut Context<Self>) {
         if let Some(r) = self.review.as_mut() {
             r.collapsed.remove(&index);
+            r.current = Some(index);
             r.scroll.scroll_to_top_of_item(item);
             cx.notify();
         }
@@ -529,7 +613,8 @@ impl Workspace {
         let decision = open_decision(&self.engine, task_id);
         let note = review.note.as_ref().map(|(input, _)| input.clone());
         let note_focused = review.note_focused(window, cx);
-        let live = self.agents.agents().into_iter().find(|a| a.kind != AgentKind::Manager && a.target == task_id.to_string());
+        let live = self.live_agents().into_iter().find(|a| a.kind != AgentKind::Manager && a.target == task_id.to_string());
+        let current = review.current;
         let now = zyvro_engine::engine::now_ms();
         let scroll = review.scroll.clone();
         let full_report = review.full_report;
@@ -611,7 +696,10 @@ impl Workspace {
             Some(Err(e)) => items.push(diff_error(&e).into_any_element()),
             Some(Ok(view)) => {
                 let first_file = items.len() + 1;
-                items.push(file_index(&view, first_file, cx).into_any_element());
+                if let Some(r) = self.review.as_mut() {
+                    r.first_file = first_file;
+                }
+                items.push(file_index(&view, first_file, current, cx).into_any_element());
                 let mut budget = MAX_LINES;
                 for (i, file) in view.files.iter().enumerate() {
                     let open = !collapsed.contains(&i);
@@ -624,7 +712,7 @@ impl Workspace {
                         budget -= shown;
                         shown
                     };
-                    items.push(file_card(i, file, open, shown, panel, cx).into_any_element());
+                    items.push(file_card(i, file, open, shown, panel, current == Some(i), cx).into_any_element());
                 }
             }
         }
@@ -640,26 +728,32 @@ impl Workspace {
             .when(!panel, |d| d.items_center())
             .children(items.into_iter().map(|item| div().flex_none().w_full().when(!panel, |d| d.max_w(u(size::SCREEN))).child(item)));
 
+        // La décision, épinglée en bas dans une carte « Ton tour », avec la note.
         let footer = (decision.is_some() || note.is_some()).then(|| {
             div()
                 .flex_none()
                 .flex()
                 .flex_col()
                 .when(!panel, |d| d.items_center())
-                .border_t_1()
-                .border_color(theme::border_subtle())
-                .bg(theme::bg_raised())
+                .px(u(if panel { sp::S8 } else { sp::S11 }))
+                .pt(u(sp::S4))
+                .pb(u(sp::S7))
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(u(sp::S6))
+                    ui::turn_card()
                         .w_full()
                         .when(!panel, |d| d.max_w(u(size::SCREEN)))
-                        .px(u(if panel { sp::S8 } else { sp::S11 }))
-                        .py(u(sp::S6))
-                        .when_some(decision.as_ref(), |c, d| c.child(self.decision_bar(d, &task, cx)))
-                        .when_some(note, |c, input| c.child(note_box(input, note_focused, cx))),
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(u(sp::S6))
+                                .pl(u(sp::S8 - 2.))
+                                .pr(u(sp::S7))
+                                .pt(u(sp::S7 - 2.))
+                                .pb(u(sp::S7))
+                                .when_some(decision.as_ref(), |c, d| c.child(self.decision_bar(d, &task, now, cx)))
+                                .when_some(note, |c, input| c.child(note_box(input, note_focused, cx))),
+                        ),
                 )
         });
 
@@ -673,31 +767,65 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn decision_bar(&self, d: &Decision, task: &Task, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (icon, tone) = ui::decision_style(d.kind);
+    /// La décision « Ton tour » : quoi, qui le demande et depuis quand à
+    /// gauche ; les réponses empilées à droite, la recommandée en cuivre.
+    fn decision_bar(&self, d: &Decision, task: &Task, now: u64, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (icon, _) = ui::decision_style(d.kind);
         let id = d.id;
         let task_id = task.id;
-        div()
+        let kind = match d.kind {
+            DecisionKind::Review => "Revue",
+            DecisionKind::Merge => "Fusion",
+            other => other.label(),
+        };
+        let recommended = d.actions.iter().any(|a| ButtonKind::from(a.variant) == ButtonKind::Primary);
+        let left = div()
             .flex()
             .flex_col()
-            .gap(u(sp::S4))
+            .flex_1()
+            .min_w(u(DECISION_TEXT_MIN))
+            .gap(u(sp::S5))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(u(sp::S4))
-                    .child(ui::tile(icon, size::CONTROL_SM, 14., Some(tone)))
-                    .child(div().flex_1().min_w_0().text_size(u(text::BASE)).font_weight(FontWeight::SEMIBOLD).child(d.title.clone()))
-                    .child(ui::mono(id.to_string())),
+                    .gap_x(u(sp::S5))
+                    .child(ui::turn_eyebrow(icon, kind))
+                    .child(ui::meta(format!("demandée par {} · {}", crate::decisions::resolver(&d.requested_by), ui::ago(d.created_at, now))).text_color(theme::text_disabled())),
             )
+            .child(div().text_size(u(text::MD)).font_weight(FontWeight::SEMIBOLD).line_height(relative(leading::TIGHT)).text_color(theme::text_primary()).child(d.title.clone()))
             .when_some(d.body.clone().filter(|b| !b.is_empty() && d.kind == DecisionKind::Merge), |c, body| {
                 c.child(div().text_size(u(text::SM)).line_height(relative(leading::NORMAL)).text_color(theme::text_secondary()).child(body))
+            });
+        let right = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .min_w(u(DECISION_ACTIONS_W))
+            .gap(u(sp::S4))
+            .when(recommended, |c| {
+                c.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(u(sp::S3))
+                        .h(u(14.))
+                        .text_size(u(text::XS))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::action_primary())
+                        .child(div().size(u(sp::S3)).rounded_full().bg(theme::action_primary()))
+                        .child("Recommandé"),
+                )
             })
-            .child(ui::actions(d.actions.iter().map(|a| {
+            .children(d.actions.iter().map(|a| {
                 let answer = a.id.clone();
-                ui::button(SharedString::from(format!("review-{id}-{}", a.id)), a.label.clone(), ButtonKind::from(a.variant), a.key.as_deref(), false)
+                let kind = ButtonKind::from(a.variant);
+                ui::turn_button(SharedString::from(format!("review-{id}-{}", a.id)), a.label.clone(), kind, a.key.as_deref(), kind == ButtonKind::Primary)
                     .on_click(cx.listener(move |this, _, w, cx| this.answer(id, &answer, Some(task_id), w, cx)))
-            })))
+            }));
+        div().flex().flex_wrap().items_start().gap_x(u(sp::S9)).gap_y(u(sp::S6)).child(left).child(right)
     }
 }
 
@@ -737,42 +865,42 @@ fn header(task: &Task, flag: Option<Flag>, live: Option<&AgentInfo>, panel: bool
         .flex()
         .flex_col()
         .when(!panel, |d| d.items_center())
-        .border_b_1()
-        .border_color(theme::border_subtle())
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(u(sp::S3))
                 .w_full()
                 .when(!panel, |d| d.max_w(u(size::SCREEN)))
                 .px(u(if panel { sp::S8 } else { sp::S11 }))
-                .pt(u(sp::S6))
-                .pb(u(sp::S5))
+                .pt(u(sp::S8))
+                .pb(u(sp::S6))
+                // « T-3 · Revue de la tâche », puis le bouton pour revenir.
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(u(sp::S4))
-                        .child(ui::mono(task.id.to_string()).text_size(u(text::SM)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(u(if panel { text::MD } else { text::LG }))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .line_height(relative(leading::TIGHT))
-                                .child(task.title.clone()),
-                        )
+                        .gap(u(sp::S3))
+                        .text_size(u(text::XS))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::text_tertiary())
+                        .child(div().font_family(theme::font_mono()).child(task.id.to_string()))
+                        .child(div().text_color(theme::text_disabled()).child("·"))
+                        .child("Revue de la tâche")
+                        .child(div().flex_1())
                         .child(close),
+                )
+                .child(
+                    ui::serif(task.title.clone(), if panel { text::XL } else { text::DISPLAY })
+                        .mt(u(sp::S2))
+                        .line_height(relative(leading::TIGHT)),
                 )
                 .child(
                     div()
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(u(sp::S3))
+                        .gap(u(sp::S4))
+                        .mt(u(sp::S5))
                         .child(ui::pill(task.stage.label(), ui::stage_tone(task.stage), true))
                         .when_some(flag, |d, f| d.child(ui::pill(f.label(), Some(ui::flag_tone(f)), true)))
                         .children(worker_mark(task, live))
@@ -785,10 +913,12 @@ fn header(task: &Task, flag: Option<Flag>, live: Option<&AgentInfo>, panel: bool
                         .items_center()
                         .gap(u(sp::S3))
                         .min_w_0()
+                        .mt(u(sp::S4))
                         .text_size(u(text::XS))
                         .text_color(theme::text_tertiary())
                         .child(div().flex_none().child(facts.join(" · ")))
-                        .child(div().flex_none().child("·"))
+                        .child(div().flex_none().text_color(theme::text_disabled()).child("·"))
+                        .child(ui::icon(IconName::Branch, 12., theme::text_disabled()))
                         .child(ui::mono(git::task_branch(task.id)).truncate()),
                 ),
         )
@@ -846,28 +976,51 @@ fn summary(task: &Task) -> Div {
 
 /// Ce que fait l'agent sur cette tâche, en direct : ses dernières étapes.
 fn live_card(agent: &AgentInfo, now: u64) -> Div {
-    let meta = format!(
-        "depuis {} · {} jetons",
-        ui::elapsed(now.saturating_sub(agent.started_at)),
-        zyvro_core::cost::format_tokens(agent.tokens)
-    );
-    ui::card_tone(Tone::Running)
+    let (who, name) = match agent.kind {
+        AgentKind::Reviewer => (Identity::Gpt, "Relecture Codex"),
+        _ => (Identity::Claude, "Session Claude"),
+    };
+    let tone = if agent.kind == AgentKind::Reviewer { Tone::Review } else { Tone::Running };
+    ui::card()
         .flex()
         .flex_col()
-        .gap(u(sp::S4))
+        .gap(u(sp::S5))
         .px(u(sp::S7))
         .py(u(sp::S6))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(u(sp::S4))
-                .child(ui::running_dot("review-live", true))
-                .child(div().text_size(u(text::CONTROL)).font_weight(FontWeight::SEMIBOLD).child("En direct"))
-                .child(div().flex_1().min_w_0().truncate().child(meta_text(meta))),
+                .gap(u(sp::S5))
+                .child(ui::brand_tile(who, size::CONTROL_SM, 16.))
+                .child(div().text_size(u(text::CONTROL)).font_weight(FontWeight::SEMIBOLD).child(name))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(sp::S3))
+                        .text_size(u(text::XS))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(tone.solid())
+                        .child(ui::pulse("review-live", div().size(u(7.)).rounded_full().bg(tone.solid())))
+                        .child("En direct"),
+                )
+                .child(div().flex_1())
+                .child(meta_text(format!("{} jetons", zyvro_core::cost::format_tokens(agent.tokens))))
+                .child(
+                    div()
+                        .font_family(theme::font_mono())
+                        .text_size(u(text::CONTROL))
+                        .font_weight(FontWeight::MEDIUM)
+                        .font_features(theme::tabular())
+                        .child(clock(now.saturating_sub(agent.started_at))),
+                ),
         )
-        .child(live_steps(agent, now))
+        .children(trail(&agent.steps, LIVE_STEPS, zyvro_engine::engine::local_offset_minutes()))
 }
+
+/// Étapes en direct montrées dans la revue.
+const LIVE_STEPS: usize = 4;
 
 /// Lignes du rapport montrées avant « Tout afficher ».
 const REPORT_PREVIEW_LINES: usize = 18;
@@ -1115,7 +1268,7 @@ fn note_box(input: Entity<TextareaState>, focused: bool, cx: &mut Context<Worksp
 // ---------------------------------------------------------------------------
 
 fn changes_title(title: &str) -> Div {
-    div().flex().items_baseline().gap(u(sp::S4)).child(div().text_size(u(text::MD)).font_weight(FontWeight::SEMIBOLD).child(title.to_owned()))
+    div().flex().flex_wrap().items_baseline().gap_x(u(sp::S5)).pt(u(sp::S4)).child(ui::serif(title.to_owned(), text::LG))
 }
 
 /// Pendant le calcul : la place des changements, en gris.
@@ -1157,11 +1310,13 @@ fn path_label(file: &FileView) -> Div {
         .flex()
         .flex_1()
         .min_w_0()
+        .items_baseline()
+        .gap(u(sp::S4))
         .overflow_hidden()
-        .font_family(theme::font_mono())
-        .text_size(u(text::SM))
-        .when(!file.dir.is_empty(), |d| d.child(div().min_w_0().truncate().text_color(theme::text_tertiary()).child(file.dir.clone())))
-        .child(div().flex_none().text_color(theme::text_primary()).child(file.name.clone()))
+        .child(div().flex_none().text_size(u(text::CONTROL)).font_weight(FontWeight::MEDIUM).text_color(theme::text_primary()).child(file.name.clone()))
+        .when(!file.dir.is_empty(), |d| {
+            d.child(div().min_w_0().truncate().font_family(theme::font_mono()).text_size(u(text::XS)).text_color(theme::text_disabled()).child(file.dir.clone()))
+        })
 }
 
 fn counts(added: u32, removed: u32) -> Div {
@@ -1192,7 +1347,7 @@ fn file_icon(file: &FileView) -> impl IntoElement {
 
 /// Le titre des changements et la liste des fichiers ; un clic saute au
 /// fichier, rangé à `first_file + i` dans le contenu qui défile.
-fn file_index(view: &DiffView, first_file: usize, cx: &mut Context<Workspace>) -> Div {
+fn file_index(view: &DiffView, first_file: usize, current: Option<usize>, cx: &mut Context<Workspace>) -> Div {
     let title = if view.merge.is_some() { "Changements apportés par la fusion" } else { "Changements" };
     div()
         .flex()
@@ -1201,7 +1356,7 @@ fn file_index(view: &DiffView, first_file: usize, cx: &mut Context<Workspace>) -
         .child(
             changes_title(title)
                 .child(meta_text(view.stats.label()))
-                .when_some(view.merge.as_deref(), |d, sha| d.child(meta_text(format!("commit {} · sa branche a été supprimée", &sha[..sha.len().min(7)])))),
+                .when_some(view.merge.as_deref(), |d, sha| d.child(meta_text(format!("fusion {} · sa branche a été supprimée", &sha[..sha.len().min(7)])))),
         )
         .child(match view.files.is_empty() {
             true => ui::card()
@@ -1212,16 +1367,19 @@ fn file_index(view: &DiffView, first_file: usize, cx: &mut Context<Workspace>) -
                 .child("Aucun changement sur sa branche."),
             false => ui::card().flex().flex_col().p(u(sp::S2)).children(view.files.iter().enumerate().map(|(i, file)| {
                 let item = first_file + i;
+                let on = current == Some(i);
                 div()
                     .id(("diff-index", i))
+                    .relative()
                     .flex()
                     .items_center()
-                    .gap(u(sp::S4))
+                    .gap(u(sp::S5))
                     .h(u(size::ROW_COMPACT))
-                    .px(u(sp::S4))
+                    .px(u(sp::S5))
                     .rounded(u(radius::MD))
                     .cursor_pointer()
-                    .hover(|s| s.bg(theme::bg_hover()))
+                    .when(on, |d| d.bg(theme::bg_selected()))
+                    .when(!on, |d| d.hover(|s| s.bg(theme::bg_hover())))
                     .active(|s| s.bg(theme::bg_active()))
                     .on_click(cx.listener(move |this, _, _, cx| this.jump_to_file(i, item, cx)))
                     .child(file_icon(file))
@@ -1229,11 +1387,23 @@ fn file_index(view: &DiffView, first_file: usize, cx: &mut Context<Workspace>) -
                     .child(counts(file.added, file.removed))
             })),
         })
+        .when(view.files.len() > 1, |c| {
+            c.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x(u(sp::S7))
+                    .gap_y(u(sp::S3))
+                    .px(u(sp::S3))
+                    .child(ui::key_hint(&["J", "K"], "fichier suivant, précédent"))
+                    .child(ui::key_hint(&["O"], "replier, déplier")),
+            )
+        })
 }
 
 /// Un fichier : en-tête repliable, puis ses blocs. `shown` : lignes à
 /// afficher (en-têtes de bloc compris), le reste est derrière un bouton.
-fn file_card(index: usize, file: &FileView, open: bool, shown: usize, panel: bool, cx: &mut Context<Workspace>) -> Div {
+fn file_card(index: usize, file: &FileView, open: bool, shown: usize, panel: bool, current: bool, cx: &mut Context<Workspace>) -> Div {
     let badge = if file.created {
         Some("Nouveau".to_owned())
     } else if file.deleted {
@@ -1241,27 +1411,50 @@ fn file_card(index: usize, file: &FileView, open: bool, shown: usize, panel: boo
     } else {
         file.renamed_from.as_ref().map(|from| format!("Renommé depuis {from}"))
     };
+    // Les gestes du fichier : visibles au survol de l'en-tête (et sur le fichier courant).
+    let tools = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(u(sp::S1))
+        .when(!current, |d| d.opacity(0.).group_hover(FILE_HEAD, |s| s.opacity(1.)))
+        .child(
+            ui::icon_button(("diff-copy", index), IconName::Copy, "Copier le chemin").on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.copy_file_path(index, cx);
+            })),
+        )
+        .when(!file.deleted, |d| {
+            d.child(ui::icon_button(("diff-open", index), IconName::External, "Ouvrir dans l’éditeur").on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.open_file(index, cx);
+            })))
+        });
     let head = div()
         .id(("diff-head", index))
+        .relative()
         .flex()
         .items_center()
-        .gap(u(sp::S4))
-        .h(u(size::ROW))
-        .px(u(sp::S5))
-        .bg(theme::bg_panel())
+        .gap(u(sp::S5))
+        .h(u(size::ROW_TALL))
+        .pl(u(sp::S5))
+        .pr(u(sp::S4))
+        .bg(if current { theme::bg_selected() } else { theme::bg_raised() })
         .cursor_pointer()
-        .group(ui::HOVER)
+        .group(FILE_HEAD)
         .hover(|s| s.bg(theme::bg_hover()))
         .active(|s| s.bg(theme::bg_active()))
-        .when(open, |d| d.border_b_1().border_color(theme::border_subtle()))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_file(index, cx)))
+        .when(current, |d| d.child(div().absolute().left_0().top(u(sp::S5)).bottom(u(sp::S5)).w(u(3.)).rounded_full().bg(theme::action_primary())))
         .child(ui::chevron(open))
+        .child(file_icon(file))
         .child(path_label(file))
         .when_some(badge, |d, b| d.child(div().flex_none().max_w(u(BADGE_MAX_W)).child(ui::tag(b))))
         .when(file.binary, |d| d.child(div().flex_none().child(ui::tag("Binaire"))))
+        .child(tools)
         .child(counts(file.added, file.removed));
 
-    let card = ui::card().overflow_hidden().flex().flex_col().child(head);
+    let card = div().rounded(u(radius::LG)).overflow_hidden().flex().flex_col().bg(theme::bg_inset()).shadow(theme::shadow(1)).child(head);
     if !open {
         return card;
     }
@@ -1297,6 +1490,7 @@ fn file_card(index: usize, file: &FileView, open: bool, shown: usize, panel: boo
             .overflow_x_scroll()
             .flex()
             .flex_col()
+            .py(u(sp::S2))
             .font_family(theme::font_mono())
             .text_size(u(text::SM))
             .line_height(u(LINE_H))
@@ -1314,8 +1508,7 @@ fn more_row(index: usize, what: &str, action: &str, cx: &mut Context<Workspace>)
         .gap(u(sp::S5))
         .px(u(sp::S7))
         .py(u(sp::S4))
-        .border_t_1()
-        .border_color(theme::border_subtle())
+        .bg(theme::bg_panel())
         .child(div().flex_1().min_w_0().text_size(u(text::SM)).text_color(theme::text_secondary()).child(what.to_owned()))
         .child(
             ui::button(("diff-show", index), action.to_owned(), ButtonKind::Secondary, None, true)
@@ -1330,11 +1523,12 @@ fn hunk_row(hunk: &HunkView) -> Div {
         .items_center()
         .gap(u(sp::S4))
         .h(u(size::CONTROL_SM))
-        .px(u(sp::S5))
-        .bg(theme::bg_inset())
+        .px(u(sp::S6))
+        .mt(u(sp::S1))
+        .bg(theme::bg_panel())
         .whitespace_nowrap()
-        .child(div().flex_none().font_family(theme::FONT_SANS).text_size(u(text::XS)).font_weight(FontWeight::MEDIUM).text_color(theme::text_secondary()).child(hunk.label.clone()))
-        .when_some(hunk.context.clone(), |d, ctx| d.child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(ctx)))
+        .child(div().flex_none().font_family(theme::FONT_SANS).text_size(u(text::XS)).font_weight(FontWeight::MEDIUM).text_color(theme::text_tertiary()).child(hunk.label.clone()))
+        .when_some(hunk.context.clone(), |d, ctx| d.child(div().text_size(u(text::XS)).text_color(theme::text_disabled()).child(ctx)))
 }
 
 /// Une ligne de code. En panneau, une seule gouttière (le numéro dans la
@@ -1353,7 +1547,8 @@ fn diff_line(line: &LineView, panel: bool, gutter_w: f32) -> Div {
             .pr(u(sp::S3))
             .text_right()
             .font_features(theme::tabular())
-            .text_color(if dim { theme::text_disabled() } else { theme::text_tertiary() })
+            .text_color(theme::text_disabled())
+            .opacity(if dim { 0.6 } else { 1. })
             .child(n.map(|n| n.to_string()).unwrap_or_default())
     };
     let text: AnyElement = match line.strong.clone().filter(|r| !r.is_empty()) {

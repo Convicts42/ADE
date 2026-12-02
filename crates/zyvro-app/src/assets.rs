@@ -67,6 +67,19 @@ fn window_glyph_svg(name: &str) -> Option<&'static str> {
 
 pub const LOGO_PATH: &str = "logo.svg";
 
+/// Les marques des fournisseurs, dans leur tuile (maquette Atelier) : l'étoile
+/// de Claude, l'hexagone de Codex.
+pub const BRAND_CLAUDE: &str = "brand/claude.svg";
+pub const BRAND_CODEX: &str = "brand/codex.svg";
+
+fn brand_svg(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "claude.svg" => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="1.7" stroke-linecap="round"><path d="M8 2.2v3.3M8 10.5v3.3M2.2 8h3.3M10.5 8h3.3M3.9 3.9l2.3 2.3M9.8 9.8l2.3 2.3M12.1 3.9 9.8 6.2M6.2 9.8l-2.3 2.3"/></svg>"##,
+        "codex.svg" => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 13.4 4.9v6.2L8 14.2 2.6 11.1V4.9Z" stroke-width="1.5"/><path d="m6 6.4 2 1.6-2 1.6M8.8 10h1.6" stroke-width="1.4"/></svg>"##,
+        _ => return None,
+    })
+}
+
 const LOGO_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3EE5F8"/><stop offset=".55" stop-color="#2E7CFF"/><stop offset="1" stop-color="#8A33FF"/></linearGradient></defs><rect x=".25" y=".25" width="31.5" height="31.5" rx="8" fill="#14161C" stroke="#2A2F3A" stroke-width=".5"/><path d="M7.5 7.5H24.5V10.4L12.6 21.1H16V24H7.5V21.4L19.2 10.4H7.5Z" fill="#fff"/><circle cx="21.7" cy="21.3" r="3.4" fill="none" stroke="url(#g)" stroke-width="2.8"/></svg>"##;
 
 pub struct Assets;
@@ -75,6 +88,9 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if path == LOGO_PATH {
             return Ok(Some(Cow::Borrowed(LOGO_SVG.as_bytes())));
+        }
+        if let Some(rest) = path.strip_prefix("brand/") {
+            return Ok(brand_svg(rest).map(|svg| Cow::Borrowed(svg.as_bytes())));
         }
         if let Some(rest) = path.strip_prefix("win/") {
             return Ok(window_glyph_svg(rest).map(|svg| Cow::Borrowed(svg.as_bytes())));

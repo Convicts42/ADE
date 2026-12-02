@@ -319,6 +319,36 @@ pub fn copper_glow() -> Vec<BoxShadow> {
     ]
 }
 
+// ---------------------------------------------------------------------------
+// Avancement et revue (chantier C)
+// ---------------------------------------------------------------------------
+
+/// Le remplissage d'une jauge cuivre (budget d'une session) : du cuivre éteint
+/// vers le cuivre clair, de gauche à droite.
+pub fn copper_fill() -> gpui_kit::Background {
+    let stops: [LinearColorStop; 2] = [linear_color_stop(Hsla::from(rgb(0x9C7259)), 0.), linear_color_stop(Hsla::from(rgb(0xE3A07A)), 1.)];
+    linear_gradient(90., stops[0], stops[1])
+}
+
+/// Le filet safran en haut d'une carte « Ton tour » : plein à gauche, il
+/// s'efface aux deux tiers.
+pub fn attention_rule() -> gpui_kit::Background {
+    let solid = Hsla::from(Tone::Attention.solid());
+    let clear = Hsla { a: 0., ..solid };
+    linear_gradient(90., linear_color_stop(solid, 0.), linear_color_stop(clear, 0.7))
+}
+
+/// Le lavis sauge d'une ligne « fusionnée » : à peine teinté.
+pub fn success_wash() -> Rgba { rgba(0x93BF7F0F) }
+
+/// L'anneau discret d'une carte « Ton tour » (safran à 22 %).
+pub fn attention_ring() -> Rgba { rgba(0xE9BC5B38) }
+
+/// Le halo d'un point d'état (anneau « en cours » de la chaîne) : sa teinte à 18 %.
+pub fn halo_color(color: Rgba) -> Hsla {
+    Hsla { a: 0.18, ..Hsla::from(color) }
+}
+
 /// Les états : chacun a une teinte de pigment, une forme et un mot (jamais la
 /// couleur seule). Le cuivre (`Accent`) reste réservé à l'action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
