@@ -40,6 +40,11 @@ pub struct Policy {
     /// manager partent seuls. Tu valides toujours le résultat à la livraison.
     #[serde(default = "yes")]
     pub chain_plans: bool,
+    /// Quand aucune intention n'est en cours, Zyvro ouvre seul celle de la
+    /// prochaine étape « Maintenant » de la feuille de route jamais commencée.
+    /// Tu lances toujours son premier plan.
+    #[serde(default)]
+    pub chain_roadmap: bool,
     /// L'agent qui tient le rôle de manager : Codex (forfait ChatGPT) ou
     /// Claude Code (abonnement Claude, le même que les sessions).
     #[serde(default = "codex")]
@@ -91,7 +96,7 @@ fn pause_at() -> u8 {
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true, manager: Provider::Codex, reviewer: Provider::Codex, max_model: DEFAULT_MAX_MODEL, max_effort: DEFAULT_MAX_EFFORT }
+        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true, chain_roadmap: false, manager: Provider::Codex, reviewer: Provider::Codex, max_model: DEFAULT_MAX_MODEL, max_effort: DEFAULT_MAX_EFFORT }
     }
 }
 

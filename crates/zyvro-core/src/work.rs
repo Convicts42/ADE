@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::actor::Actor;
-use crate::ids::{IntentId, TaskId};
+use crate::ids::{IntentId, MilestoneId, TaskId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -56,6 +56,9 @@ pub struct Intent {
     /// Qui l'a nommée : le manager ne remplace jamais un nom donné par l'humain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub named_by: Option<Actor>,
+    /// L'étape de la feuille de route qu'elle fait avancer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<MilestoneId>,
 }
 
 /// Longueur d'un titre d'intention, au plus.
@@ -64,9 +67,16 @@ pub const NAME_MAX_CHARS: usize = 60;
 const TITLE_MIN_WORDS: usize = 3;
 
 impl Intent {
-    /// L'humain a écrit dans le fil depuis la dernière lecture du manager.
+    /// L'humain a écrit dans le fil depuis la dernière lecture du manager ; ou
+    /// Zyvro vient de l'ouvrir pour une étape de la feuille de route.
     pub fn awaits_manager(&self) -> bool {
-        self.status != IntentStatus::Dropped && self.messages.iter().skip(self.manager_read).any(|m| m.from == Actor::Human)
+        self.status != IntentStatus::Dropped && self.messages.iter().enumerate().skip(self.manager_read).any(|(i, m)| Self::asks(i, m))
+    }
+
+    /// Un message auquel le manager répond : de l'humain, ou la demande qui
+    /// ouvre l'intention, quel qu'en soit l'auteur.
+    pub fn asks(index: usize, message: &Message) -> bool {
+        message.from == Actor::Human || index == 0
     }
 
     /// Un titre court pour les listes : son nom, sinon la première phrase de
@@ -650,6 +660,7 @@ mod tests {
             finished_at: None,
             name: None,
             named_by: None,
+            milestone: None,
         };
         assert!(intent.may_rename(&Actor::Manager));
         intent.name = Some("Corriger le menu Hollowfield".into());

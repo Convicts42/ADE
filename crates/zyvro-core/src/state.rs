@@ -13,10 +13,11 @@ use crate::cost::Ledger;
 use crate::decision::Decision;
 use crate::event::{Event, EventKind};
 use crate::history::{CHAPTERS_KEPT, Chapter, ChapterTask};
-use crate::ids::{DecisionId, IntentId, KnowledgeId, TaskId};
+use crate::ids::{DecisionId, IntentId, KnowledgeId, MilestoneId, TaskId};
 use crate::knowledge::{Knowledge, ProjectMap};
 use crate::policy::Policy;
 use crate::review::AgentReview;
+use crate::roadmap::{self as rm, Closing, Milestone, MilestoneStatus, PROGRESS_KEPT, Progress};
 use crate::decision::DecisionKind;
 use crate::work::{Flag, Intent, IntentStatus, Message, Stage, Task};
 
@@ -83,10 +84,14 @@ pub struct ProjectState {
     pub policy: Policy,
     /// Ce que Zyvro a fait seul, les plus récents à la fin.
     pub notices: VecDeque<Notice>,
+    /// La feuille de route, dans l'ordre d'affichage (Maintenant, Ensuite,
+    /// Plus tard). Elle ne quitte jamais la mémoire.
+    pub roadmap: Vec<Milestone>,
     last_intent: u32,
     last_task: u32,
     last_decision: u32,
     last_knowledge: u32,
+    last_milestone: u32,
 }
 
 impl ProjectState {
@@ -106,6 +111,18 @@ impl ProjectState {
         KnowledgeId(self.last_knowledge + 1)
     }
 
+    pub fn next_milestone_id(&self) -> MilestoneId {
+        MilestoneId(self.last_milestone + 1)
+    }
+
+    pub fn milestone(&self, id: MilestoneId) -> Option<&Milestone> {
+        self.roadmap.iter().find(|m| m.id == id)
+    }
+
+    fn milestone_mut(&mut self, id: MilestoneId) -> Option<&mut Milestone> {
+        self.roadmap.iter_mut().find(|m| m.id == id)
+    }
+
     /// Applique un événement. Un événement incohérent (tâche inconnue…) est
     /// ignoré plutôt que de faire échouer tout le rejeu.
     pub fn apply(&mut self, event: &Event) {
@@ -117,6 +134,12 @@ impl ProjectState {
                 // Les journaux d'avant le fil : l'intention en est le premier message.
                 if intent.messages.is_empty() {
                     intent.messages.push(Message { from: intent.author.clone(), text: intent.text.clone(), at: intent.created_at });
+                }
+                if let Some(id) = intent.milestone
+                    && let Some(m) = self.milestone_mut(id)
+                    && !m.intents.contains(&intent.id)
+                {
+                    m.intents.push(intent.id);
                 }
                 self.intents.insert(intent.id, intent);
             }
@@ -273,6 +296,58 @@ impl ProjectState {
             EventKind::ChecksConfigured { checks } => self.checks = Some(checks.clone()),
             EventKind::MainChecked { check } => self.main_check = Some(check.clone()),
             EventKind::ProjectMapUpdated { map } => self.project_map = Some(map.clone()),
+            EventKind::MilestoneAdded { milestone } => {
+                self.last_milestone = self.last_milestone.max(milestone.id.0);
+                rm::push(&mut self.roadmap, milestone.clone());
+            }
+            EventKind::MilestoneRevised { id, title, goal, .. } => {
+                if let Some(m) = self.milestone_mut(*id) {
+                    if let Some(title) = title {
+                        m.title = title.clone();
+                    }
+                    if let Some(goal) = goal {
+                        m.goal = goal.clone();
+                    }
+                    m.revisions += 1;
+                }
+            }
+            EventKind::MilestoneMoved { id, horizon, after } => rm::move_to(&mut self.roadmap, *id, *horizon, *after),
+            EventKind::MilestoneProgress { id, intent, text } => {
+                if let Some(m) = self.milestone_mut(*id) {
+                    m.progress.push(Progress { intent: *intent, text: text.clone(), by: event.actor.clone(), at: event.at });
+                    if m.progress.len() > PROGRESS_KEPT {
+                        m.progress.remove(0);
+                    }
+                }
+            }
+            EventKind::MilestoneStatusChanged { id, status, reason } => {
+                if let Some(m) = self.milestone_mut(*id) {
+                    m.status = *status;
+                    m.closed = match status {
+                        MilestoneStatus::Reached | MilestoneStatus::Dropped => {
+                            Some(Closing { by: event.actor.clone(), at: event.at, reason: reason.clone().unwrap_or_default() })
+                        }
+                        _ => None,
+                    };
+                }
+            }
+            EventKind::IntentLinked { intent, milestone } => {
+                let old = self.intents.get(intent).and_then(|i| i.milestone);
+                if let Some(old) = old.filter(|o| Some(*o) != *milestone)
+                    && let Some(m) = self.milestone_mut(old)
+                {
+                    m.intents.retain(|i| i != intent);
+                }
+                if let Some(id) = milestone
+                    && let Some(m) = self.milestone_mut(*id)
+                    && !m.intents.contains(intent)
+                {
+                    m.intents.push(*intent);
+                }
+                if let Some(i) = self.intents.get_mut(intent) {
+                    i.milestone = *milestone;
+                }
+            }
             EventKind::ChecksRan { task, run } => {
                 let runs = self.check_runs.entry(*task).or_default();
                 runs.push(run.clone());

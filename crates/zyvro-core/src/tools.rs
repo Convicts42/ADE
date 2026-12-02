@@ -17,10 +17,11 @@ use crate::actor::Actor;
 use crate::checks::Checks;
 use crate::decision::{ALWAYS, Choice, Decision, DecisionAction, DecisionKind, Fact, Resolution};
 use crate::event::{EventKind, TaskPatch};
-use crate::ids::{DecisionId, IntentId, KnowledgeId, TaskId};
+use crate::ids::{DecisionId, IntentId, KnowledgeId, MilestoneId, TaskId};
 use crate::knowledge::{self as kn, Knowledge, KnowledgeKind, MAP_MAX_CHARS, ProjectMap, Retirement};
 use crate::policy::allowable_prefix;
 use crate::review::{AgentReview, Finding, Verdict};
+use crate::roadmap::{self as rm, GOAL_MAX_CHARS, Horizon, Milestone, MilestoneStatus, PROGRESS_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::state::ProjectState;
 
 use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Lane, Message, Role, Stage, Task, clean_name};
@@ -48,6 +49,9 @@ pub const PROJECT_MAP: &str = "zyvro_project_map";
 pub const KNOWLEDGE_UPDATE: &str = "zyvro_knowledge_update";
 pub const KNOWLEDGE_RETIRE: &str = "zyvro_knowledge_retire";
 pub const PROJECT_MAP_UPDATE: &str = "zyvro_project_map_update";
+pub const ROADMAP: &str = "zyvro_roadmap";
+pub const ROADMAP_ADD: &str = "zyvro_roadmap_add";
+pub const ROADMAP_UPDATE: &str = "zyvro_roadmap_update";
 /// Outil de permission des sessions Claude Code (`--permission-prompt-tool`).
 /// Exécuté par le moteur, car il attend la réponse de l'humain.
 pub const PERMISSION_REQUEST: &str = "zyvro_permission_request";
@@ -69,6 +73,9 @@ const DEFAULT_SEARCH_LIMIT: usize = 10;
 pub struct IntentSubmit {
     /// L'intention, en une ou quelques phrases.
     pub text: String,
+    /// Facultatif : l'étape de la feuille de route qu'elle fait avancer (« R-3 »).
+    #[serde(default)]
+    pub milestone: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -91,6 +98,10 @@ pub struct IntentUpdate {
     /// absent, il ne change pas. Le manager ne remplace pas un titre donné par l'humain.
     #[serde(default)]
     pub title: Option<String>,
+    /// L'étape de la feuille de route qu'elle fait avancer (« R-3 ») ; « » la
+    /// détache ; absent, rien ne change.
+    #[serde(default)]
+    pub milestone: Option<String>,
 }
 
 /// Écrire dans le fil d'une intention.
@@ -127,6 +138,9 @@ pub struct PolicySet {
     /// Une intention déjà lancée : les plans suivants du manager partent seuls.
     #[serde(default)]
     pub chain_plans: Option<bool>,
+    /// Quand rien n'est en cours, ouvrir seul l'intention de la prochaine étape « Maintenant » de la feuille de route.
+    #[serde(default)]
+    pub chain_roadmap: Option<bool>,
     /// L'agent manager : « codex » ou « claude ».
     #[serde(default)]
     pub manager: Option<crate::cost::Provider>,
@@ -391,6 +405,62 @@ pub struct ReviewSubmit {
 /// Lire la carte du projet.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct ProjectMapRead {}
+
+/// Lire la feuille de route.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct RoadmapRead {
+    /// Ajouter les étapes atteintes et écartées.
+    #[serde(default)]
+    pub include_closed: bool,
+}
+
+/// Ajouter une étape à la feuille de route.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RoadmapAdd {
+    /// Ce qu'on veut atteindre, en quelques mots (80 caractères au plus) :
+    /// « Système de fichiers virtuel de production ».
+    pub title: String,
+    /// Ce qui comptera comme atteint, vérifiable, en une ou deux phrases.
+    #[serde(default)]
+    pub goal: String,
+    /// now (Maintenant), next (Ensuite) ou later (Plus tard).
+    pub horizon: Horizon,
+    /// Facultatif : se placer juste après cette étape du même horizon (« R-2 ») ; sinon à la fin.
+    #[serde(default)]
+    pub after: Option<String>,
+}
+
+/// Faire évoluer une étape de la feuille de route ; les champs absents ne changent pas.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct RoadmapUpdate {
+    /// L'étape (« R-3 »).
+    pub milestone: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub goal: Option<String>,
+    /// Vers un autre horizon (now, next, later), ou pour la replacer avec after.
+    #[serde(default)]
+    pub horizon: Option<Horizon>,
+    /// Se placer juste après cette étape (« R-2 ») ; « » la met en tête de son horizon.
+    #[serde(default)]
+    pub after: Option<String>,
+    /// active (gardée ou rouverte), reached (atteinte), dropped (écartée).
+    #[serde(default)]
+    pub status: Option<MilestoneStatus>,
+    /// Pourquoi elle est atteinte ou écartée, en une phrase.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// Ce qu'une intention vient de faire avancer, en une phrase.
+    #[serde(default)]
+    pub progress: Option<String>,
+    /// L'intention dont parle progress (« I-4 »).
+    #[serde(default)]
+    pub intent: Option<String>,
+    /// Ce qui change dans le titre ou le texte, en quelques mots.
+    #[serde(default)]
+    pub note: Option<String>,
+}
 
 /// Réécrire la carte du projet, en entier.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -668,6 +738,27 @@ pub fn catalog() -> Vec<ToolSpec> {
             schema: schema::<ProjectMapUpdate>,
         },
         ToolSpec {
+            name: ROADMAP,
+            title: "Feuille de route",
+            description: "La feuille de route du projet : ses étapes par horizon (Maintenant, Ensuite, Plus tard), ce que chacune vise, les intentions qui s’y rattachent et ce qui l’a fait avancer. Zyvro en donne déjà l’essentiel au manager.",
+            read_only: true,
+            schema: schema::<RoadmapRead>,
+        },
+        ToolSpec {
+            name: ROADMAP_ADD,
+            title: "Ajouter une étape à la feuille de route",
+            description: "Ajoute une étape : un objectif durable, au-delà d’une intention, avec ce qui comptera comme atteint. Venant du manager, elle est proposée à l’humain, qui la garde ou l’écarte : n’en propose que si l’humain exprime un objectif durable absent de la feuille de route, jamais pour une intention ponctuelle. Refusée si une étape ouverte dit déjà la même chose.",
+            read_only: false,
+            schema: schema::<RoadmapAdd>,
+        },
+        ToolSpec {
+            name: ROADMAP_UPDATE,
+            title: "Faire évoluer une étape",
+            description: "Note ce qu’une intention a fait avancer (progress, intent), passe une étape en atteinte (status reached, reason) ; l’humain la réécrit, la déplace (horizon, after), la garde (active), l’écarte (dropped) ou la rouvre. Le manager ne réécrit ni ne déplace que ses propres propositions encore en attente.",
+            read_only: false,
+            schema: schema::<RoadmapUpdate>,
+        },
+        ToolSpec {
             name: CHECKS_SET,
             title: "Définir les vérifications",
             description: "Définit les commandes de vérification du projet (build, tests, format) que Zyvro lance lui-même sur la branche de chaque tâche avant sa relecture. Réservé à l’humain : ces commandes exécutent le code écrit par les sessions. Toutes absentes : pas de vérifications.",
@@ -782,17 +873,23 @@ pub fn execute(state: &ProjectState, actor: &Actor, tool: &str, input: Value, no
         CHECKS_SET => checks_set(actor, args(input)?),
         PROJECT_MAP => Ok(project_map_read(state)),
         PROJECT_MAP_UPDATE => project_map_update(state, actor, args(input)?, now),
+        ROADMAP => Ok(roadmap_read(state, args(input)?)),
+        ROADMAP_ADD => roadmap_add(state, actor, args(input)?, now),
+        ROADMAP_UPDATE => roadmap_update(state, actor, args(input)?),
         PERMISSION_REQUEST => Err(ToolError::Invalid("cet outil attend l’humain : il est exécuté par le moteur".into())),
         other => Err(ToolError::UnknownTool(other.to_owned())),
     }
 }
 
 fn intent_submit(state: &ProjectState, actor: &Actor, input: IntentSubmit, now: u64) -> Result<Outcome, ToolError> {
-    if !matches!(actor, Actor::Human | Actor::Manager) {
+    // Zyvro n'ouvre une intention que pour une étape de la feuille de route (réglage de l'humain).
+    let allowed = matches!(actor, Actor::Human | Actor::Manager) || (*actor == Actor::System && input.milestone.is_some());
+    if !allowed {
         return Err(ToolError::Forbidden("seuls l’humain et le manager donnent des intentions".into()));
     }
     let text = input.text.trim().to_owned();
     require(!text.is_empty(), "l’intention est vide")?;
+    let milestone = input.milestone.as_deref().map(|m| linkable(state, m)).transpose()?;
     let id = state.next_intent_id();
     let first = Message { from: actor.clone(), text: text.clone(), at: now };
     let intent = Intent {
@@ -807,6 +904,7 @@ fn intent_submit(state: &ProjectState, actor: &Actor, input: IntentSubmit, now: 
         finished_at: None,
         name: None,
         named_by: None,
+        milestone,
     };
     Ok(Outcome {
         events: vec![EventKind::IntentSubmitted { intent }],
@@ -819,7 +917,7 @@ fn intents_list(state: &ProjectState, input: IntentsList) -> Outcome {
         .intents
         .values()
         .filter(|i| input.status.is_none_or(|s| s == i.status))
-        .map(|i| json!({ "id": i.id, "title": i.title(), "text": i.text, "status": i.status, "tasks": i.tasks, "messages": i.messages.len() }))
+        .map(|i| json!({ "id": i.id, "title": i.title(), "text": i.text, "status": i.status, "tasks": i.tasks, "messages": i.messages.len(), "milestone": i.milestone }))
         .collect();
     Outcome::read(json!({ "intents": rows }))
 }
@@ -830,8 +928,20 @@ fn intent_update(state: &ProjectState, actor: &Actor, input: IntentUpdate) -> Re
     }
     let id: IntentId = parse_id(&input.intent)?;
     let intent = state.intents.get(&id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
-    require(input.status.is_some() || input.title.is_some(), "donne un statut (status), un titre (title), ou les deux")?;
+    require(
+        input.status.is_some() || input.title.is_some() || input.milestone.is_some(),
+        "donne un statut (status), un titre (title) ou une étape (milestone)",
+    )?;
     let mut events = Vec::new();
+    if let Some(raw) = &input.milestone {
+        if !matches!(actor, Actor::Human | Actor::Manager) {
+            return Err(ToolError::Forbidden("seuls l’humain et le manager rattachent une intention".into()));
+        }
+        let milestone = if raw.trim().is_empty() { None } else { Some(linkable(state, raw)?) };
+        if milestone != intent.milestone {
+            events.push(EventKind::IntentLinked { intent: id, milestone });
+        }
+    }
     let mut title = intent.title();
     if let Some(raw) = &input.title {
         if !matches!(actor, Actor::Human | Actor::Manager) {
@@ -852,10 +962,23 @@ fn intent_update(state: &ProjectState, actor: &Actor, input: IntentUpdate) -> Re
         events.push(EventKind::IntentStatusChanged { intent: id, status });
     }
     if events.is_empty() {
-        let what = if input.title.is_some() { "ce titre" } else { "ce statut" };
+        let what = if input.title.is_some() {
+            "ce titre"
+        } else if input.status.is_some() {
+            "ce statut"
+        } else {
+            "ce rattachement"
+        };
         return Err(ToolError::Invalid(format!("{id} a déjà {what}")));
     }
-    Ok(Outcome { events, output: json!({ "intent": id, "status": status, "title": title }) })
+    let milestone = events
+        .iter()
+        .find_map(|e| match e {
+            EventKind::IntentLinked { milestone, .. } => Some(*milestone),
+            _ => None,
+        })
+        .unwrap_or(intent.milestone);
+    Ok(Outcome { events, output: json!({ "intent": id, "status": status, "title": title, "milestone": milestone }) })
 }
 
 fn intent_message(state: &ProjectState, actor: &Actor, input: IntentMessageInput, now: u64) -> Result<Outcome, ToolError> {
@@ -901,6 +1024,9 @@ fn policy_set(state: &ProjectState, actor: &Actor, input: PolicySet) -> Result<O
     }
     if let Some(chain) = input.chain_plans {
         policy.chain_plans = chain;
+    }
+    if let Some(chain) = input.chain_roadmap {
+        policy.chain_roadmap = chain;
     }
     if let Some(manager) = input.manager {
         policy.manager = manager;
@@ -1493,6 +1619,7 @@ fn project_status(state: &ProjectState) -> Outcome {
         "tasks": by_stage,
         "decisions_open": state.waiting_count(),
         "knowledge": state.knowledge.len(),
+        "roadmap": state.roadmap.iter().filter(|m| m.is_open()).count(),
         "checks": state.checks,
         "policy": state.policy,
     }))
@@ -1521,6 +1648,193 @@ fn project_map_update(state: &ProjectState, actor: &Actor, input: ProjectMapUpda
     let version = state.project_map.as_ref().map_or(1, |m| m.version + 1);
     let map = ProjectMap { text, by: actor.clone(), at: now, note, version };
     Ok(Outcome { events: vec![EventKind::ProjectMapUpdated { map }], output: json!({ "version": version }) })
+}
+
+// ---------------------------------------------------------------- feuille de route
+
+/// Une étape à laquelle rattacher une intention : elle existe et n'est pas écartée.
+fn linkable(state: &ProjectState, raw: &str) -> Result<MilestoneId, ToolError> {
+    let id: MilestoneId = parse_id(raw)?;
+    let m = state.milestone(id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
+    require(m.status != MilestoneStatus::Dropped, format!("{id} est écartée de la feuille de route"))?;
+    Ok(id)
+}
+
+fn clean_line(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn check_len(text: &str, max: usize, what: &str) -> Result<(), ToolError> {
+    let n = text.chars().count();
+    require(n <= max, format!("{what} trop long ({n} caractères, {max} au plus)"))
+}
+
+/// Où placer une étape : juste après `after`, qui doit être dans le même horizon.
+fn anchor(state: &ProjectState, raw: &str, horizon: Horizon, id: Option<MilestoneId>) -> Result<Option<MilestoneId>, ToolError> {
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    let after: MilestoneId = parse_id(raw)?;
+    require(Some(after) != id, "une étape ne se place pas après elle-même")?;
+    let m = state.milestone(after).ok_or_else(|| ToolError::NotFound(after.to_string()))?;
+    require(m.horizon == horizon, format!("{after} est en « {} », pas en « {} »", m.horizon.label(), horizon.label()))?;
+    Ok(Some(after))
+}
+
+fn milestone_row(state: &ProjectState, m: &Milestone) -> Value {
+    let intents: Vec<Value> = m
+        .intents
+        .iter()
+        .map(|id| match state.intents.get(id) {
+            Some(i) => json!({ "id": id, "title": i.title(), "status": i.status }),
+            None => {
+                let title = state.chapters.get(id).map(|c| c.title.clone()).unwrap_or_default();
+                json!({ "id": id, "title": title, "status": "archived" })
+            }
+        })
+        .collect();
+    let mut row = json!({
+        "id": m.id, "title": m.title, "goal": m.goal, "horizon": m.horizon, "status": m.status, "by": m.by.label(),
+        "intents": intents,
+        "progress": m.progress.iter().map(|p| json!({ "intent": p.intent, "text": p.text })).collect::<Vec<_>>(),
+    });
+    if let Some(c) = &m.closed {
+        row["closed"] = json!({ "by": c.by.label(), "reason": c.reason });
+    }
+    row
+}
+
+fn roadmap_read(state: &ProjectState, input: RoadmapRead) -> Outcome {
+    let rows = |horizon: Horizon| -> Vec<Value> {
+        rm::in_horizon(&state.roadmap, horizon).filter(|m| m.status == MilestoneStatus::Active).map(|m| milestone_row(state, m)).collect()
+    };
+    let proposed: Vec<Value> = state.roadmap.iter().filter(|m| m.status == MilestoneStatus::Proposed).map(|m| milestone_row(state, m)).collect();
+    let mut out = json!({ "now": rows(Horizon::Now), "next": rows(Horizon::Next), "later": rows(Horizon::Later), "proposed": proposed });
+    if input.include_closed {
+        out["closed"] = state.roadmap.iter().filter(|m| !m.is_open()).map(|m| milestone_row(state, m)).collect();
+    }
+    if state.roadmap.is_empty() {
+        out["hint"] = json!("Pas encore de feuille de route : l’humain écrit ses étapes ; le manager peut en proposer (zyvro_roadmap_add).");
+    }
+    Outcome::read(out)
+}
+
+fn roadmap_add(state: &ProjectState, actor: &Actor, input: RoadmapAdd, now: u64) -> Result<Outcome, ToolError> {
+    let status = match actor {
+        Actor::Human => MilestoneStatus::Active,
+        Actor::Manager => MilestoneStatus::Proposed,
+        _ => return Err(ToolError::Forbidden("la feuille de route est celle de l’humain ; seul le manager peut lui proposer une étape".into())),
+    };
+    let title = clean_line(&input.title);
+    let goal = input.goal.trim().to_owned();
+    require(!title.is_empty(), "une étape a un titre")?;
+    check_len(&title, TITLE_MAX_CHARS, "titre")?;
+    check_len(&goal, GOAL_MAX_CHARS, "texte")?;
+    require(*actor == Actor::Human || !goal.is_empty(), "dis ce qui comptera comme atteint (goal)")?;
+    if let Some(same) = rm::duplicate_of(&state.roadmap, &title) {
+        return Err(ToolError::Invalid(format!("existe déjà : {} « {} » ({})", same.id, same.title, same.status.label())));
+    }
+    let after = input.after.as_deref().map(|a| anchor(state, a, input.horizon, None)).transpose()?.flatten();
+    let id = state.next_milestone_id();
+    let milestone = Milestone {
+        id,
+        title,
+        goal,
+        horizon: input.horizon,
+        status,
+        by: actor.clone(),
+        at: now,
+        intents: Vec::new(),
+        progress: Vec::new(),
+        closed: None,
+        revisions: 0,
+    };
+    let mut events = vec![EventKind::MilestoneAdded { milestone }];
+    if let Some(after) = after {
+        events.push(EventKind::MilestoneMoved { id, horizon: input.horizon, after: Some(after) });
+    }
+    Ok(Outcome { events, output: json!({ "milestone": id, "status": status }) })
+}
+
+fn roadmap_update(state: &ProjectState, actor: &Actor, input: RoadmapUpdate) -> Result<Outcome, ToolError> {
+    if !matches!(actor, Actor::Human | Actor::Manager) {
+        return Err(ToolError::Forbidden("la feuille de route est tenue par l’humain et le manager".into()));
+    }
+    let id: MilestoneId = parse_id(&input.milestone)?;
+    let m = state.milestone(id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
+    let human = *actor == Actor::Human;
+    // Le manager ne réécrit, ne déplace ou ne retire que ses propositions encore en attente.
+    let own_proposal = *actor == Actor::Manager && m.by == Actor::Manager && m.status == MilestoneStatus::Proposed;
+    let mut events = Vec::new();
+
+    let title = input.title.as_deref().map(clean_line).filter(|t| *t != m.title);
+    let goal = input.goal.as_deref().map(|g| g.trim().to_owned()).filter(|g| *g != m.goal);
+    if title.is_some() || goal.is_some() {
+        if !(human || own_proposal) {
+            return Err(ToolError::Forbidden(format!("{id} est dans la feuille de route de l’humain : lui seul la réécrit ; note plutôt l’avancement (progress)")));
+        }
+        require(title.as_ref().is_none_or(|t| !t.is_empty()), "une étape a un titre")?;
+        if let Some(t) = &title {
+            check_len(t, TITLE_MAX_CHARS, "titre")?;
+        }
+        if let Some(g) = &goal {
+            check_len(g, GOAL_MAX_CHARS, "texte")?;
+        }
+        let note = input.note.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or("réécrite").to_owned();
+        events.push(EventKind::MilestoneRevised { id, title, goal, note });
+    }
+
+    if input.horizon.is_some() || input.after.is_some() {
+        if !(human || own_proposal) {
+            return Err(ToolError::Forbidden(format!("seul l’humain range {id} dans sa feuille de route")));
+        }
+        let horizon = input.horizon.unwrap_or(m.horizon);
+        let after = match input.after.as_deref() {
+            Some(raw) => anchor(state, raw, horizon, Some(id))?,
+            // Vers un autre horizon sans place donnée : à la fin.
+            None if horizon != m.horizon => rm::in_horizon(&state.roadmap, horizon).last().map(|last| last.id),
+            None => None,
+        };
+        let moved = horizon != m.horizon || input.after.is_some();
+        if moved {
+            events.push(EventKind::MilestoneMoved { id, horizon, after });
+        }
+    }
+
+    if let Some(text) = input.progress.as_deref().map(clean_line).filter(|t| !t.is_empty()) {
+        require(m.status != MilestoneStatus::Dropped, format!("{id} est écartée"))?;
+        check_len(&text, PROGRESS_MAX_CHARS, "avancement")?;
+        let intent: Option<IntentId> = input.intent.as_deref().map(parse_id).transpose()?;
+        if let Some(i) = intent {
+            require(state.intents.contains_key(&i) || state.chapters.contains_key(&i), format!("{i} n’existe pas"))?;
+        }
+        events.push(EventKind::MilestoneProgress { id, intent, text });
+    }
+
+    if let Some(status) = input.status.filter(|s| *s != m.status) {
+        let reason = input.reason.as_deref().map(clean_line).filter(|r| !r.is_empty());
+        let allowed = match (m.status, status) {
+            // Garder une proposition, écarter, rouvrir : l'humain.
+            (_, MilestoneStatus::Active) | (_, MilestoneStatus::Proposed) => human && status == MilestoneStatus::Active,
+            (_, MilestoneStatus::Dropped) => human || own_proposal,
+            (MilestoneStatus::Active, MilestoneStatus::Reached) => true,
+            (_, MilestoneStatus::Reached) => human,
+        };
+        if !allowed {
+            return Err(ToolError::Forbidden(format!(
+                "{id} : passer de « {} » à « {} » revient à l’humain ; si c’est le cas, dis-le-lui",
+                m.status.label(),
+                status.label()
+            )));
+        }
+        if status == MilestoneStatus::Reached && !human {
+            require(reason.is_some(), "dis en une phrase pourquoi elle est atteinte (reason)")?;
+        }
+        events.push(EventKind::MilestoneStatusChanged { id, status, reason });
+    }
+
+    require(!events.is_empty(), "rien ne change")?;
+    Ok(Outcome { events, output: json!({ "milestone": id }) })
 }
 
 fn checks_set(actor: &Actor, input: Checks) -> Result<Outcome, ToolError> {
@@ -1772,6 +2086,7 @@ mod tests {
             finished_at: None,
             name: None,
             named_by: None,
+            milestone: None,
         };
         s.apply(&legacy(1, EventKind::IntentSubmitted { intent }));
         assert!(s.intents[&IntentId(1)].awaits_manager(), "une intention ouverte attend toujours le manager");
@@ -2278,5 +2593,135 @@ mod tests {
         let s = ProjectState::default();
         assert!(matches!(execute(&s, &Actor::Human, "nope", Value::Null, 0), Err(ToolError::UnknownTool(_))));
         assert!(matches!(execute(&s, &Actor::Human, INTENT_SUBMIT, json!({ "txt": 1 }), 0), Err(ToolError::BadArguments(_))));
+    }
+
+    fn order(s: &ProjectState) -> Vec<String> {
+        s.roadmap.iter().map(|m| format!("{}:{}", m.id, m.horizon.label())).collect()
+    }
+
+    #[test]
+    fn the_roadmap_belongs_to_the_human_and_the_manager_proposes() {
+        let mut s = ProjectState::default();
+        let add = |title: &str, horizon: &str| json!({ "title": title, "goal": "Atteinte quand les tests passent", "horizon": horizon });
+        run(&mut s, Actor::Human, ROADMAP_ADD, add("VFS de production", "now")).unwrap();
+        run(&mut s, Actor::Human, ROADMAP_ADD, add("Sauvegardes cloud", "next")).unwrap();
+        run(&mut s, Actor::Human, ROADMAP_ADD, json!({ "title": "Paquet Windows", "horizon": "now" })).unwrap();
+        assert_eq!(order(&s), vec!["R-1:Maintenant", "R-3:Maintenant", "R-2:Ensuite"]);
+        assert_eq!(s.roadmap[0].status, MilestoneStatus::Active);
+
+        // Les sessions et Zyvro n'y écrivent pas ; un doublon est refusé.
+        let session = Actor::Agent("t-1".into());
+        assert!(matches!(run(&mut s, session.clone(), ROADMAP_ADD, add("Portage Linux", "later")), Err(ToolError::Forbidden(_))));
+        assert!(matches!(run(&mut s, Actor::System, ROADMAP_ADD, add("Portage Linux", "later")), Err(ToolError::Forbidden(_))));
+        assert!(matches!(run(&mut s, Actor::Human, ROADMAP_ADD, add("VFS production", "later")), Err(ToolError::Invalid(_))));
+
+        // Le manager propose, avec ce qui comptera comme atteint.
+        assert!(run(&mut s, Actor::Manager, ROADMAP_ADD, json!({ "title": "Portage Linux", "horizon": "later" })).is_err());
+        run(&mut s, Actor::Manager, ROADMAP_ADD, add("Portage Linux", "later")).unwrap();
+        assert_eq!(s.roadmap[3].status, MilestoneStatus::Proposed);
+        // Il réécrit sa proposition, pas les étapes de l'humain.
+        run(&mut s, Actor::Manager, ROADMAP_UPDATE, json!({ "milestone": "R-4", "title": "Portage Linux et macOS" })).unwrap();
+        let rewrite = json!({ "milestone": "R-1", "title": "Autre chose" });
+        assert!(matches!(run(&mut s, Actor::Manager, ROADMAP_UPDATE, rewrite), Err(ToolError::Forbidden(_))));
+        let mv = json!({ "milestone": "R-1", "horizon": "later" });
+        assert!(matches!(run(&mut s, Actor::Manager, ROADMAP_UPDATE, mv), Err(ToolError::Forbidden(_))));
+        // Il ne garde pas sa propre proposition : l'humain la garde.
+        let keep = json!({ "milestone": "R-4", "status": "active" });
+        assert!(matches!(run(&mut s, Actor::Manager, ROADMAP_UPDATE, keep.clone()), Err(ToolError::Forbidden(_))));
+        run(&mut s, Actor::Human, ROADMAP_UPDATE, keep).unwrap();
+        assert_eq!(s.milestone(MilestoneId(4)).unwrap().status, MilestoneStatus::Active);
+
+        // Il note l'avancement et dit quand une étape est atteinte, avec la raison.
+        run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "Monte les archives", "milestone": "R-1" })).unwrap();
+        run(&mut s, Actor::Manager, ROADMAP_UPDATE, json!({ "milestone": "R-1", "progress": "Archives montées", "intent": "I-1" })).unwrap();
+        let reached = json!({ "milestone": "R-1", "status": "reached" });
+        assert!(matches!(run(&mut s, Actor::Manager, ROADMAP_UPDATE, reached), Err(ToolError::Invalid(_))));
+        run(&mut s, Actor::Manager, ROADMAP_UPDATE, json!({ "milestone": "R-1", "status": "reached", "reason": "Tous les montages testés" })).unwrap();
+        let r1 = s.milestone(MilestoneId(1)).unwrap();
+        assert_eq!((r1.status, r1.progress.len(), r1.intents.clone()), (MilestoneStatus::Reached, 1, vec![IntentId(1)]));
+        assert_eq!(r1.closed.as_ref().map(|c| c.reason.as_str()), Some("Tous les montages testés"));
+        // Rouvrir revient à l'humain.
+        let reopen = json!({ "milestone": "R-1", "status": "active" });
+        assert!(run(&mut s, Actor::Manager, ROADMAP_UPDATE, reopen.clone()).is_err());
+        run(&mut s, Actor::Human, ROADMAP_UPDATE, reopen).unwrap();
+        assert!(s.milestone(MilestoneId(1)).unwrap().closed.is_none());
+
+        let read = run(&mut s, session, ROADMAP, json!({})).unwrap();
+        assert_eq!(read["now"][0]["intents"][0]["id"], "I-1");
+        assert_eq!(read["later"][0]["title"], "Portage Linux et macOS");
+    }
+
+    #[test]
+    fn roadmap_items_move_between_horizons() {
+        let mut s = ProjectState::default();
+        for (title, h) in [("Un", "now"), ("Deux", "now"), ("Trois", "next")] {
+            run(&mut s, Actor::Human, ROADMAP_ADD, json!({ "title": format!("Étape {title}"), "horizon": h })).unwrap();
+        }
+        // En tête de son horizon.
+        run(&mut s, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-2", "after": "" })).unwrap();
+        assert_eq!(order(&s), vec!["R-2:Maintenant", "R-1:Maintenant", "R-3:Ensuite"]);
+        // Vers un autre horizon, à la fin.
+        run(&mut s, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-2", "horizon": "next" })).unwrap();
+        assert_eq!(order(&s), vec!["R-1:Maintenant", "R-3:Ensuite", "R-2:Ensuite"]);
+        // Après une étape d'un autre horizon : refusé.
+        let wrong = json!({ "milestone": "R-2", "after": "R-1" });
+        assert!(matches!(run(&mut s, Actor::Human, ROADMAP_UPDATE, wrong), Err(ToolError::Invalid(_))));
+        // À sa création, juste après une autre.
+        run(&mut s, Actor::Human, ROADMAP_ADD, json!({ "title": "Étape Quatre", "horizon": "next", "after": "R-3" })).unwrap();
+        assert_eq!(order(&s), vec!["R-1:Maintenant", "R-3:Ensuite", "R-4:Ensuite", "R-2:Ensuite"]);
+    }
+
+    #[test]
+    fn intents_link_to_one_milestone_at_a_time() {
+        let mut s = ProjectState::default();
+        run(&mut s, Actor::Human, ROADMAP_ADD, json!({ "title": "VFS de production", "horizon": "now" })).unwrap();
+        run(&mut s, Actor::Human, ROADMAP_ADD, json!({ "title": "Sauvegardes cloud", "horizon": "next" })).unwrap();
+        run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "Monte les archives" })).unwrap();
+        // Zyvro n'ouvre une intention que pour une étape.
+        assert!(run(&mut s, Actor::System, INTENT_SUBMIT, json!({ "text": "Seul" })).is_err());
+        run(&mut s, Actor::Manager, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-1" })).unwrap();
+        assert_eq!(s.intents[&IntentId(1)].milestone, Some(MilestoneId(1)));
+        run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-2" })).unwrap();
+        assert!(s.milestone(MilestoneId(1)).unwrap().intents.is_empty());
+        assert_eq!(s.milestone(MilestoneId(2)).unwrap().intents, vec![IntentId(1)]);
+        assert!(run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-2" })).is_err(), "déjà rattachée");
+        run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "" })).unwrap();
+        assert_eq!(s.intents[&IntentId(1)].milestone, None);
+        assert!(s.milestone(MilestoneId(2)).unwrap().intents.is_empty());
+        // Pas vers une étape écartée ; les sessions ne rattachent rien.
+        run(&mut s, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-2", "status": "dropped", "reason": "Abandonné" })).unwrap();
+        assert!(run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-2" })).is_err());
+        let session = Actor::Agent("t-1".into());
+        assert!(matches!(run(&mut s, session, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-1" })), Err(ToolError::Forbidden(_))));
+        run(&mut s, Actor::System, INTENT_SUBMIT, json!({ "text": "Étape R-1", "milestone": "R-1" })).unwrap();
+        assert_eq!(s.milestone(MilestoneId(1)).unwrap().intents, vec![IntentId(2)]);
+    }
+
+    #[test]
+    fn the_roadmap_survives_the_journal() {
+        let mut s = ProjectState::default();
+        let mut events = Vec::new();
+        let mut step = |s: &mut ProjectState, actor: Actor, tool: &str, input: Value| {
+            let at = 10 + s.seq;
+            for kind in execute(s, &actor, tool, input, at).unwrap().events {
+                let event = Event { seq: s.seq + 1, at, actor: actor.clone(), tool: Some(tool.into()), kind };
+                let back: Event = serde_json::from_str(&serde_json::to_string(&event).unwrap()).unwrap();
+                assert_eq!(back, event);
+                s.apply(&back);
+                events.push(back);
+            }
+        };
+        step(&mut s, Actor::Human, ROADMAP_ADD, json!({ "title": "VFS de production", "goal": "Tout monte", "horizon": "now" }));
+        step(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "Monte les archives", "milestone": "R-1" }));
+        step(&mut s, Actor::Manager, ROADMAP_UPDATE, json!({ "milestone": "R-1", "progress": "Archives", "intent": "I-1", "status": "reached", "reason": "Fait" }));
+        let mut replayed = ProjectState::default();
+        for e in &events {
+            replayed.apply(e);
+        }
+        assert_eq!(replayed.roadmap, s.roadmap);
+        assert_eq!(replayed.next_milestone_id(), MilestoneId(2));
+        // Un journal d'avant la feuille de route se relit.
+        let old: Intent = serde_json::from_str(r#"{"id":"I-1","text":"x","author":"human","status":"open","created_at":1}"#).unwrap();
+        assert_eq!(old.milestone, None);
     }
 }

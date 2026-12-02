@@ -21,6 +21,7 @@ pub mod model;
 pub mod models;
 pub mod policy;
 pub mod review;
+pub mod roadmap;
 pub mod state;
 pub mod text;
 pub mod tools;

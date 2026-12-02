@@ -1,5 +1,5 @@
 //! Identifiants lisibles : `I-3` (intention), `T-142` (tâche), `D-12`
-//! (décision), `K-7` (savoir). Sérialisés tels quels dans le journal.
+//! (décision), `K-7` (savoir), `R-2` (étape de la feuille de route). Sérialisés tels quels dans le journal.
 
 use std::fmt;
 use std::str::FromStr;
@@ -71,6 +71,10 @@ readable_id!(
 readable_id!(
     /// Une entrée du savoir du projet.
     KnowledgeId, "K"
+);
+readable_id!(
+    /// Une étape de la feuille de route du projet.
+    MilestoneId, "R"
 );
 
 #[cfg(test)]

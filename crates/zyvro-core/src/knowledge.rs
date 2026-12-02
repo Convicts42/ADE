@@ -171,7 +171,7 @@ pub fn terms(text: &str) -> Vec<String> {
 
 /// Deux termes désignent la même chose : égaux, ou l'un prolonge l'autre
 /// (« config » et « configuration »), à partir de quatre lettres.
-fn same_term(a: &str, b: &str) -> bool {
+pub(crate) fn same_term(a: &str, b: &str) -> bool {
     a == b || (a.len() >= 4 && b.starts_with(a)) || (b.len() >= 4 && a.starts_with(b))
 }
 

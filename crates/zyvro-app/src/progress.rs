@@ -1247,6 +1247,7 @@ mod tests {
             finished_at: None,
             name: None,
             named_by: None,
+            milestone: None,
         };
         s.intents.insert(intent.id, intent);
         s.tasks.insert(TaskId(3), task(3, Stage::Merged));

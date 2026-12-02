@@ -7,10 +7,11 @@ use crate::actor::Actor;
 use crate::checks::{CheckRun, Checks, MainCheck};
 use crate::cost::{Run, UsageLimit, format_tokens};
 use crate::decision::{Decision, Resolution};
-use crate::ids::{DecisionId, IntentId, KnowledgeId, TaskId};
+use crate::ids::{DecisionId, IntentId, KnowledgeId, MilestoneId, TaskId};
 use crate::knowledge::{Knowledge, ProjectMap, Retirement};
 use crate::review::AgentReview;
 use crate::policy::Policy;
+use crate::roadmap::{Horizon, Milestone, MilestoneStatus};
 use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Message, Stage, Task};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,6 +84,44 @@ pub enum EventKind {
     MainChecked { check: MainCheck },
     /// La carte du projet, réécrite en entier.
     ProjectMapUpdated { map: ProjectMap },
+    /// Une étape ajoutée à la feuille de route (proposée, si c'est le manager).
+    MilestoneAdded { milestone: Milestone },
+    /// Une étape réécrite ; les champs absents ne changent pas.
+    MilestoneRevised {
+        id: MilestoneId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        goal: Option<String>,
+        note: String,
+    },
+    /// Une étape déplacée dans `horizon`, juste après `after` (en tête sans lui).
+    MilestoneMoved {
+        id: MilestoneId,
+        horizon: Horizon,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<MilestoneId>,
+    },
+    /// Ce qu'une intention a fait avancer.
+    MilestoneProgress {
+        id: MilestoneId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        intent: Option<IntentId>,
+        text: String,
+    },
+    /// Gardée, atteinte, écartée ou rouverte.
+    MilestoneStatusChanged {
+        id: MilestoneId,
+        status: MilestoneStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// Une intention rattachée à une étape, ou détachée (`None`).
+    IntentLinked {
+        intent: IntentId,
+        #[serde(default)]
+        milestone: Option<MilestoneId>,
+    },
 }
 
 /// Ce qui change sur une tâche ; les champs absents ne changent pas.
@@ -220,6 +259,21 @@ impl EventKind {
             EventKind::ReviewSubmitted { task, review } => {
                 format!("Relecture de {task} par {} : {}", review.by, review.verdict.label().to_lowercase())
             }
+            EventKind::MilestoneAdded { milestone } => {
+                let verb = if milestone.status == MilestoneStatus::Proposed { "proposée" } else { "ajoutée" };
+                format!("Feuille de route : {} « {} » {verb} ({})", milestone.id, milestone.title, milestone.horizon.label())
+            }
+            EventKind::MilestoneRevised { id, note, .. } => format!("Feuille de route : {id} réécrite : {note}"),
+            EventKind::MilestoneMoved { id, horizon, .. } => format!("Feuille de route : {id} passe en « {} »", horizon.label()),
+            EventKind::MilestoneProgress { id, text, .. } => format!("Feuille de route : {id} avance : {text}"),
+            EventKind::MilestoneStatusChanged { id, status, reason } => match reason {
+                Some(why) => format!("Feuille de route : {id} {} : {why}", status.label()),
+                None => format!("Feuille de route : {id} {}", status.label()),
+            },
+            EventKind::IntentLinked { intent, milestone } => match milestone {
+                Some(m) => format!("{intent} rattachée à {m}"),
+                None => format!("{intent} détachée de la feuille de route"),
+            },
         }
     }
 }

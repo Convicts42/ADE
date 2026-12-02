@@ -95,7 +95,7 @@ impl EventLog {
             let ours = match &event.kind {
                 EventKind::IntentSubmitted { intent } => intent.id == id,
                 EventKind::IntentStatusChanged { intent, .. } | EventKind::IntentMessage { intent, .. } | EventKind::IntentRead { intent, .. }
-                | EventKind::IntentRenamed { intent, .. } => *intent == id,
+                | EventKind::IntentRenamed { intent, .. } | EventKind::IntentLinked { intent, .. } => *intent == id,
                 EventKind::PlanCommitted { intent, tasks: planned, .. } => {
                     let ours = *intent == id;
                     if ours {
