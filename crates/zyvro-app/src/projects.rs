@@ -1,7 +1,8 @@
 //! Plusieurs projets ouverts à la fois. Chacun garde son moteur, son serveur
 //! MCP et ses agents, qui continuent de travailler quand il n'est pas à
 //! l'écran ; un onglet de la barre de titre par projet. La liste des projets
-//! ouverts est retenue d'un lancement à l'autre (`%APPDATA%\Zyvro\projects.json`).
+//! ouverts est retenue d'un lancement à l'autre (`projects.json`, dans
+//! [`crate::platform::app_dir`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -97,10 +98,9 @@ pub(crate) struct Widths {
 }
 
 fn file() -> Option<PathBuf> {
-    let base = std::env::var_os("APPDATA").or_else(|| std::env::var_os("XDG_CONFIG_HOME")).map(PathBuf::from)?;
     // Les versions de développement ne touchent pas à la liste de la version installée.
     let name = if cfg!(debug_assertions) { "projects-dev.json" } else { "projects.json" };
-    Some(base.join("Zyvro").join(name))
+    Some(crate::platform::app_dir()?.join(name))
 }
 
 pub(crate) fn remembered() -> Remembered {

@@ -19,6 +19,7 @@ pub async fn read(codex: &str, timeout: Duration) -> Result<Value, String> {
     cmd.arg("app-server").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
+    crate::job::prepare(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("Codex n’a pas pu démarrer ({e})"))?;
     crate::job::adopt(&child);
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
@@ -48,6 +49,6 @@ pub async fn read(codex: &str, timeout: Duration) -> Result<Value, String> {
     })
     .await
     .unwrap_or_else(|_| Err("Codex n’a pas répondu à temps".to_owned()));
-    let _ = child.kill().await;
+    crate::job::kill(&mut child).await;
     answer
 }

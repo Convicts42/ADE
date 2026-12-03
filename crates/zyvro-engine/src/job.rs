@@ -5,6 +5,11 @@
 //! propres enfants) quand la dernière poignée se ferme, c'est-à-dire quand
 //! Zyvro s'arrête, même brutalement. Aucune session ne reste orpheline à
 //! consommer de la mémoire.
+//!
+//! Sous macOS et Linux, chaque agent démarre dans son propre groupe de
+//! processus ([`prepare`]) : l'arrêter arrête aussi ce qu'il a lancé (cargo,
+//! les tests, un serveur), et Zyvro arrête tous les groupes encore vivants en
+//! quittant ([`stop_all`]).
 
 #[cfg(windows)]
 mod imp {
@@ -52,6 +57,50 @@ mod imp {
     }
 }
 
+#[cfg(unix)]
+mod imp {
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
+
+    /// Les groupes des agents vivants (leur numéro est celui de leur chef).
+    static GROUPS: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
+
+    fn groups() -> std::sync::MutexGuard<'static, BTreeSet<i32>> {
+        GROUPS.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn adopt(pid: u32) {
+        groups().insert(pid as i32);
+    }
+
+    pub fn forget(pid: u32) {
+        groups().remove(&(pid as i32));
+    }
+
+    pub fn kill(pid: u32, signal: i32) {
+        // SAFETY : `killpg` n'agit que sur le groupe nommé ; un groupe disparu rend ESRCH.
+        unsafe {
+            libc::killpg(pid as i32, signal);
+        }
+    }
+
+    pub fn stop_all() {
+        let all: Vec<i32> = std::mem::take(&mut *groups()).into_iter().collect();
+        for group in all {
+            kill(group as u32, libc::SIGTERM);
+        }
+    }
+}
+
+/// Avant le lancement d'un agent ou d'une vérification : sous macOS et Linux,
+/// son propre groupe de processus, pour l'arrêter avec tout ce qu'il lance.
+pub fn prepare(cmd: &mut tokio::process::Command) {
+    #[cfg(unix)]
+    cmd.process_group(0);
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
+
 /// Rattache au job de Zyvro un processus lancé hors de tokio (un shell
 /// intégré), par sa poignée Windows.
 #[cfg(windows)]
@@ -59,12 +108,44 @@ pub fn adopt_handle(process: std::os::windows::io::RawHandle) {
     imp::adopt(process);
 }
 
-/// Rattache le processus `child` au job de Zyvro.
+/// Rattache le processus `child` au job de Zyvro (Windows), ou retient son
+/// groupe pour l'arrêter en quittant (macOS, Linux).
 pub fn adopt(child: &tokio::process::Child) {
     #[cfg(windows)]
     if let Some(handle) = child.raw_handle() {
         imp::adopt(handle);
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        imp::adopt(pid);
+    }
+    #[cfg(not(any(windows, unix)))]
     let _ = child;
+}
+
+/// Arrête `child` et tout ce qu'il a lancé.
+pub async fn kill(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        imp::kill(pid, libc::SIGKILL);
+        imp::forget(pid);
+    }
+    let _ = child.kill().await;
+}
+
+/// Le processus `pid` (lu avant sa fin) est terminé : son groupe n'est plus à arrêter.
+pub fn forget(pid: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(pid) = pid {
+        imp::forget(pid);
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
+/// Zyvro quitte : sous macOS et Linux, les agents encore en vie s'arrêtent
+/// avec lui (sous Windows, le job s'en charge).
+pub fn stop_all() {
+    #[cfg(unix)]
+    imp::stop_all();
 }

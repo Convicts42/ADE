@@ -405,7 +405,7 @@ fn editor_card(editor: &Editor, focused: Option<Field>, cx: &Context<Workspace>)
                 .flex_wrap()
                 .items_center()
                 .gap(u(sp::S4))
-                .child(div().flex_1().min_w(u(FIELD_MIN_W)).child(ui::meta("Entrée enregistre (Ctrl Entrée dans le détail) ; Échap annule.")))
+                .child(div().flex_1().min_w(u(FIELD_MIN_W)).child(ui::meta(crate::platform::keys_in_text("Entrée enregistre (Ctrl Entrée dans le détail) ; Échap annule."))))
                 .child(ui::button("kn-cancel", "Annuler", ButtonKind::Ghost, Some("Échap"), false).on_click(cx.listener(|this, _, w, cx| this.close_knowledge_form(w, cx))))
                 .child(ui::button("kn-save", "Enregistrer", ButtonKind::Primary, None, false).on_click(cx.listener(|this, _, w, cx| this.save_knowledge(w, cx)))),
         )

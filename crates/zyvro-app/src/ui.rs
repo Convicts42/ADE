@@ -228,7 +228,7 @@ pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) 
 /// Infobulle avec raccourci (« Nouvelle intention  Ctrl N »).
 pub fn tooltip_keys(text: impl Into<SharedString>, keys: &[&str]) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text = text.into();
-    let keys: Vec<SharedString> = keys.iter().map(|k| SharedString::from(k.to_string())).collect();
+    let keys: Vec<SharedString> = keys.iter().map(|k| SharedString::from(crate::platform::key_label(k).to_owned())).collect();
     move |_, cx| cx.new(|_| TooltipView { text: text.clone(), keys: keys.clone() }).into()
 }
 
@@ -833,7 +833,7 @@ pub fn kbd(label_text: impl Into<SharedString>) -> Div {
         .text_size(u(text::XXS))
         .font_weight(FontWeight::MEDIUM)
         .line_height(relative(1.))
-        .child(label_text.into())
+        .child(SharedString::from(crate::platform::key_label(&label_text.into()).to_owned()))
 }
 
 /// Plusieurs touches côte à côte (« Ctrl K », « G P »).
@@ -868,7 +868,13 @@ pub fn kbd_in_button(label_text: &str, on_solid: bool) -> Div {
         .text_size(u(10.))
         .font_weight(FontWeight::MEDIUM)
         .line_height(relative(1.))
-        .child(label_text.to_string())
+        .child(keys_line(label_text))
+}
+
+/// « Ctrl N » tel qu'on l'écrit sur ce système : « ⌘N » sur Mac.
+pub fn keys_line(text: &str) -> String {
+    let keys: Vec<&str> = text.split(' ').map(crate::platform::key_label).collect();
+    keys.join(if cfg!(target_os = "macos") { "" } else { " " })
 }
 
 /// Point d'état : la forme dit l'état autant que la couleur.

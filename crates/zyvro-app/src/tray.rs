@@ -11,6 +11,7 @@
 //! l'icône. Les clics deviennent des [`TrayEvent`], relevés par l'app.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum TrayEvent {
     /// Un clic sur l'icône, ou « Ouvrir Zyvro » dans son menu.
     Open,
@@ -32,7 +33,10 @@ mod fallback {
     pub fn try_event() -> Option<TrayEvent> {
         None
     }
-    pub fn notify(_title: &str, _text: &str) {}
+    /// Sans icône de zone de notification : le Centre de notifications (macOS).
+    pub fn notify(title: &str, text: &str) {
+        crate::platform::notify(title, text);
+    }
     pub fn set_status(_tooltip: &str, _waiting: bool) {}
     pub fn hide_main() {}
     pub fn show_main() {}

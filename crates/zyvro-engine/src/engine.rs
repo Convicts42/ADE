@@ -61,7 +61,15 @@ pub fn local_offset_minutes() -> i32 {
         };
         -bias
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        // SAFETY : `localtime_r` écrit toute la structure, qu'on lui donne à zéro.
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        let now = (now_ms() / 1000) as libc::time_t;
+        let ok = unsafe { !libc::localtime_r(&now, &mut tm).is_null() };
+        if ok { (tm.tm_gmtoff / 60) as i32 } else { 0 }
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         0
     }

@@ -123,20 +123,24 @@ async fn run_one(workdir: &Path, command: &str, log: &Path, timeout: Duration) -
         .env("FORCE_COLOR", "0")
         .env("CARGO_TERM_COLOR", "never")
         .kill_on_drop(true);
+    crate::job::prepare(&mut cmd);
     let status = match cmd.spawn() {
         Err(e) => (CheckStatus::Failed, Some(format!("la commande n’a pas pu démarrer : {e}"))),
         Ok(mut child) => {
             crate::job::adopt(&child);
-            match tokio::time::timeout(timeout, child.wait()).await {
+            let pid = child.id();
+            let status = match tokio::time::timeout(timeout, child.wait()).await {
                 Ok(Ok(s)) if s.success() => (CheckStatus::Passed, None),
                 Ok(Ok(s)) => (CheckStatus::Failed, s.code().map(|c| format!("code de sortie {c}"))),
                 Ok(Err(e)) => (CheckStatus::Failed, Some(e.to_string())),
                 Err(_) => {
                     kill_tree(&child);
-                    let _ = child.kill().await;
+                    crate::job::kill(&mut child).await;
                     (CheckStatus::TimedOut, Some(format!("arrêtée après {} min", timeout.as_secs() / 60)))
                 }
-            }
+            };
+            crate::job::forget(pid);
+            status
         }
     };
     drop(file);

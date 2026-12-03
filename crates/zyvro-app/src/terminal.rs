@@ -294,15 +294,27 @@ impl Shells {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
         let m = ks.modifiers;
-        // Toutes les touches sont au shell : le reste de la fenêtre n'en voit aucune.
-        cx.stop_propagation();
         let key = ks.key.as_str();
-        // Copier, coller : comme dans Windows Terminal.
-        if m.control && !m.alt && (key == "c" && m.shift || key == "c" && self.has_selection()) {
+        // Sur Mac, ⌘ n'est jamais pour le shell : ⌘C et ⌘V copient et collent
+        // (comme dans Terminal), les autres sont les raccourcis de Zyvro.
+        if cfg!(target_os = "macos") && m.platform {
+            match key {
+                "c" => self.copy(cx),
+                "v" => self.paste(cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
+        // Toutes les autres touches sont au shell : le reste de la fenêtre n'en voit aucune.
+        cx.stop_propagation();
+        // Copier, coller : comme dans Windows Terminal (sur Mac, Ctrl+C et Ctrl+V restent au shell).
+        let windows_keys = !cfg!(target_os = "macos");
+        if windows_keys && m.control && !m.alt && (key == "c" && m.shift || key == "c" && self.has_selection()) {
             self.copy(cx);
             return;
         }
-        if m.control && !m.alt && key == "v" || m.shift && key == "insert" {
+        if windows_keys && (m.control && !m.alt && key == "v" || m.shift && key == "insert") {
             self.paste(cx);
             return;
         }
@@ -874,7 +886,8 @@ fn shell_program() -> (String, Vec<String>) {
     }
     #[cfg(not(windows))]
     {
-        (std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned()), Vec::new())
+        // Un shell de connexion, comme Terminal sur Mac : .zprofile et .zshrc sont lus.
+        (std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_owned()), vec!["-l".to_owned()])
     }
 }
 
@@ -974,6 +987,10 @@ pub(crate) fn key_bytes(ks: &gpui_kit::Keystroke, mode: TermMode) -> Option<Vec<
         key => {
             // AltGr (Ctrl+Alt sous Windows) compose un caractère : il arrive par la saisie.
             if m.control && m.alt && ks.key_char.is_some() {
+                return None;
+            }
+            // Sur Mac, Option compose ({, [, |, ~ sur un clavier français) : par la saisie aussi.
+            if cfg!(target_os = "macos") && m.alt && !m.control && ks.key_char.is_some() {
                 return None;
             }
             let mut chars = key.chars();

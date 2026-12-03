@@ -108,7 +108,7 @@ impl Workspace {
                 let open = self.shells_open;
                 let count = self.shells.read(cx).count();
                 item("sb-shells")
-                    .tooltip(ui::tooltip_keys(if open { "Cacher les shells" } else { "Les shells du projet, en bas de la fenêtre" }, &["Ctrl", "`"]))
+                    .tooltip(ui::tooltip_keys(if open { "Cacher les shells" } else { "Les shells du projet, en bas de la fenêtre" }, &["Contrôle", "`"]))
                     .on_click(cx.listener(|this, _, w, cx| this.run(Action::ToggleShells, w, cx)))
                     .child(ui::icon_hover(IconName::Terminal, 13., if open { Tone::Accent.text() } else { theme::text_tertiary() }, theme::text_primary()))
                     .child(if count > 0 { format!("Shells · {count}") } else { "Shells".to_owned() })

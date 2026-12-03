@@ -157,15 +157,29 @@ impl Workspace {
             (false, n) => (IconName::Bell, format!("{n} décisions t’attendent")),
         };
 
+        let mac = cfg!(target_os = "macos");
         div()
             .id("title-bar")
             .window_control_area(WindowControlArea::Drag)
+            // macOS ne lit pas les zones de Windows : la barre déplace la
+            // fenêtre elle-même, et un double-clic l'agrandit, comme ailleurs sur Mac.
+            .when(mac, |bar| {
+                bar.on_mouse_down(gpui_kit::MouseButton::Left, |event, window, _| {
+                    if event.click_count >= 2 {
+                        window.titlebar_double_click();
+                    } else {
+                        window.start_window_move();
+                    }
+                })
+            })
             .flex()
             .flex_none()
             .items_center()
             .gap(u(sp::S7))
             .h(u(TITLE_BAR_H))
             .px(u(sp::S4))
+            // Les trois boutons de macOS, à gauche, avant la tuile Z.
+            .when(mac, |bar| bar.pl(gpui_kit::px(MAC_TRAFFIC_LIGHTS_W)))
             .bg(theme::bg_chrome())
             .border_b_1()
             .border_color(theme::border_subtle())
@@ -307,17 +321,24 @@ impl Workspace {
                             .tooltip(ui::tooltip(format!("Connecté en tant que {}", self.snapshot.me.name)))
                             .child(ui::avatar(&self.snapshot.me.initials, 24.).text_color(theme::identity_human_fg())),
                     )
-                    .child(window_button("win-min", WindowControlArea::Min, WindowGlyph::Minimize, "Réduire"))
-                    .child(window_button(
-                        "win-max",
-                        WindowControlArea::Max,
-                        if maximized { WindowGlyph::Restore } else { WindowGlyph::Maximize },
-                        if maximized { "Restaurer" } else { "Agrandir" },
-                    ))
-                    .child(window_button("win-close", WindowControlArea::Close, WindowGlyph::Close, "Fermer : Zyvro continue en arrière-plan")),
+                    // Sur Mac, les boutons de la fenêtre sont ceux du système, à gauche.
+                    .when(!mac, |d| {
+                        d.child(window_button("win-min", WindowControlArea::Min, WindowGlyph::Minimize, "Réduire"))
+                            .child(window_button(
+                                "win-max",
+                                WindowControlArea::Max,
+                                if maximized { WindowGlyph::Restore } else { WindowGlyph::Maximize },
+                                if maximized { "Restaurer" } else { "Agrandir" },
+                            ))
+                            .child(window_button("win-close", WindowControlArea::Close, WindowGlyph::Close, "Fermer : Zyvro continue en arrière-plan"))
+                    }),
             )
     }
 }
+
+/// La place des trois boutons de macOS (fermer, réduire, agrandir), en px
+/// réels : ils ne suivent pas le zoom de Zyvro.
+const MAC_TRAFFIC_LIGHTS_W: f32 = 80.;
 
 /// Le logo et son chevron (`.ui-tbm-app`) : la porte du menu de l'app.
 fn logo_tile(open: bool, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {

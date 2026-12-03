@@ -3,7 +3,7 @@
 //! ramène), au lieu d'une seconde instance qui se disputerait les projets.
 //!
 //! L'instance qui tourne écoute sur un port local ; le port et un jeton sont
-//! dans `%APPDATA%\Zyvro\instance.json`, lisible par toi seul. Une demande sans
+//! dans `instance.json` (dossier de [`crate::platform::app_dir`]), lisible par toi seul. Une demande sans
 //! le bon jeton est ignorée.
 
 use std::io::{BufRead, BufReader, Write};
@@ -30,9 +30,8 @@ struct Card {
 static PENDING: Mutex<Vec<Request>> = Mutex::new(Vec::new());
 
 fn card_file() -> Option<PathBuf> {
-    let base = std::env::var_os("APPDATA").or_else(|| std::env::var_os("XDG_CONFIG_HOME")).map(PathBuf::from)?;
     let name = if cfg!(debug_assertions) { "instance-dev.json" } else { "instance.json" };
-    Some(base.join("Zyvro").join(name))
+    Some(crate::platform::app_dir()?.join(name))
 }
 
 /// Une instance tourne déjà : lui confie `open` et renvoie vrai (celle-ci
@@ -81,6 +80,13 @@ pub(crate) fn listen() {
             let _ = stream.write_all(b"ok\n");
         }
     });
+}
+
+/// Un dossier que le système demande d'ouvrir (macOS : déposé sur l'icône du
+/// Dock, « Ouvrir avec », `open -a Zyvro dossier`) : traité comme une demande
+/// d'une autre instance.
+pub(crate) fn open_here(folder: PathBuf) {
+    PENDING.lock().unwrap_or_else(|p| p.into_inner()).push(Request { token: String::new(), open: Some(folder) });
 }
 
 /// Les demandes arrivées depuis le dernier relevé.

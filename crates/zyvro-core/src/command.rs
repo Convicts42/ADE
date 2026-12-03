@@ -154,7 +154,7 @@ pub fn registry() -> Vec<Command> {
             "Nouveau shell",
             "un terminal dans le dossier du projet",
             IconName::Terminal,
-            &["Ctrl", "Maj", "`"],
+            &["Contrôle", "Maj", "`"],
             NewShell,
         ),
         Command::new(
@@ -205,7 +205,7 @@ pub fn registry() -> Vec<Command> {
             "Shells",
             "montrer ou cacher les terminaux du projet",
             IconName::Terminal,
-            &["Ctrl", "`"],
+            &["Contrôle", "`"],
             ToggleShells,
         ),
         Command::new(

@@ -51,3 +51,9 @@ if __name__ == "__main__":
     big.resize((256, 256), Image.LANCZOS).save("zyvro.ico", sizes=[(s, s) for s in sizes])
     big.resize((256, 256), Image.LANCZOS).save("zyvro-256.png")
     print("zyvro.ico :", ", ".join(f"{s}px" for s in sizes))
+    # macOS : la grille d'Apple laisse une marge autour du carré (824 px sur
+    # 1024) ; tools/dist-macos.sh en tire le .icns avec sips et iconutil.
+    mac = Image.new("RGBA", (BIG, BIG), (0, 0, 0, 0))
+    mac.paste(big.resize((824, 824), Image.LANCZOS), (100, 100))
+    mac.save("zyvro-mac.png")
+    print("zyvro-mac.png : 1024 px")

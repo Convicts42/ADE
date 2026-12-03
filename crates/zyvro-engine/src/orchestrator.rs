@@ -3789,6 +3789,7 @@ async fn run_agent(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
+    crate::job::prepare(&mut cmd);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => {
@@ -3797,6 +3798,7 @@ async fn run_agent(
         }
     };
     crate::job::adopt(&child);
+    let pid = child.id();
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(prompt.as_bytes()).await;
         // Fermer l'entrée : la consigne est complète.
@@ -3835,7 +3837,7 @@ async fn run_agent(
                 }
                 _ = &mut stop => {
                     outcome.stopped = true;
-                    let _ = child.kill().await;
+                    crate::job::kill(&mut child).await;
                     break;
                 }
             }
@@ -3846,6 +3848,7 @@ async fn run_agent(
         Err(e) => outcome.error = Some(e.to_string()),
         _ => {}
     }
+    crate::job::forget(pid);
     outcome
 }
 

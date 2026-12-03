@@ -1370,6 +1370,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &act::ToggleAppMenu, w, cx| this.run(Action::ToggleAppMenu, w, cx)))
             .on_action(cx.listener(|this, _: &act::Dismiss, w, cx| this.run(Action::Dismiss, w, cx)))
             .on_action(cx.listener(|this, _: &act::NewIntent, w, cx| this.run(Action::NewIntent, w, cx)))
+            .on_action(cx.listener(|this, _: &act::QuitApp, w, cx| this.run(Action::Quit, w, cx)))
+            .on_action(cx.listener(|_, _: &act::HideApp, _, cx| cx.hide()))
             .on_action(cx.listener(|this, _: &act::OpenProject, w, cx| this.run(Action::OpenProject, w, cx)))
             .on_action(cx.listener(|this, _: &act::ToggleDoNotDisturb, w, cx| this.run(Action::ToggleDoNotDisturb, w, cx)))
             .on_action(cx.listener(|this, _: &act::ZoomIn, w, cx| this.run(Action::ZoomIn, w, cx)))

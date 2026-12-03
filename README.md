@@ -56,6 +56,35 @@ ses informations de version), `zyvro-serve.exe`, `installer.ps1` et `LISEZMOI.tx
 sur le Bureau ; `-Uninstall` : tout retirer, sauf les journaux des projets et leur liste).
 L'icône est dessinée d'après le logo par `crates/zyvro-app/resources/make_icon.py` (Pillow).
 
+**macOS.** `./tools/dist-macos.sh` se lance sur le Mac (Apple Silicon ou Intel). Il compile avec
+le même profil, assemble `dist/Zyvro.app` et son `.zip`, et `--install` le copie dans
+`/Applications`. L'app contient `zyvro`, `zyvro-serve`, une icône `.icns` tirée de
+`resources/zyvro-mac.png` (grille d'Apple) et un `Info.plist` ; elle a une signature locale.
+Il faut les outils en ligne de commande d'Apple (`xcode-select --install`) et Rust. GPUI compile
+ses shaders au lancement, Xcode complet n'est donc pas nécessaire. Ce qui change sur Mac :
+
+- les raccourcis de l'app sont sur ⌘ (⌘K, ⌘N, ⌘O, ⌘,, ⌘J, ⌘F, ⌘1…⌘9), et les touches
+  s'affichent ⌘ ⇧ ⌥. Ceux des shells et des onglets gardent Contrôle (⌃` et ⌃Tab : ⌘` et ⌘Tab
+  sont à macOS). Dans un shell, ⌘C et ⌘V copient et collent, ⌃C reste au programme, et Option
+  compose `{ [ | ~` sur un clavier français ;
+- la fenêtre a les trois boutons de macOS à gauche. La barre de titre la déplace, un double-clic
+  l'agrandit. Fermer la fenêtre (ou ⌘W, ⌘H) cache Zyvro : les agents continuent, et l'icône du
+  Dock le ramène. ⌘Q quitte et arrête les agents ;
+- lancée depuis le Finder ou le Dock, une app ne reçoit pas le PATH du terminal. Zyvro lit donc
+  celui de ton shell de connexion (`.zprofile`, `.zshrc`) et ajoute Homebrew, `~/.cargo/bin`,
+  `~/.local/bin`, npm et bun : `claude`, `codex`, `gh`, `git` et `cargo` sont trouvés. Le premier
+  lancement sans projet retenu demande le dossier d'un projet. Un dossier déposé sur l'icône du
+  Dock, ou `open -a Zyvro <dossier>`, s'ouvre dans un onglet ;
+- les réglages sont dans `~/Library/Application Support/Zyvro/`, et les notifications passent
+  par le Centre de notifications ;
+- chaque agent et chaque vérification démarrent dans leur propre groupe de processus. Les
+  arrêter arrête aussi ce qu'ils ont lancé (cargo, tests), et quitter Zyvro les arrête tous : c'est
+  l'équivalent du Job Object de Windows. L'heure locale et la mémoire libre (pages libres,
+  inactives, purgeables) sont lues sur le système.
+
+Vérifié depuis Windows par compilation croisée (`cargo check --target aarch64-apple-darwin` et
+`x86_64-apple-darwin`, sans erreur ni avertissement), pas encore exécuté sur un Mac.
+
 ## Comment le travail circule
 
 Le travail se mène intention par intention, chacune dans son **fil** : une conversation entre toi

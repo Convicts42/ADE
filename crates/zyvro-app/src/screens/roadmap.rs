@@ -529,7 +529,7 @@ fn editor_card(editor: &Editor, focused: Option<Field>, deps: &[(MilestoneId, St
                 .flex_wrap()
                 .items_center()
                 .gap(u(sp::S4))
-                .child(div().flex_1().min_w(u(FIELD_MIN_W)).child(ui::meta("Entrée enregistre (Ctrl Entrée dans un texte) ; Échap annule.")))
+                .child(div().flex_1().min_w(u(FIELD_MIN_W)).child(ui::meta(crate::platform::keys_in_text("Entrée enregistre (Ctrl Entrée dans un texte) ; Échap annule."))))
                 .child(ui::button("rm-cancel", "Annuler", ButtonKind::Ghost, Some("Échap"), false).on_click(cx.listener(|this, _, w, cx| this.close_roadmap_form(w, cx))))
                 .child(ui::button("rm-save", "Enregistrer", ButtonKind::Primary, None, false).on_click(cx.listener(|this, _, w, cx| this.save_milestone(w, cx)))),
         )

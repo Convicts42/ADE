@@ -20,6 +20,7 @@ mod markdown;
 mod now;
 mod overlays;
 mod palette;
+mod platform;
 mod progress;
 mod projects;
 mod review;
@@ -49,13 +50,25 @@ use crate::workspace::Workspace;
 static TOLD_BACKGROUND: AtomicBool = AtomicBool::new(false);
 
 fn main() {
-    // Les projets de la dernière fois, plus celui de la ligne de commande.
-    let argument = std::env::args().nth(1).map(std::path::PathBuf::from);
+    // Lancé depuis le Finder ou le Dock (macOS) : le PATH de ton terminal,
+    // sans lequel ni claude, ni codex, ni git ne seraient trouvés.
+    platform::adopt_login_environment();
+    // Les projets de la dernière fois, plus celui de la ligne de commande
+    // (macOS ajoutait autrefois « -psn_… » aux apps lancées du Finder).
+    let argument = std::env::args().skip(1).find(|a| !a.starts_with("-psn")).map(std::path::PathBuf::from);
     // Zyvro tourne déjà : il ouvre ce dossier dans un onglet, celle-ci s'arrête.
     if instance::hand_over(argument.clone()) {
         return;
     }
-    let (roots, shown) = projects::at_launch(argument, projects::remembered());
+    let (mut roots, shown) = projects::at_launch(argument, projects::remembered());
+    // Premier lancement depuis le Finder : le dossier courant est « / », Zyvro
+    // demande quel projet ouvrir.
+    if roots == [std::path::PathBuf::from(".")] && platform::launched_without_folder() {
+        match platform::choose_project_folder() {
+            Some(folder) => roots = vec![folder],
+            None => return,
+        }
+    }
     let mut slots: Vec<projects::Slot> = Vec::new();
     let mut active = 0;
     let mut refused: Vec<String> = Vec::new();
@@ -82,7 +95,18 @@ fn main() {
     instance::listen();
     let name = if slots.len() > 1 { format!("{} projets", slots.len()) } else { slots[0].name.clone() };
 
-    gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
+    let application = gpui_kit::application().with_assets(assets::Assets);
+    // macOS : un dossier déposé sur l'icône du Dock (ou `open -a Zyvro dossier`)
+    // s'ouvre dans un onglet ; un clic sur l'icône ramène la fenêtre cachée.
+    application.on_open_urls(|urls| {
+        for url in urls {
+            if let Some(path) = url.strip_prefix("file://") {
+                instance::open_here(std::path::PathBuf::from(platform::decode_url_path(path)));
+            }
+        }
+    });
+    application.on_reopen(|cx| cx.activate(true));
+    application.run(move |cx: &mut App| {
         gpui_kit::init(cx);
         if let Err(e) = cx.text_system().add_fonts(theme::embedded_fonts()) {
             eprintln!("polices embarquées refusées : {e}");
@@ -94,6 +118,16 @@ fn main() {
         theme::pick_fonts(&installed);
         apply_base_theme(cx);
         actions::bind_keys(cx);
+        // macOS : le menu de l'app (⌘Q), et les agents arrêtés quand Zyvro quitte
+        // (sous Windows, le job s'en charge).
+        if cfg!(target_os = "macos") {
+            cx.set_menus(vec![gpui_kit::Menu {
+                name: "Zyvro".into(),
+                items: vec![gpui_kit::MenuItem::action("Cacher Zyvro", actions::HideApp), gpui_kit::MenuItem::separator(), gpui_kit::MenuItem::action("Quitter Zyvro", actions::QuitApp)],
+                disabled: false,
+            }]);
+        }
+        cx.on_app_quit(|_| async { zyvro_engine::job::stop_all() }).detach();
         // L'icône de la zone de notification : sans elle, fermer la fenêtre quitte Zyvro.
         let in_tray = tray::install(&format!("Zyvro · {name}"));
         if cfg!(debug_assertions) {
@@ -105,7 +139,8 @@ fn main() {
             titlebar: Some(TitlebarOptions {
                 title: Some("Zyvro".into()),
                 appears_transparent: true,
-                traffic_light_position: None,
+                // macOS : les trois boutons de la fenêtre, centrés dans la barre de titre de Zyvro.
+                traffic_light_position: cfg!(target_os = "macos").then(|| gpui_kit::point(px(15.), px(15.))),
             }),
             window_min_size: Some(size(px(960.), px(600.))),
             window_background: WindowBackgroundAppearance::Opaque,
@@ -128,6 +163,16 @@ fn main() {
                             "Zyvro continue en arrière-plan",
                             "Les agents travaillent ; je te préviens quand une décision t’attend. Un clic sur l’icône rouvre Zyvro, le clic droit permet de quitter.",
                         );
+                    }
+                    false
+                });
+            } else if cfg!(target_os = "macos") {
+                // macOS : fermer la fenêtre cache Zyvro, comme ⌘H ; les agents
+                // continuent, un clic sur l'icône du Dock la ramène. ⌘Q quitte.
+                window.on_window_should_close(cx, |_, cx| {
+                    cx.hide();
+                    if !TOLD_BACKGROUND.swap(true, Ordering::Relaxed) {
+                        platform::notify("Zyvro continue en arrière-plan", "Les agents travaillent. Un clic sur l’icône du Dock rouvre Zyvro, ⌘Q le quitte.");
                     }
                     false
                 });

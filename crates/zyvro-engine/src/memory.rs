@@ -17,7 +17,27 @@ pub fn available_mb() -> Option<u64> {
         let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
         (ok != 0).then_some(status.ullAvailPhys / (1024 * 1024))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        // Ce que macOS peut rendre tout de suite : pages libres, inactives,
+        // spéculatives et purgeables (ce que le Moniteur d'activité tient pour disponible).
+        // SAFETY : appels Mach documentés ; la structure est écrite par le noyau,
+        // `count` en donne la taille en mots comme l'exige l'API.
+        unsafe {
+            let mut stats: libc::vm_statistics64 = std::mem::zeroed();
+            let mut count = libc::HOST_VM_INFO64_COUNT;
+            #[allow(deprecated)]
+            let host = libc::mach_host_self();
+            let ok = libc::host_statistics64(host, libc::HOST_VM_INFO64, (&raw mut stats).cast(), &mut count);
+            let page = libc::sysconf(libc::_SC_PAGESIZE);
+            if ok != 0 || page <= 0 {
+                return None;
+            }
+            let pages = stats.free_count as u64 + stats.inactive_count as u64 + stats.speculative_count as u64 + stats.purgeable_count as u64;
+            Some(pages * page as u64 / (1024 * 1024))
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let text = std::fs::read_to_string("/proc/meminfo").ok()?;
         let line = text.lines().find(|l| l.starts_with("MemAvailable:"))?;

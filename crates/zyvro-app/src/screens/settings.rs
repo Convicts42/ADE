@@ -63,8 +63,8 @@ const SHORTCUTS: [(&str, &[Shortcut]); 4] = [
         "Projets",
         &[
             ("Ouvrir un projet", &["Ctrl", "O"]),
-            ("Projet suivant", &["Ctrl", "Tab"]),
-            ("Projet précédent", &["Ctrl", "Maj", "Tab"]),
+            ("Projet suivant", &["Contrôle", "Tab"]),
+            ("Projet précédent", &["Contrôle", "Maj", "Tab"]),
             ("Aller au projet n", &["Ctrl", "1…8"]),
         ],
     ),
@@ -434,7 +434,7 @@ impl Workspace {
                     .p(u(sp::S1))
                     .rounded(u(radius::MD))
                     .bg(theme::bg_inset())
-                    .child(ui::icon_button("zoom-out", IconName::Minus, "Réduire (Ctrl −)").on_click(cx.listener(|this, _, w, cx| this.run(Action::ZoomOut, w, cx))))
+                    .child(ui::icon_button("zoom-out", IconName::Minus, crate::platform::keys_in_text("Réduire (Ctrl −)")).on_click(cx.listener(|this, _, w, cx| this.run(Action::ZoomOut, w, cx))))
                     .child(
                         div()
                             .min_w(u(ZOOM_VALUE_W))
@@ -445,7 +445,7 @@ impl Workspace {
                             .font_weight(FontWeight::MEDIUM)
                             .child(format!("{percent} %")),
                     )
-                    .child(ui::icon_button("zoom-in", IconName::Plus, "Agrandir (Ctrl +)").on_click(cx.listener(|this, _, w, cx| this.run(Action::ZoomIn, w, cx)))),
+                    .child(ui::icon_button("zoom-in", IconName::Plus, crate::platform::keys_in_text("Agrandir (Ctrl +)")).on_click(cx.listener(|this, _, w, cx| this.run(Action::ZoomIn, w, cx)))),
             )
             .child(reset);
         let reduced = ui::reduce_motion();
@@ -458,7 +458,7 @@ impl Workspace {
             None,
             None,
             rows_card([
-                setting("Zoom de l’interface", Some("Ctrl + et Ctrl − ; Ctrl 0 revient à 100 %.".into()), controls),
+                setting("Zoom de l’interface", Some(crate::platform::keys_in_text("Ctrl + et Ctrl − ; Ctrl 0 revient à 100 %.").into()), controls),
                 setting(
                     "Réduire les animations",
                     Some("Les points « en cours » et les agents en direct cessent de pulser ; l’état reste lisible à sa forme et à sa couleur.".into()),
