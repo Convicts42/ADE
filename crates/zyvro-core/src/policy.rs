@@ -171,6 +171,13 @@ pub fn normalize_host_path(path: &str) -> String {
     if let Some(rest) = p.strip_prefix("//?/") {
         p = rest.to_owned();
     }
+    // WSL voit les disques de Windows sous /mnt/<lettre>.
+    if let Some(rest) = p.strip_prefix("/mnt/")
+        && rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && rest.as_bytes().get(1).is_none_or(|&b| b == b'/')
+    {
+        p = format!("/{rest}");
+    }
     let bytes = p.as_bytes();
     if bytes.len() >= 2 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && (bytes.len() == 2 || bytes[2] == b'/') {
         p = format!("{}:{}", bytes[1] as char, &p[2..]);
@@ -186,8 +193,34 @@ fn is_absolute(p: &str) -> bool {
     p.starts_with('/') || p.starts_with('~') || p.starts_with("$home") || p.starts_with("$env:") || (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/')
 }
 
+/// Un mot de commande qui n'est pas un chemin même s'il commence comme un :
+/// un caractère échappé (`\$x`, `\r`, `\&`), ou une option de `cmd` écrite
+/// pour Git Bash (`//c`).
+fn is_escape_or_switch(word: &str) -> bool {
+    let w = word.trim_matches(['"', '\'', '`']);
+    let escaped = w.starts_with('\\') && !w.starts_with("\\\\");
+    let git_bash_switch = w.starts_with("//") && w.len() <= 4 && !w[2..].contains('/');
+    // `cmd /E:ON`, `cl /std:c++20` : une option, pas un dossier à la racine.
+    let switch_with_value = w.starts_with('/') && !w[1..].contains('/') && w[1..].split_once(':').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic()));
+    escaped || git_bash_switch || switch_with_value
+}
+
+/// Le dossier temporaire écrit par une variable du shell : il fait toujours
+/// partie des dossiers où une session peut tout faire.
+fn is_temp_variable(p: &str) -> bool {
+    ["$env:temp", "$env:tmp", "%temp%", "%tmp%", "$temp", "$tmp", "$tmpdir", "${tmpdir}", "${tmpdir:-/tmp}", "$runner_temp"]
+        .iter()
+        .any(|v| p == *v || p.strip_prefix(v).is_some_and(|rest| rest.starts_with('/')))
+}
+
 fn is_inside(path: &str, inside: &[String]) -> bool {
+    if is_escape_or_switch(path) {
+        return true;
+    }
     let p = normalize_host_path(path);
+    if is_temp_variable(&p) {
+        return true;
+    }
     if !is_absolute(&p) {
         return true;
     }
@@ -217,10 +250,24 @@ fn command_risk(command: &str, inside: &[String]) -> Option<&'static str> {
     let has = |seq: &[&str]| words.windows(seq.len()).any(|w| w == seq);
     let any = |list: &[&str]| words.iter().any(|w| list.contains(w));
 
-    if has(&["git", "push"]) || has(&["git", "remote"]) || has(&["gh", "pr"]) || has(&["gh", "release"]) || has(&["cargo", "publish"]) || has(&["npm", "publish"]) {
+    // Lire un dépôt distant (git remote -v, gh repo view, gh run list…) ne
+    // publie rien ; pousser, ouvrir ou fusionner une PR, lancer un workflow si.
+    let gh_writes: &[(&str, &[&str])] = &[
+        ("pr", &["create", "merge", "close", "reopen", "comment", "edit", "review", "ready"]),
+        ("issue", &["create", "close", "reopen", "comment", "edit", "delete", "transfer"]),
+        ("release", &["create", "upload", "delete", "edit"]),
+        ("repo", &["create", "delete", "edit", "fork", "rename", "archive", "sync"]),
+        ("workflow", &["run", "enable", "disable"]),
+        ("run", &["rerun", "cancel", "delete"]),
+        ("secret", &["set", "delete"]),
+        ("variable", &["set", "delete"]),
+    ];
+    let gh_api_writes = has(&["gh", "api"]) && words.iter().any(|w| ["post", "put", "patch", "delete", "-f", "--field", "--raw-field", "--input"].contains(w));
+    if has(&["git", "push"]) || gh_writes.iter().any(|(group, verbs)| verbs.iter().any(|v| has(&["gh", group, v]))) || gh_api_writes || has(&["cargo", "publish"]) || has(&["npm", "publish"]) {
         return Some("publie hors de la machine");
     }
-    if has(&["git", "config", "--global"]) || has(&["git", "config", "--system"]) || ["add", "remove", "move", "prune", "repair", "lock", "unlock"].iter().any(|sub| has(&["git", "worktree", sub])) {
+    let remote_changes = ["add", "remove", "rm", "rename", "set-url", "set-head", "set-branches"].iter().any(|sub| has(&["git", "remote", sub]));
+    if remote_changes || has(&["git", "config", "--global"]) || has(&["git", "config", "--system"]) || ["add", "remove", "move", "prune", "repair", "lock", "unlock"].iter().any(|sub| has(&["git", "worktree", sub])) {
         return Some("change la configuration Git de la machine ou des emplacements de travail");
     }
     let fetches = any(&["curl", "wget", "invoke-webrequest", "iwr", "irm", "invoke-restmethod"]);
@@ -386,5 +433,45 @@ mod tests {
         assert!(shell("cat > D:/Projects/kage/README.md <<'EOF'\nx\nEOF").is_some());
         assert!(shell("python - <<'EOF'\nopen('D:/Projects/kage/src/a.rs','w').write('x')\nEOF").is_some());
         assert_eq!(shell("python - <<'EOF'\nopen('/d/Projects/kage/.zyvro/worktrees/slot-1/a.rs','w')\nEOF"), None);
+    }
+
+    /// Les onze demandes que les sessions ont posées sur AGE les 2 et 3
+    /// décembre : toutes travaillaient dans leur emplacement (WSL y entre par
+    /// /mnt/d, cmd prend ses options en //c ou /E:ON, sed et bash échappent
+    /// \$x et \r, PowerShell écrit dans $env:TEMP) ou ne faisaient que lire
+    /// le dépôt distant (git remote -v, gh repo view).
+    #[test]
+    fn the_age_requests_needed_no_one() {
+        let inside = vec![normalize_host_path("D:/Projects/AGE/.zyvro/worktrees"), normalize_host_path("C:/Users/me/AppData/Local/Temp")];
+        let list: Vec<serde_json::Value> = serde_json::from_str(include_str!("fixtures/age_permissions.json")).unwrap();
+        assert_eq!(list.len(), 11);
+        for item in list {
+            let input = serde_json::json!({ "command": item["command"] });
+            assert_eq!(permission_risk(item["tool"].as_str().unwrap(), &input, &inside), None, "{}", item["id"]);
+        }
+    }
+
+    #[test]
+    fn reading_a_remote_is_not_publishing() {
+        for read in ["git remote -v", "git fetch origin", "gh repo view --json nameWithOwner", "gh run list --limit 5", "gh run view 123 --log-failed", "gh pr view 4", "gh api repos/o/r/actions/runs"] {
+            assert_eq!(shell(read), None, "{read}");
+        }
+        for publish in ["git push", "gh pr create --fill", "gh pr merge 4", "gh workflow run ci.yml", "gh run rerun 123", "gh release create v1", "gh api -X POST repos/o/r/dispatches"] {
+            assert_eq!(shell(publish), Some("publie hors de la machine"), "{publish}");
+        }
+        assert!(shell("git remote set-url origin https://x").is_some());
+        assert!(shell("git remote add up https://x").is_some());
+    }
+
+    #[test]
+    fn switches_and_escapes_are_not_paths_but_real_paths_still_count() {
+        assert_eq!(shell(r#"cmd //c "Scripts\\build.bat" > out.txt"#), None);
+        assert_eq!(shell("cmd /D /E:ON /S /C build.cmd > log.txt"), None);
+        assert_eq!(shell(r"sed -i 's/a\r$/b/' x.cpp > y"), None);
+        assert_eq!(shell(r"echo x > $env:TEMP\a.txt"), None);
+        assert_eq!(shell("rm -rf /mnt/d/Projects/kage/.zyvro/worktrees/slot-1/out"), None);
+        assert!(shell("rm -rf /mnt/d/Projects/kage/assets").is_some(), "WSL hors de l'emplacement");
+        assert!(shell("rm -rf /usr/lib/x").is_some());
+        assert!(shell(r"echo x > \\server\share\a.txt").is_some(), "un partage réseau reste un chemin");
     }
 }

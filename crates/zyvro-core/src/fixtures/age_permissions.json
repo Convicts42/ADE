@@ -1,0 +1,57 @@
+[
+ {
+  "id": "D-3",
+  "tool": "Bash",
+  "command": "sed -i 's|cmd.exe /c \"`\"$vcvars`\" >nul \\&\\& set\"|cmd.exe /c \"`\"$vcvars`\" >nul 2>nul \\&\\& set\"|' Scripts/build.ps1\nsed -i 's|^Write-Host (\"Compiler : \".*|$clVersion = (Get-Command cl.exe).FileVersionInfo.ProductVersion\\nWrite-Host \"Compiler : MSVC cl.exe $clVersion\"|' Scripts/build.ps1\ngrep -n 'vcvars`\\|Compiler' Scripts/build.ps1"
+ },
+ {
+  "id": "D-7",
+  "tool": "Bash",
+  "command": "git remote -v; gh repo view --json nameWithOwner -q .nameWithOwner 2>&1 | head -2"
+ },
+ {
+  "id": "D-25",
+  "tool": "PowerShell",
+  "command": "$p = (wsl wslpath -a \"$((Get-Location).Path)\"); wsl bash -c \"cd '$p' && which g++ clang++; for cxx in g++ clang++; do command -v \\$cxx >/dev/null || { echo SKIP \\$cxx; continue; }; CXX=\\$cxx bash Scripts/build.sh --check || exit 1; for c in Debug Release; do CXX=\\$cxx bash Scripts/build.sh --config \\$c --clean >/dev/null && ./Binaries/Linux/\\$c/HelloEngine; echo \\$cxx \\$c run=\\$?; done; done; sed -i 's/^Dependencies=\\$/Dependencies=EditorApp/' Engine/Source/Runtime/Core/Core.module; bash Scripts/build.sh --check; echo neg=\\$?; git checkout -- Engine; git status --short\""
+ },
+ {
+  "id": "D-31",
+  "tool": "Bash",
+  "command": "cd Tests/CoreTests/Private && python - <<'EOF'\np='Main.cpp'\ns=open(p).read()\ns=s.replace('''\t\t++GFailures;\n\t\tstd::fprintf(stdout, \"  FAILED %s:%d (%s): %s\\\\n\", File, Line, GCurrentTest, Text);\n\t\tstd::fflush(stdout);''','''\t\t// Buffered: stdout/stderr may be redirected while a test runs; printed by main().\n\t\t++GFailures;\n\t\tGFailureLog += \"  FAILED \" + std::string(File) + \":\" + std::to_string(Line) + \" (\" + GCurrentTest + \"): \" + Text + \"\\\\n\";''')\ns=s.replace('const char* GCurrentTest = \"\";','const char* GCurrentTest = \"\";\\n\\tstd::string GFailureLog;')\ns=s.replace('''\t\tstd::printf(\"[%s] %s\\\\n\", bOk ? \" OK \" : \"FAIL\", Test.Name);''','''\t\tstd::printf(\"[%s] %s\\\\n\", bOk ? \" OK \" : \"FAIL\", Test.Name);\n\t\tstd::fputs(GFailureLog.c_str(), stdout);\n\t\tGFailureLog.clear();''')\nopen(p,'w').write(s)\nEOF\ncd ../../.. && mkdir -p Samples/_CoreTestsTmp && cp -r Tests/CoreTests/. Samples/_CoreTestsTmp/ && cmd //c \"Scripts\\\\build.bat -Config Debug\" 2>&1 | tail -20"
+ },
+ {
+  "id": "D-34",
+  "tool": "PowerShell",
+  "command": "$exe = \"Binaries\\Win64\\Release\\CoreTests.exe\"\n& $exe | Select-Object -Last 4; \"normal exit: $LASTEXITCODE\"\n\"--- inject\"\n& $exe --inject-failure; \"inject exit: $LASTEXITCODE\"\n\"--- unknown\"\n& $exe --bogus; \"unknown exit: $LASTEXITCODE\"\n\"--- CI cmd step simulation\"\n$script = @'\n@echo off\nBinaries\\Win64\\Release\\CoreTests.exe --inject-failure\nset CODE=%ERRORLEVEL%\necho CoreTests --inject-failure exit code: %CODE%\nif \"%CODE%\"==\"1\" exit /b 0\necho ::error::Expected exit code 1, got %CODE%\nexit /b 1\n'@\nSet-Content -Path \"$env:TEMP\\selfcheck.cmd\" -Value $script -Encoding ascii\ncmd /D /E:ON /V:OFF /S /C \"CALL `\"$env:TEMP\\selfcheck.cmd`\"\"; \"step exit: $LASTEXITCODE\""
+ },
+ {
+  "id": "D-35",
+  "tool": "PowerShell",
+  "command": "$cmd = 'cd /mnt/d/Projects/AGE/.zyvro/worktrees/slot-1 && for cx in g++ clang++; do echo \"=== $cx\"; export CXX=$cx; Scripts/build.sh --check --strict || exit 1; for cfg in Debug Release; do Scripts/build.sh --config $cfg --clean > /dev/null || { echo DEFAULT-FAIL $cfg; exit 1; }; echo \"default $cfg ok\"; Scripts/build.sh --config $cfg --strict | grep -E \"build\\]|up to date|Strict|succeeded\"; echo \"strict $cfg rc=$?\"; Scripts/build.sh --config $cfg --strict | grep -c \"up to date\"; Binaries/Linux/$cfg/CoreTests | tail -1; done; done'\nwsl.exe -- bash -c $cmd"
+ },
+ {
+  "id": "D-36",
+  "tool": "Bash",
+  "command": "git log --oneline -5; git remote -v; gh --version | head -1; grep -n -i \"jalon 3\" -A25 Docs/ROADMAP.md | head -80"
+ },
+ {
+  "id": "D-44",
+  "tool": "Bash",
+  "command": "wsl -e bash -c \"cd /mnt/d/Projects/AGE/.zyvro/worktrees/slot-2 && CXX=g++ Scripts/build.sh --target CoreTests --strict && ./Binaries/Linux/Debug/CoreTests; echo exit=\\$?; ./Binaries/Linux/Debug/CoreTests --inject-failure >/dev/null; echo inject=\\$?\""
+ },
+ {
+  "id": "D-49",
+  "tool": "Bash",
+  "command": "wsl -e bash -c \"cd /mnt/d/Projects/AGE/.zyvro/worktrees/slot-1 && bash Scripts/build.sh --check && bash Scripts/build.sh --target Tasks --strict && CXX=clang++ bash Scripts/build.sh --config Release --target Tasks --strict; echo exit=\\$?\" 2>&1 | tail -25"
+ },
+ {
+  "id": "D-50",
+  "tool": "Bash",
+  "command": "sed -i 's/#include <string>\\r$/#include <string>\\r\\n#include <utility>\\r/' Engine/Source/Runtime/Engine/Private/Engine.cpp; sed -n 1,10p Engine/Source/Runtime/Engine/Private/Engine.cpp | cat -A | head -10; cmd //c \"Scripts\\\\build.bat -Check\" 2>&1 | tail -5; cmd //c \"Scripts\\\\build.bat\" 2>&1 | tail -25"
+ },
+ {
+  "id": "D-51",
+  "tool": "Bash",
+  "command": "wsl -e bash -c 'cd /mnt/d/Projects/AGE/.zyvro/worktrees/slot-1 && Scripts/build.sh --target CoreTests --strict 2>&1 | tail -3 && ./Binaries/Linux/Debug/CoreTests | tail -3; echo exit=$?; CXX=g++ Scripts/build.sh --target CoreTests --strict --config Release 2>&1 | tail -2 && ./Binaries/Linux/Release/CoreTests | tail -1; ./Binaries/Linux/Release/CoreTests --inject-failure >/dev/null; echo inject=$?' 2>&1"
+ }
+]
