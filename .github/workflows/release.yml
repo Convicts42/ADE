@@ -1,6 +1,6 @@
-# Une release de Zyvro : à chaque tag « v<version> » (tools/release.ps1 le pose),
+# Une release d'Atlas Editor : à chaque tag « v<version> » (tools/release.ps1 le pose),
 # GitHub construit l'app pour Windows et pour macOS (Apple Silicon et Intel),
-# puis publie les deux archives dans une release. Les Zyvro installés la voient
+# puis publie les deux archives dans une release. Les Atlas Editor installés la voient
 # avec le GitHub CLI, la téléchargent et s'y mettent à jour (crates/zyvro-app/src/updater.rs).
 
 name: Release
@@ -19,7 +19,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: never
-  # Les Zyvro de cette release cherchent leurs mises à jour dans ce dépôt.
+  # Les Atlas Editor de cette release cherchent leurs mises à jour dans ce dépôt.
   ZYVRO_UPDATE_REPO: ${{ github.repository }}
   TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
@@ -100,9 +100,9 @@ jobs:
           previous=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
           range=${previous:+$previous..}$TAG
           {
-            echo "## Zyvro ${TAG#v}"
+            echo "## Atlas Editor ${TAG#v}"
             echo
-            echo "Les Zyvro installés la téléchargent seuls et l’installent quand tu les quittes (ou avec « Redémarrer » dans la barre d’état)."
+            echo "Les Atlas Editor installés la téléchargent seuls et l’installent quand tu les quittes (ou avec « Redémarrer » dans la barre d’état)."
             echo
             echo "### Changements"
             git log --no-merges --format='- %s' "$range"
@@ -110,5 +110,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" artifacts/*.zip --clobber
           else
-            gh release create "$TAG" artifacts/*.zip --title "Zyvro ${TAG#v}" --notes-file notes.md
+            gh release create "$TAG" artifacts/*.zip --title "Atlas Editor ${TAG#v}" --notes-file notes.md
           fi

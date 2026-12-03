@@ -1,9 +1,9 @@
-//! Les shells de Zyvro : de vrais terminaux (PowerShell, ou le shell du
+//! Les shells d'Atlas Editor : de vrais terminaux (PowerShell, ou le shell du
 //! système) ouverts dans le dossier du projet ou dans l'emplacement de travail
 //! d'une tâche, en bas de la fenêtre.
 //!
 //! L'émulation (séquences VT, grille, défilement, sélection, ConPTY sous
-//! Windows) vient d'`alacritty_terminal`, celle de Zed ; Zyvro la dessine avec
+//! Windows) vient d'`alacritty_terminal`, celle de Zed ; Atlas Editor la dessine avec
 //! GPUI, ligne par ligne, aux couleurs du ZDS. Chaque shell tient son
 //! fil de lecture et un historique borné : la mémoire reste petite.
 
@@ -37,7 +37,7 @@ use zyvro_core::IconName;
 use crate::theme::{self, REM_PX, Tone, sp, text, u};
 use crate::ui;
 
-/// Le contexte clavier d'un shell : les raccourcis de Zyvro s'y taisent.
+/// Le contexte clavier d'un shell : les raccourcis d'Atlas Editor s'y taisent.
 pub const CONTEXT: &str = "Terminal";
 /// La taille du texte, en px à 100 % (suit le zoom).
 const FONT_PX: f32 = 13.0;
@@ -296,7 +296,7 @@ impl Shells {
         let m = ks.modifiers;
         let key = ks.key.as_str();
         // Sur Mac, ⌘ n'est jamais pour le shell : ⌘C et ⌘V copient et collent
-        // (comme dans Terminal), les autres sont les raccourcis de Zyvro.
+        // (comme dans Terminal), les autres sont les raccourcis d'Atlas Editor.
         if cfg!(target_os = "macos") && m.platform {
             match key {
                 "c" => self.copy(cx),
@@ -850,7 +850,7 @@ fn spawn(id: u64, cwd: &Path, size: GridSize, cell_w: u16, cell_h: u16, events: 
     let mut env = HashMap::new();
     env.insert("TERM".to_owned(), "xterm-256color".to_owned());
     env.insert("COLORTERM".to_owned(), "truecolor".to_owned());
-    env.insert("TERM_PROGRAM".to_owned(), "Zyvro".to_owned());
+    env.insert("TERM_PROGRAM".to_owned(), "AtlasEditor".to_owned());
     let options = tty::Options {
         shell: Some(tty::Shell::new(program, args)),
         working_directory: Some(cwd.to_path_buf()),
@@ -864,7 +864,7 @@ fn spawn(id: u64, cwd: &Path, size: GridSize, cell_w: u16, cell_h: u16, events: 
     let term = Arc::new(FairMutex::new(Term::new(config, &size, listener.clone())));
     let ws = WindowSize { num_lines: size.rows, num_cols: size.cols, cell_width: cell_w, cell_height: cell_h };
     let pty = tty::new(&options, ws, id).map_err(|e| e.to_string())?;
-    // Le shell meurt avec Zyvro, même fermé brutalement (comme les agents).
+    // Le shell meurt avec Atlas Editor, même fermé brutalement (comme les agents).
     #[cfg(windows)]
     zyvro_engine::job::adopt_handle(pty.child_watcher().raw_handle() as _);
     let event_loop = EventLoop::new(term.clone(), listener, pty, options.drain_on_exit, false).map_err(|e| e.to_string())?;

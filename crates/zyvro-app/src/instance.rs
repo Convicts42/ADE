@@ -1,4 +1,4 @@
-//! Une seule instance de Zyvro : relancer `zyvro <dossier>` pendant qu'il
+//! Une seule instance d'Atlas Editor : relancer `zyvro <dossier>` pendant qu'il
 //! tourne ouvre ce dossier dans un onglet de la fenêtre existante (et la
 //! ramène), au lieu d'une seconde instance qui se disputerait les projets.
 //!
@@ -83,7 +83,7 @@ pub(crate) fn listen() {
 }
 
 /// Un dossier que le système demande d'ouvrir (macOS : déposé sur l'icône du
-/// Dock, « Ouvrir avec », `open -a Zyvro dossier`) : traité comme une demande
+/// Dock, « Ouvrir avec », `open -a "Atlas Editor" dossier`) : traité comme une demande
 /// d'une autre instance.
 pub(crate) fn open_here(folder: PathBuf) {
     PENDING.lock().unwrap_or_else(|p| p.into_inner()).push(Request { token: String::new(), open: Some(folder) });

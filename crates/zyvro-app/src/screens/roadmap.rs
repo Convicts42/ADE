@@ -108,7 +108,7 @@ impl Workspace {
         let import = (!repo_files.is_empty()).then(|| {
             let files = repo_files.clone();
             ui::button_icon("rm-import", IconName::File, format!("Importer {}", repo_files[0]), ButtonKind::Secondary, false)
-                .tooltip(ui::tooltip("Le manager reprend la roadmap du dépôt en jalons, puis propose de supprimer les fichiers : la feuille de route de Zyvro les remplace"))
+                .tooltip(ui::tooltip("Le manager reprend la roadmap du dépôt en jalons, puis propose de supprimer les fichiers : la feuille de route d’Atlas Editor les remplace"))
                 .on_click(cx.listener(move |this, _, w, cx| this.import_roadmap(files.clone(), w, cx)))
         });
         let new_horizon = view.and_then(|v| v.editor.as_ref()).filter(|e| e.id.is_none()).map(|e| e.opened_in);

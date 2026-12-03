@@ -1,9 +1,9 @@
-//! Sous Windows : l'icône de Zyvro et ses informations de version dans
+//! Sous Windows : l'icône d'Atlas Editor et ses informations de version dans
 //! l'exécutable (Explorateur, barre des tâches, Propriétés › Détails).
 
 fn main() {
-    println!("cargo:rerun-if-changed=resources/zyvro.rc");
-    println!("cargo:rerun-if-changed=resources/zyvro.ico");
+    println!("cargo:rerun-if-changed=resources/atlas-editor.rc");
+    println!("cargo:rerun-if-changed=resources/atlas-editor.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -15,5 +15,5 @@ fn main() {
         format!("ZYVRO_PATCH={}", part("CARGO_PKG_VERSION_PATCH")),
         format!("ZYVRO_VERSION=\"{version}\""),
     ];
-    embed_resource::compile("resources/zyvro.rc", &defines).manifest_optional().unwrap();
+    embed_resource::compile("resources/atlas-editor.rc", &defines).manifest_optional().unwrap();
 }

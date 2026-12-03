@@ -1,4 +1,4 @@
-//! Qui agit : l'humain, le manager, une session d'agent, ou Zyvro lui-même.
+//! Qui agit : l'humain, le manager, une session d'agent, ou Atlas Editor lui-même.
 
 use std::fmt;
 use std::str::FromStr;
@@ -22,7 +22,7 @@ impl Actor {
             Actor::Human => "Toi".to_owned(),
             Actor::Manager => "Manager".to_owned(),
             Actor::Agent(name) => name.clone(),
-            Actor::System => "Zyvro".to_owned(),
+            Actor::System => "Atlas Editor".to_owned(),
         }
     }
 }

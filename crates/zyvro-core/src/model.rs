@@ -1,8 +1,8 @@
 //! Modèle du domaine, tel que la coque le montre.
 //!
-//! Zyvro est un atelier où les agents écrivent le code et où l'humain dirige :
+//! Atlas Editor est un atelier où les agents écrivent le code et où l'humain dirige :
 //! l'humain donne une intention, le manager la découpe en tâches et les
-//! répartit entre des agents parallèles ; Zyvro ne sollicite l'humain que
+//! répartit entre des agents parallèles ; Atlas Editor ne sollicite l'humain que
 //! quand une décision lui revient.
 
 use crate::icon::IconName;
@@ -11,7 +11,7 @@ use crate::icon::IconName;
 /// Le travail lui-même se mène dans le fil de chaque intention.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Destination {
-    /// Ce que Zyvro fait seul, les agents au travail, ce qui ne relève d'aucune intention.
+    /// Ce qu'Atlas Editor fait seul, les agents au travail, ce qui ne relève d'aucune intention.
     Atelier,
     /// La feuille de route : ce qu'on veut atteindre au-delà des intentions.
     Roadmap,
@@ -64,7 +64,7 @@ impl Destination {
     pub fn summary(self) -> &'static str {
         match self {
             Self::Atelier => {
-                "Qui travaille sur quoi, ce qui attend son tour, et ce que Zyvro a fait seul."
+                "Qui travaille sur quoi, ce qui attend son tour, et ce qu’Atlas Editor a fait seul."
             }
             Self::Roadmap => "Les jalons du projet : chacun est ce qu’une intention livre en entier, jusqu’à ses critères de sortie.",
             Self::Knowledge => {
@@ -73,7 +73,7 @@ impl Destination {
             Self::Costs => {
                 "Ce que consomment les agents et où en sont tes abonnements."
             }
-            Self::Settings => "Ce que Zyvro fait seul, les vérifications du projet et l’apparence.",
+            Self::Settings => "Ce qu’Atlas Editor fait seul, les vérifications du projet et l’apparence.",
         }
     }
 

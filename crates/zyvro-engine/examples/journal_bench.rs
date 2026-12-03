@@ -8,7 +8,7 @@
 //! intentions découpées en trois tâches qui passent chacune par tout le
 //! parcours (session, permission, vérifications, relecture, revue, fusion),
 //! étalées dans le temps, avec du savoir enregistré au fil de l'eau. Puis il
-//! ouvre le projet comme Zyvro et dit ce que ça coûte.
+//! ouvre le projet comme Atlas Editor et dit ce que ça coûte.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};

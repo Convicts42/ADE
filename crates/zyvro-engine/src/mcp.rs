@@ -26,7 +26,7 @@ use zyvro_core::tools;
 
 use crate::engine::Engine;
 
-const INSTRUCTIONS: &str = "Zyvro est l’atelier où tu travailles : un humain dirige, des agents écrivent le code. \
+const INSTRUCTIONS: &str = "Atlas Editor est l’atelier où tu travailles : un humain dirige, des agents écrivent le code. \
 Rends compte de ton avancement avec zyvro_task_update. Cherche dans le savoir du projet (zyvro_knowledge_search) avant de redécouvrir quelque chose, \
 et enregistre ce qui servira aux suivants (zyvro_knowledge_record). Ne sollicite l’humain (zyvro_ask_human) que pour une décision qui lui revient vraiment.";
 
@@ -209,7 +209,7 @@ impl ServerHandler for Handler {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let Some(actor) = self.actor(&context) else {
-            return Ok(text_error("jeton Zyvro absent ou inconnu : cet agent n’a pas été lancé par Zyvro".into()));
+            return Ok(text_error("jeton Atlas Editor absent ou inconnu : cet agent n’a pas été lancé par Atlas Editor".into()));
         };
         let input = request.arguments.map(Value::Object).unwrap_or(Value::Null);
         let result = match request.name.as_ref() {

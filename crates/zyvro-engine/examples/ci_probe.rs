@@ -1,4 +1,4 @@
-//! Lit la CI d'un commit déjà poussé, comme Zyvro le fait après un push,
+//! Lit la CI d'un commit déjà poussé, comme Atlas Editor le fait après un push,
 //! sans rien écrire nulle part : `cargo run -p zyvro-engine --example ci_probe -- <dossier> [commit]`.
 
 use std::path::PathBuf;

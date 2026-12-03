@@ -31,7 +31,7 @@ pub fn claude_steps(message: &Value) -> Vec<String> {
 }
 
 /// L'étape d'un événement de `codex exec --json` : commande lancée, outil
-/// Zyvro appelé, ou ce que l'agent annonce.
+/// Atlas Editor appelé, ou ce que l'agent annonce.
 pub fn codex_step(event: &Value) -> Option<String> {
     let item = &event["item"];
     match (event["type"].as_str(), item["type"].as_str()) {
@@ -88,7 +88,7 @@ fn tool_step(name: &str, input: &Value) -> Option<String> {
     Some(clip(&step, STEP_CHARS))
 }
 
-/// Les outils de Zyvro qui disent quelque chose au suivi ; les comptes rendus
+/// Les outils d'Atlas Editor qui disent quelque chose au suivi ; les comptes rendus
 /// (`zyvro_task_update`) sont déjà montrés tels quels.
 fn zyvro_step(tool: &str, args: &Value) -> Option<String> {
     let field = |k: &str| args[k].as_str().unwrap_or("");

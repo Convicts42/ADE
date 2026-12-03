@@ -59,7 +59,7 @@ pub const ROADMAP_UPDATE: &str = "zyvro_roadmap_update";
 /// Exécuté par le moteur, car il attend la réponse de l'humain.
 pub const PERMISSION_REQUEST: &str = "zyvro_permission_request";
 
-/// La réponse que seul Zyvro peut donner, à n'importe quelle décision : elle
+/// La réponse que seul Atlas Editor peut donner, à n'importe quelle décision : elle
 /// est devenue sans objet (remplacée, abandonnée, réinitialisée).
 pub const EXPIRED: &str = "expired";
 
@@ -126,7 +126,7 @@ pub struct PolicySet {
     /// Les tâches vérifiées et approuvées par la relecture croisée fusionnent seules.
     #[serde(default)]
     pub auto_merge: Option<bool>,
-    /// Usage d'un abonnement (en %, de 50 à 100) à partir duquel Zyvro ne lance plus d'agent dessus.
+    /// Usage d'un abonnement (en %, de 50 à 100) à partir duquel Atlas Editor ne lance plus d'agent dessus.
     #[serde(default)]
     pub pause_at: Option<u8>,
     /// Débuts de commandes que les sessions lancent sans demander ; remplace la liste.
@@ -182,7 +182,7 @@ pub struct PlannedTask {
     pub depends_on: Vec<String>,
     /// Ce que la tâche modifiera : dossiers ou fichiers du dépôt, au plus juste
     /// (« crates/kage_i18n », « Cargo.lock » si elle ajoute une dépendance).
-    /// Zyvro ne fait pas travailler en même temps deux tâches qui se recouvrent.
+    /// Atlas Editor ne fait pas travailler en même temps deux tâches qui se recouvrent.
     #[serde(default)]
     pub touches: Vec<String>,
     /// Le modèle Claude de la session : haiku, sonnet, opus ou fable (voir ta consigne).
@@ -239,19 +239,19 @@ pub struct TaskUpdate {
     /// Consommation à ajouter, dans l'unité de la voie de la tâche.
     #[serde(default)]
     pub spent_add: Option<u64>,
-    /// Budget à ajouter (réservé à l'humain et à Zyvro).
+    /// Budget à ajouter (réservé à l'humain et à Atlas Editor).
     #[serde(default)]
     pub budget_add: Option<u64>,
     /// Session qui porte la tâche.
     #[serde(default)]
     pub agent: Option<String>,
-    /// Détacher la session de la tâche, pour qu'une autre la reprenne (réservé à Zyvro).
+    /// Détacher la session de la tâche, pour qu'une autre la reprenne (réservé à Atlas Editor).
     #[serde(default)]
     pub release_agent: bool,
     /// Ce que fait l'agent en ce moment, en une ligne.
     #[serde(default)]
     pub activity: Option<String>,
-    /// Le compte rendu complet de la session (réservé à Zyvro, qui le relève).
+    /// Le compte rendu complet de la session (réservé à Atlas Editor, qui le relève).
     #[serde(default)]
     #[schemars(skip)]
     pub report: Option<String>,
@@ -655,7 +655,7 @@ pub fn catalog() -> Vec<ToolSpec> {
         ToolSpec {
             name: POLICY_SET,
             title: "Changer les réglages du projet",
-            description: "Réservé à l’humain. Fusion automatique des tâches vertes, seuil d’usage où Zyvro s’arrête de lancer des agents, commandes que les sessions lancent sans demander.",
+            description: "Réservé à l’humain. Fusion automatique des tâches vertes, seuil d’usage où Atlas Editor s’arrête de lancer des agents, commandes que les sessions lancent sans demander.",
             read_only: false,
             schema: schema::<PolicySet>,
         },
@@ -746,14 +746,14 @@ pub fn catalog() -> Vec<ToolSpec> {
         ToolSpec {
             name: PERMISSION_REQUEST,
             title: "Demander une permission",
-            description: "Outil de permission des sessions lancées par Zyvro : la demande devient une décision pour l’humain, et la réponse revient au format attendu (allow ou deny). Les sessions l’appellent automatiquement ; inutile de l’appeler à la main.",
+            description: "Outil de permission des sessions lancées par Atlas Editor : la demande devient une décision pour l’humain, et la réponse revient au format attendu (allow ou deny). Les sessions l’appellent automatiquement ; inutile de l’appeler à la main.",
             read_only: false,
             schema: schema::<PermissionRequest>,
         },
         ToolSpec {
             name: PROJECT_MAP,
             title: "Carte du projet",
-            description: "La carte du projet : où vivent les choses, comment on construit et teste, les conventions qui comptent. Zyvro la donne déjà au manager et aux sessions à leur lancement ; cet outil la relit.",
+            description: "La carte du projet : où vivent les choses, comment on construit et teste, les conventions qui comptent. Atlas Editor la donne déjà au manager et aux sessions à leur lancement ; cet outil la relit.",
             read_only: true,
             schema: schema::<ProjectMapRead>,
         },
@@ -767,7 +767,7 @@ pub fn catalog() -> Vec<ToolSpec> {
         ToolSpec {
             name: ROADMAP,
             title: "Feuille de route",
-            description: "La feuille de route du projet : ses jalons par horizon (Maintenant, Ensuite, Plus tard), avec objectif, périmètre, critères de sortie (atteints ou non), dépendances et intentions. Zyvro en donne déjà l’essentiel au manager.",
+            description: "La feuille de route du projet : ses jalons par horizon (Maintenant, Ensuite, Plus tard), avec objectif, périmètre, critères de sortie (atteints ou non), dépendances et intentions. Atlas Editor en donne déjà l’essentiel au manager.",
             read_only: true,
             schema: schema::<RoadmapRead>,
         },
@@ -788,14 +788,14 @@ pub fn catalog() -> Vec<ToolSpec> {
         ToolSpec {
             name: CHECKS_SET,
             title: "Définir les vérifications",
-            description: "Définit les commandes de vérification du projet (build, tests, format) que Zyvro lance lui-même sur la branche de chaque tâche avant sa relecture. Réservé à l’humain : ces commandes exécutent le code écrit par les sessions. Toutes absentes : pas de vérifications.",
+            description: "Définit les commandes de vérification du projet (build, tests, format) qu’Atlas Editor lance lui-même sur la branche de chaque tâche avant sa relecture. Réservé à l’humain : ces commandes exécutent le code écrit par les sessions. Toutes absentes : pas de vérifications.",
             read_only: false,
             schema: schema::<Checks>,
         },
         ToolSpec {
             name: REVIEW_SUBMIT,
             title: "Rendre une relecture",
-            description: "Rend la relecture croisée d’une tâche que Zyvro t’a confiée : verdict (approve ou changes), résumé, points précis. « changes » renvoie la tâche à sa session avec tes points ; « approve » la passe à l’humain. Réservé au relecteur, jamais à l’auteur de la tâche.",
+            description: "Rend la relecture croisée d’une tâche qu’Atlas Editor t’a confiée : verdict (approve ou changes), résumé, points précis. « changes » renvoie la tâche à sa session avec tes points ; « approve » la passe à l’humain. Réservé au relecteur, jamais à l’auteur de la tâche.",
             read_only: false,
             schema: schema::<ReviewSubmit>,
         },
@@ -909,7 +909,7 @@ pub fn execute(state: &ProjectState, actor: &Actor, tool: &str, input: Value, no
 }
 
 fn intent_submit(state: &ProjectState, actor: &Actor, input: IntentSubmit, now: u64) -> Result<Outcome, ToolError> {
-    // Zyvro n'ouvre une intention que pour une étape de la feuille de route (réglage de l'humain).
+    // Atlas Editor n'ouvre une intention que pour une étape de la feuille de route (réglage de l'humain).
     let allowed = matches!(actor, Actor::Human | Actor::Manager) || (*actor == Actor::System && input.milestone.is_some());
     if !allowed {
         return Err(ToolError::Forbidden("seuls l’humain et le manager donnent des intentions".into()));
@@ -959,7 +959,7 @@ fn intents_list(state: &ProjectState, input: IntentsList) -> Outcome {
 
 fn intent_update(state: &ProjectState, actor: &Actor, input: IntentUpdate) -> Result<Outcome, ToolError> {
     if !matches!(actor, Actor::Human | Actor::Manager | Actor::System) {
-        return Err(ToolError::Forbidden("seuls l’humain, le manager et Zyvro changent une intention".into()));
+        return Err(ToolError::Forbidden("seuls l’humain, le manager et Atlas Editor changent une intention".into()));
     }
     let id: IntentId = parse_id(&input.intent)?;
     let intent = state.intents.get(&id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
@@ -1283,7 +1283,7 @@ fn task_update(state: &ProjectState, actor: &Actor, input: TaskUpdate) -> Result
         )?;
     }
     if let Some(why) = &input.close {
-        require(privileged || *actor == Actor::Manager, "seuls le manager, l’humain et Zyvro closent une tâche")?;
+        require(privileged || *actor == Actor::Manager, "seuls le manager, l’humain et Atlas Editor closent une tâche")?;
         require(!why.trim().is_empty(), "dis pourquoi la tâche est close")?;
         require(!task.done(), format!("{id} est déjà finie"))?;
         require(
@@ -1295,20 +1295,20 @@ fn task_update(state: &ProjectState, actor: &Actor, input: TaskUpdate) -> Result
         return Err(ToolError::Forbidden("le modèle et l’effort d’une tâche reviennent au manager et à l’humain".into()));
     }
     if (input.budget_add.is_some() || input.release_agent || input.report.is_some()) && !privileged {
-        return Err(ToolError::Forbidden("seuls l’humain et Zyvro changent le budget, détachent une session ou relèvent son compte rendu".into()));
+        return Err(ToolError::Forbidden("seuls l’humain et Atlas Editor changent le budget, détachent une session ou relèvent son compte rendu".into()));
     }
     // Une session ne valide pas elle-même sa revue, son approbation ou sa fusion.
     let protected = input.gates.iter().any(|g| matches!(g.gate, GateKind::Review | GateKind::Approval | GateKind::Merge));
     if protected && !privileged {
         return Err(ToolError::Forbidden(
-            "les barrières revue, approbation et fusion passent par la relecture (zyvro_review_submit), l’humain et Zyvro".into(),
+            "les barrières revue, approbation et fusion passent par la relecture (zyvro_review_submit), l’humain et Atlas Editor".into(),
         ));
     }
-    // Les barrières vérifiées par Zyvro ne se déclarent pas.
+    // Les barrières vérifiées par Atlas Editor ne se déclarent pas.
     let checks = state.checks.clone().unwrap_or_default();
     if !privileged && input.gates.iter().any(|g| checks.owns(g.gate)) {
         return Err(ToolError::Forbidden(
-            "Zyvro lance lui-même les vérifications du projet sur ta branche quand tu passes en review : ne déclare pas ces barrières".into(),
+            "Atlas Editor lance lui-même les vérifications du projet sur ta branche quand tu passes en review : ne déclare pas ces barrières".into(),
         ));
     }
 
@@ -1461,7 +1461,7 @@ fn decision_resolve(state: &ProjectState, actor: &Actor, input: DecisionResolve,
     }
     let answer = input.answer.trim().to_owned();
     let label = if answer == EXPIRED && *actor == Actor::System {
-        "Close par Zyvro".to_owned()
+        "Close par Atlas Editor".to_owned()
     } else {
         decision
             .answer_label(&answer)
@@ -1852,9 +1852,9 @@ fn roadmap_update(state: &ProjectState, actor: &Actor, input: RoadmapUpdate) -> 
     let system = *actor == Actor::System;
     // Le manager ne réécrit, ne déplace ou ne retire que ses propositions encore en attente.
     let own_proposal = *actor == Actor::Manager && m.by == Actor::Manager && m.status == MilestoneStatus::Proposed;
-    // Zyvro ne fait que dire un jalon atteint, quand l'humain valide sa livraison.
+    // Atlas Editor ne fait que dire un jalon atteint, quand l'humain valide sa livraison.
     if system && (input.status != Some(MilestoneStatus::Reached) || input.title.is_some() || input.criteria.is_some() || !input.checks.is_empty()) {
-        return Err(ToolError::Forbidden("Zyvro ne fait que dire un jalon atteint, à la validation de sa livraison".into()));
+        return Err(ToolError::Forbidden("Atlas Editor ne fait que dire un jalon atteint, à la validation de sa livraison".into()));
     }
     let mut events = Vec::new();
 
@@ -1929,7 +1929,7 @@ fn roadmap_update(state: &ProjectState, actor: &Actor, input: RoadmapUpdate) -> 
             // Garder une proposition, écarter, rouvrir : l'humain.
             (_, MilestoneStatus::Active) | (_, MilestoneStatus::Proposed) => human && status == MilestoneStatus::Active,
             (_, MilestoneStatus::Dropped) => human || own_proposal,
-            // Atteint : l'humain, ou Zyvro quand il valide une livraison qui remplit tous les critères.
+            // Atteint : l'humain, ou Atlas Editor quand il valide une livraison qui remplit tous les critères.
             (_, MilestoneStatus::Reached) => human || (system && m.status == MilestoneStatus::Active),
         };
         if !allowed {
@@ -1948,7 +1948,7 @@ fn roadmap_update(state: &ProjectState, actor: &Actor, input: RoadmapUpdate) -> 
 
 fn checks_set(actor: &Actor, input: Checks) -> Result<Outcome, ToolError> {
     if !matches!(actor, Actor::Human | Actor::System) {
-        return Err(ToolError::Forbidden("seul l’humain choisit les commandes que Zyvro exécute".into()));
+        return Err(ToolError::Forbidden("seul l’humain choisit les commandes qu’Atlas Editor exécute".into()));
     }
     let checks = input.normalized();
     let output = json!({ "checks": checks });
@@ -2130,7 +2130,7 @@ mod tests {
         run(&mut s, Actor::Manager, INTENT_MESSAGE, json!({ "intent": "I-1", "text": "C’est corrigé.", "title": "Autre chose" })).unwrap();
         let i = &s.intents[&IntentId(1)];
         assert_eq!((i.title(), i.messages.len()), ("Menu Hollowfield".to_owned(), 3));
-        // Ni les sessions ni Zyvro ne nomment ; un titre vide est refusé.
+        // Ni les sessions ni Atlas Editor ne nomment ; un titre vide est refusé.
         let session = run(&mut s, Actor::Agent("t-1".into()), INTENT_UPDATE, json!({ "intent": "I-1", "title": "x y z" }));
         assert!(matches!(session, Err(ToolError::Forbidden(_))));
         let system = run(&mut s, Actor::System, INTENT_UPDATE, json!({ "intent": "I-1", "title": "x y z" }));
@@ -2265,12 +2265,12 @@ mod tests {
         let mut s = ProjectState::default();
         let ask = json!({ "kind": "quota", "title": "Limite", "actions": [{ "id": "go/claude:seven_day:1", "label": "Continuer" }, { "id": "wait/claude:seven_day:1", "label": "Attendre" }] });
         run(&mut s, Actor::System, ASK_HUMAN, ask).unwrap();
-        // Seul Zyvro peut la clore ainsi ; l'humain choisit parmi les réponses proposées.
+        // Seul Atlas Editor peut la clore ainsi ; l'humain choisit parmi les réponses proposées.
         let close = json!({ "decision": "D-1", "answer": EXPIRED, "note": "La limite a été réinitialisée." });
         assert!(matches!(run(&mut s, Actor::Human, DECISION_RESOLVE, close.clone()), Err(ToolError::Invalid(_))));
         run(&mut s, Actor::System, DECISION_RESOLVE, close).unwrap();
         let r = s.decisions[&DecisionId(1)].resolution.clone().unwrap();
-        assert_eq!((r.answer.as_str(), r.label.as_str(), r.by), (EXPIRED, "Close par Zyvro", Actor::System));
+        assert_eq!((r.answer.as_str(), r.label.as_str(), r.by), (EXPIRED, "Close par Atlas Editor", Actor::System));
     }
 
     #[test]
@@ -2378,7 +2378,7 @@ mod tests {
         // La session l'ajoute (par son nom, sans le chemin, ça suffit), puis passe.
         run(&mut s, session.clone(), PROJECT_MAP_UPDATE, json!({ "text": "Workspace : `crates/*` pour les crates moteur.\n`crates/kage_i18n` : localisation.\nkage_vfs : système de fichiers virtuel, tests/boundaries.rs.", "note": "kage_vfs" })).unwrap();
         run(&mut s, session.clone(), TASK_UPDATE, review("T-1")).unwrap();
-        // Un fichier à la racine ne demande rien ; Zyvro et l'humain ne sont jamais retenus.
+        // Un fichier à la racine ne demande rien ; Atlas Editor et l'humain ne sont jamais retenus.
         run(&mut s, Actor::Agent("t-2".into()), TASK_UPDATE, json!({ "task": "T-2", "stage": "running" })).unwrap();
         run(&mut s, Actor::Agent("t-2".into()), TASK_UPDATE, review("T-2")).unwrap();
         let map = s.project_map.clone().unwrap();
@@ -2460,7 +2460,7 @@ mod tests {
         run(&mut s, Actor::Human, CHECKS_SET, checks).unwrap();
         let set = s.checks.clone().unwrap();
         assert_eq!((set.tests.as_deref(), set.format), (Some("cargo test"), None));
-        // Après : Zyvro les tient ; le format, non configuré, reste à la session.
+        // Après : Atlas Editor les tient ; le format, non configuré, reste à la session.
         let tests = json!({ "task": "T-1", "gates": [{ "gate": "tests", "state": "passed" }] });
         assert!(matches!(run(&mut s, session.clone(), TASK_UPDATE, tests.clone()), Err(ToolError::Forbidden(_))));
         run(&mut s, session, TASK_UPDATE, json!({ "task": "T-1", "gates": [{ "gate": "format", "state": "passed" }] })).unwrap();
@@ -2475,7 +2475,7 @@ mod tests {
         run(&mut s, Actor::System, TASK_UPDATE, json!({ "task": "T-1", "stage": "review", "agent": "t-1", "activity": "Fait et vérifié." })).unwrap();
         let verdict = json!({ "task": "T-1", "verdict": "approve", "summary": "Le brief est rempli." });
 
-        // Pas de relecture sans demande de Zyvro.
+        // Pas de relecture sans demande d'Atlas Editor.
         assert!(matches!(run(&mut s, reviewer.clone(), REVIEW_SUBMIT, verdict.clone()), Err(ToolError::Invalid(_))));
         // La session ne valide pas sa revue elle-même.
         let self_pass = json!({ "task": "T-1", "gates": [{ "gate": "review", "state": "passed" }] });
@@ -2723,7 +2723,7 @@ mod tests {
         assert_eq!(s.roadmap[0].status, MilestoneStatus::Active);
         assert_eq!(s.roadmap[0].criteria.len(), 2);
 
-        // Un jalon sans critère de sortie n'en est pas un ; les sessions et Zyvro n'en ajoutent pas.
+        // Un jalon sans critère de sortie n'en est pas un ; les sessions et Atlas Editor n'en ajoutent pas.
         let bare = json!({ "title": "Portage Linux", "goal": "Linux", "horizon": "later" });
         assert!(matches!(run(&mut s, Actor::Human, ROADMAP_ADD, bare), Err(ToolError::Invalid(_))));
         let session = Actor::Agent("t-1".into());
@@ -2752,7 +2752,7 @@ mod tests {
         assert!(run(&mut s, Actor::Manager, ROADMAP_UPDATE, json!({ "milestone": "R-1", "checks": [{ "criterion": 3, "met": true }] })).is_err());
         let reached = json!({ "milestone": "R-1", "status": "reached", "reason": "fini" });
         assert!(matches!(run(&mut s, Actor::Manager, ROADMAP_UPDATE, reached.clone()), Err(ToolError::Forbidden(_))));
-        // Zyvro, lui, ne fait que le dire atteint (à la validation d'une livraison).
+        // Atlas Editor, lui, ne fait que le dire atteint (à la validation d'une livraison).
         assert!(run(&mut s, Actor::System, ROADMAP_UPDATE, json!({ "milestone": "R-1", "title": "x" })).is_err());
         run(&mut s, Actor::System, ROADMAP_UPDATE, reached).unwrap();
         assert_eq!(s.milestone(MilestoneId(1)).unwrap().status, MilestoneStatus::Reached);
@@ -2784,7 +2784,7 @@ mod tests {
         // Pas de cycle, pas d'inconnu.
         assert!(run(&mut s, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-1", "depends_on": ["R-2"] })).is_err());
         assert!(run(&mut s, Actor::Human, ROADMAP_UPDATE, json!({ "milestone": "R-1", "depends_on": ["R-9"] })).is_err());
-        // Ni lancé avant R-1, ni par Zyvro.
+        // Ni lancé avant R-1, ni par Atlas Editor.
         let launch = json!({ "text": "Système de tâches", "milestone": "R-2" });
         assert!(matches!(run(&mut s, Actor::Human, INTENT_SUBMIT, launch.clone()), Err(ToolError::Invalid(_))));
         assert_eq!(s.milestone_phase(s.milestone(MilestoneId(2)).unwrap()), crate::roadmap::Phase::Blocked(MilestoneId(1)));
@@ -2816,7 +2816,7 @@ mod tests {
         run(&mut s, Actor::Human, ROADMAP_ADD, jalon("VFS de production", "now")).unwrap();
         run(&mut s, Actor::Human, ROADMAP_ADD, jalon("Sauvegardes cloud", "next")).unwrap();
         run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "Monte les archives" })).unwrap();
-        assert!(run(&mut s, Actor::System, INTENT_SUBMIT, json!({ "text": "Seul" })).is_err(), "Zyvro n’ouvre une intention que pour un jalon");
+        assert!(run(&mut s, Actor::System, INTENT_SUBMIT, json!({ "text": "Seul" })).is_err(), "Atlas Editor n’ouvre une intention que pour un jalon");
         run(&mut s, Actor::Manager, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-1" })).unwrap();
         assert_eq!(s.intents[&IntentId(1)].milestone, Some(MilestoneId(1)));
         run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-2" })).unwrap();

@@ -52,7 +52,7 @@ pub enum EventKind {
     IntentRenamed { intent: IntentId, name: String },
     /// Les réglages du projet, réécrits en entier.
     PolicyChanged { policy: Policy },
-    /// Ce que Zyvro a fait seul et que l'humain doit pouvoir retrouver.
+    /// Ce qu'Atlas Editor a fait seul et que l'humain doit pouvoir retrouver.
     Notice { text: String },
     TaskUpdated { task: TaskId, patch: TaskPatch },
     DecisionRequested { decision: Decision },
@@ -71,7 +71,7 @@ pub enum EventKind {
     },
     /// Une entrée du savoir retirée : fausse ou devenue inutile.
     KnowledgeRetired { id: KnowledgeId, retirement: Retirement },
-    /// Un lancement d'agent terminé et ce qu'il a consommé (constaté par Zyvro).
+    /// Un lancement d'agent terminé et ce qu'il a consommé (constaté par Atlas Editor).
     RunRecorded { run: Run },
     /// Une limite d'abonnement, telle qu'une CLI l'a rapportée.
     UsageObserved { limit: UsageLimit },
@@ -79,11 +79,11 @@ pub enum EventKind {
     ReviewSubmitted { task: TaskId, review: AgentReview },
     /// Les commandes de vérification du projet, acceptées par l'humain.
     ChecksConfigured { checks: Checks },
-    /// Un passage des vérifications sur la branche d'une tâche (constaté par Zyvro).
+    /// Un passage des vérifications sur la branche d'une tâche (constaté par Atlas Editor).
     ChecksRan { task: TaskId, run: CheckRun },
-    /// La vérification de la branche principale après une fusion (constatée par Zyvro).
+    /// La vérification de la branche principale après une fusion (constatée par Atlas Editor).
     MainChecked { check: MainCheck },
-    /// Un push de Zyvro vers le dépôt distant pour une intention, et la CI qui a suivi.
+    /// Un push d'Atlas Editor vers le dépôt distant pour une intention, et la CI qui a suivi.
     Published { publication: Publication },
     /// La carte du projet, réécrite en entier.
     ProjectMapUpdated { map: ProjectMap },
@@ -165,7 +165,7 @@ pub struct TaskPatch {
     pub release_agent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<String>,
-    /// Le compte rendu complet de la session (son dernier message), relevé par Zyvro.
+    /// Le compte rendu complet de la session (son dernier message), relevé par Atlas Editor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
     /// La tâche est close sans fusion, pour cette raison.

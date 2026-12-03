@@ -1,4 +1,4 @@
-﻿//! Moteur de Zyvro : l'état d'un projet, son journal sur disque, et le serveur
+﻿//! Moteur d'Atlas Editor : l'état d'un projet, son journal sur disque, et le serveur
 //! MCP local par lequel les agents agissent.
 //!
 //! Sobre en mémoire : un seul thread tokio pour le serveur, l'état courant

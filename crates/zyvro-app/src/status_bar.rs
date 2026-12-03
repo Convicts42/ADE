@@ -104,16 +104,16 @@ impl Workspace {
                 )
             })
             .child(div().flex_1().min_w(u(sp::S4)))
-            // Une nouvelle version est téléchargée : un clic l'installe et relance Zyvro.
+            // Une nouvelle version est téléchargée : un clic l'installe et relance Atlas Editor.
             .when_some(crate::updater::ready(), |bar, version| {
                 bar.child(
                     item_tinted("sb-update")
                         .text_color(Tone::Accent.text())
                         .font_weight(FontWeight::MEDIUM)
-                        .tooltip(ui::tooltip("Installe la mise à jour et relance Zyvro ; les sessions en cours reprennent leur conversation. Sinon, elle s’installe quand tu quittes Zyvro."))
+                        .tooltip(ui::tooltip("Installe la mise à jour et relance Atlas Editor ; les sessions en cours reprennent leur conversation. Sinon, elle s’installe quand tu quittes Atlas Editor."))
                         .on_click(cx.listener(|this, _, _, cx| this.restart_for_update(cx)))
                         .child(ui::icon(IconName::Refresh, 13., Tone::Accent.text()))
-                        .child(format!("Zyvro {version} · Redémarrer")),
+                        .child(format!("Atlas Editor {version} · Redémarrer")),
                 )
             })
             .child({

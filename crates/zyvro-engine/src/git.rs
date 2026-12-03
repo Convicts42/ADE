@@ -8,13 +8,13 @@
 //! Cargo exige pour réutiliser ses builds incrémentaux. La tâche garde son
 //! emplacement jusqu'à sa fusion (sa session y reprend sa conversation).
 //!
-//! Les tâches sont fusionnées et vérifiées sur la **branche de Zyvro**
+//! Les tâches sont fusionnées et vérifiées sur la **branche d'Atlas Editor**
 //! (`zyvro/integration`), dans son propre dossier (`.zyvro/worktrees/integration`,
 //! avec son `target/`) : le dossier du projet, celui de l'humain, n'est jamais
 //! touché pendant ce temps. Sa branche courante suit ensuite par avance rapide,
 //! quand il n'y a pas de modifications non commitées ([`follow`]) ; ce qu'il
-//! commite de son côté est intégré à la branche de Zyvro avant ([`integration`]).
-//! Les nouvelles tâches partent de la branche de Zyvro : elles voient le travail
+//! commite de son côté est intégré à la branche d'Atlas Editor avant ([`integration`]).
+//! Les nouvelles tâches partent de la branche d'Atlas Editor : elles voient le travail
 //! déjà fusionné, même si la branche de l'humain ne l'a pas encore.
 //!
 //! La revue montre le diff de la branche d'une tâche depuis son point de départ ;
@@ -39,15 +39,15 @@ pub fn worktree_dir(root: &Path, task: TaskId) -> PathBuf {
 
 const SLOT_PREFIX: &str = "slot-";
 
-/// La branche de Zyvro, où les tâches sont fusionnées et vérifiées.
+/// La branche d'Atlas Editor, où les tâches sont fusionnées et vérifiées.
 pub const INTEGRATION: &str = "zyvro/integration";
 
-/// Le dossier de la branche de Zyvro.
+/// Le dossier de la branche d'Atlas Editor.
 pub fn integration_dir(root: &Path) -> PathBuf {
     root.join(DATA_DIR).join("worktrees").join("integration")
 }
 
-/// D'où partent les tâches et leurs diffs : la branche de Zyvro si elle existe,
+/// D'où partent les tâches et leurs diffs : la branche d'Atlas Editor si elle existe,
 /// sinon la branche courante du projet.
 pub fn base_ref(root: &Path) -> &'static str {
     if branch_exists(root, INTEGRATION) { INTEGRATION } else { "HEAD" }
@@ -66,7 +66,7 @@ fn conflicted(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Prépare la branche de Zyvro et son dossier (créés depuis la branche courante
+/// Prépare la branche d'Atlas Editor et son dossier (créés depuis la branche courante
 /// du projet), et y intègre ce que l'humain a commité de son côté depuis.
 /// Renvoie son dossier.
 pub fn integration(root: &Path) -> Result<PathBuf, String> {
@@ -83,7 +83,7 @@ pub fn integration(root: &Path) -> Result<PathBuf, String> {
             git_text(root, &["worktree", "add", "-b", INTEGRATION, &path, "HEAD"])?;
         }
     }
-    // Le dossier de Zyvro n'a jamais rien en cours : un reste d'opération interrompue part.
+    // Le dossier d'Atlas Editor n'a jamais rien en cours : un reste d'opération interrompue part.
     if is_dirty(&dir) {
         git_text(&dir, &["reset", "--hard", "--quiet"])?;
     }
@@ -100,7 +100,7 @@ pub fn integration(root: &Path) -> Result<PathBuf, String> {
                 return Err(if files.is_empty() {
                     e
                 } else {
-                    format!("ta branche {user} et celle de Zyvro modifient les mêmes lignes ({})", files.join(", "))
+                    format!("ta branche {user} et celle d’Atlas Editor modifient les mêmes lignes ({})", files.join(", "))
                 });
             }
         }
@@ -108,23 +108,23 @@ pub fn integration(root: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Où en est la branche courante du projet par rapport à celle de Zyvro.
+/// Où en est la branche courante du projet par rapport à celle d'Atlas Editor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Follow {
-    /// Elle a tout le travail de Zyvro.
+    /// Elle a tout le travail d'Atlas Editor.
     UpToDate,
     /// Elle vient d'avancer de ce nombre de commits.
     Advanced(u32),
     /// Ce nombre de commits attendent : le dossier a des modifications non commitées.
     Dirty(u32),
-    /// L'humain a commité de son côté : Zyvro intègre son travail d'abord.
+    /// L'humain a commité de son côté : Atlas Editor intègre son travail d'abord.
     Diverged(u32),
     /// Le dossier n'est sur aucune branche.
     Detached,
     Failed(String),
 }
 
-/// Combien de commits la branche de Zyvro a d'avance sur la branche courante.
+/// Combien de commits la branche d'Atlas Editor a d'avance sur la branche courante.
 pub fn ahead(root: &Path) -> u32 {
     let Some(user) = current_branch(root) else { return 0 };
     if !branch_exists(root, INTEGRATION) {
@@ -133,7 +133,7 @@ pub fn ahead(root: &Path) -> u32 {
     git_text(root, &["rev-list", "--count", &format!("{user}..{INTEGRATION}")]).ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0)
 }
 
-/// Fait suivre la branche de Zyvro à la branche courante du projet, par avance
+/// Fait suivre la branche d'Atlas Editor à la branche courante du projet, par avance
 /// rapide, si le dossier n'a pas de modifications non commitées. Ne touche à
 /// rien sinon.
 pub fn follow(root: &Path) -> Follow {
@@ -186,7 +186,7 @@ pub fn upstream(root: &Path) -> Option<Upstream> {
     Some(Upstream { remote, branch: merge.trim_start_matches("refs/heads/").to_owned(), url })
 }
 
-/// Pousse la branche de Zyvro vers l'amont du projet. Ce que l'amont a reçu
+/// Pousse la branche d'Atlas Editor vers l'amont du projet. Ce que l'amont a reçu
 /// d'ailleurs (une PR fusionnée sur GitHub, un push d'une autre machine) est
 /// intégré d'abord ; s'il modifie les mêmes lignes, rien ne part. Rend le
 /// commit poussé, en entier.
@@ -206,7 +206,7 @@ pub fn publish(root: &Path, up: &Upstream) -> Result<String, String> {
                 return Err(if files.is_empty() {
                     e
                 } else {
-                    format!("{}/{} et la branche de Zyvro modifient les mêmes lignes ({})", up.remote, up.branch, files.join(", "))
+                    format!("{}/{} et la branche d’Atlas Editor modifient les mêmes lignes ({})", up.remote, up.branch, files.join(", "))
                 });
             }
         }
@@ -248,7 +248,7 @@ pub fn task_dir(root: &Path, task: TaskId) -> Option<PathBuf> {
     slots(root).into_iter().find(|(_, _, t)| *t == Some(task)).map(|(_, dir, _)| dir).filter(|dir| is_worktree(dir))
 }
 
-/// Le dossier d'un worktree de Zyvro (`.zyvro/worktrees/…`) : ce au-dessus de
+/// Le dossier d'un worktree d'Atlas Editor (`.zyvro/worktrees/…`) : ce au-dessus de
 /// quoi Git ne doit jamais chercher de dépôt pour lui. Sans cette limite, un
 /// emplacement vide ou effacé à moitié laisserait Git remonter jusqu'au dépôt
 /// du projet et y appliquer `reset --hard`, `clean`, `switch`… sur le dossier
@@ -384,10 +384,10 @@ pub fn identity_env(name: &str, email: &str) -> [(&'static str, String); 4] {
     ]
 }
 
-/// L'identité à donner aux commits de Zyvro et de ses sessions dans ce dépôt,
+/// L'identité à donner aux commits d'Atlas Editor et de ses sessions dans ce dépôt,
 /// quand Git n'en a aucune (ni `user.name` ni `user.email`, ni variables
-/// d'environnement) : celle du dernier commit du projet, sinon « Zyvro ». Sans
-/// elle, une fusion ou une annulation échouerait selon la façon dont Zyvro a
+/// d'environnement) : celle du dernier commit du projet, sinon « Atlas Editor ». Sans
+/// elle, une fusion ou une annulation échouerait selon la façon dont Atlas Editor a
 /// été lancé. `None` : Git en a déjà une. Relevée à chaque commit (rares).
 pub fn commit_identity(dir: &Path) -> Identity {
     let raw = |args: &[&str]| {
@@ -408,7 +408,7 @@ pub fn commit_identity(dir: &Path) -> Identity {
         let (name, email) = text.split_once('\0')?;
         (!name.is_empty() && !email.is_empty()).then(|| (name.to_owned(), email.to_owned()))
     });
-    Some(last.unwrap_or_else(|| ("Zyvro".to_owned(), "zyvro@localhost".to_owned())))
+    Some(last.unwrap_or_else(|| ("Atlas Editor".to_owned(), "zyvro@localhost".to_owned())))
 }
 
 /// La sortie standard si Git réussit, sinon son message d'erreur.
@@ -444,7 +444,7 @@ pub fn branch_head(root: &Path, task: TaskId) -> Option<String> {
     git_text(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", task_branch(task))]).ok().map(|s| s.trim().to_owned())
 }
 
-/// Ce que l'état du dossier ne regarde jamais : le dossier de Zyvro, même si
+/// Ce que l'état du dossier ne regarde jamais : le dossier d'Atlas Editor, même si
 /// le projet l'a commité (son journal change sans cesse).
 const NOT_THE_PROJECT: &str = ":(exclude).zyvro";
 
@@ -454,7 +454,7 @@ pub fn is_dirty(dir: &Path) -> bool {
     git_text(dir, &["status", "--porcelain", "--untracked-files=no", "--", ".", NOT_THE_PROJECT]).map_or(true, |s| !s.trim().is_empty())
 }
 
-/// Le projet a commité le dossier de Zyvro (un `git add -A` avant que Zyvro
+/// Le projet a commité le dossier d'Atlas Editor (un `git add -A` avant qu'Atlas Editor
 /// ne l'exclue) : son journal se retrouve dans l'historique et dans chaque
 /// emplacement de travail.
 pub fn tracks_data_dir(root: &Path) -> bool {
@@ -469,7 +469,7 @@ pub fn untrack_data_dir(root: &Path) -> Result<String, String> {
         return Err("des changements sont déjà indexés dans ton dossier : commite-les ou retire-les de l’index, puis réessaie".to_owned());
     }
     git_text(root, &["rm", "-r", "-q", "--cached", "--", DATA_DIR])?;
-    let message = "Retire .zyvro du suivi Git (le journal de Zyvro reste local)";
+    let message = "Retire .zyvro du suivi Git (le journal d’Atlas Editor reste local)";
     if let Err(e) = git_text(root, &["commit", "-q", "-m", message]) {
         // Rien ne reste à moitié fait : les fichiers redeviennent suivis.
         let _ = git(root, &["reset", "-q", "--", DATA_DIR]);
@@ -496,13 +496,13 @@ pub fn task_diff(root: &Path, task: TaskId) -> Result<Vec<FileDiff>, String> {
 }
 
 /// Ce que la dernière fusion de la tâche a apporté (sa branche, une fois
-/// supprimée) : le diff de son commit « Fusionne T-n » sur la branche de Zyvro,
+/// supprimée) : le diff de son commit « Fusionne T-n » sur la branche d'Atlas Editor,
 /// par rapport à son premier parent. Avec ce commit.
 pub fn merged_task_diff(root: &Path, task: TaskId) -> Result<(String, Vec<FileDiff>), String> {
     let grep = format!("--grep=Fusionne {task} :");
     let sha = git_text(root, &["log", base_ref(root), "--merges", "-F", &grep, "-1", "--format=%H"])?.trim().to_owned();
     if sha.is_empty() {
-        return Err(format!("aucune fusion de {task} sur la branche de Zyvro"));
+        return Err(format!("aucune fusion de {task} sur la branche d’Atlas Editor"));
     }
     let text = git_text(root, &["diff", "--no-color", "--no-ext-diff", "--find-renames", &format!("{sha}^1"), &sha])?;
     Ok((sha, parse_unified(&text)))
@@ -534,7 +534,7 @@ pub enum MergeOutcome {
     Failed(String),
 }
 
-/// Fusionne la branche de la tâche dans la branche de Zyvro (`--no-ff`, pour
+/// Fusionne la branche de la tâche dans la branche d'Atlas Editor (`--no-ff`, pour
 /// garder la trace de la tâche dans l'historique), dans son dossier : celui du
 /// projet n'est pas touché.
 pub fn merge_task(root: &Path, task: TaskId, title: &str) -> MergeOutcome {
@@ -556,7 +556,7 @@ pub fn merge_task(root: &Path, task: TaskId, title: &str) -> MergeOutcome {
         }
         Ok(out) => {
             let files = conflicted(&dir);
-            // Ne jamais laisser la branche de Zyvro au milieu d'une fusion.
+            // Ne jamais laisser la branche d'Atlas Editor au milieu d'une fusion.
             let _ = git(&dir, &["merge", "--abort"]);
             if files.is_empty() {
                 MergeOutcome::Failed(String::from_utf8_lossy(&out.stderr).trim().to_owned())
@@ -630,10 +630,10 @@ pub fn live_merges(root: &Path, tasks: &[TaskId]) -> Result<Vec<(String, TaskId)
     Ok(merges)
 }
 
-/// Les fusions de tâches que la branche de Zyvro porterait sur celle du projet
+/// Les fusions de tâches que la branche d'Atlas Editor porterait sur celle du projet
 /// sans qu'une vérification après fusion les ait couvertes : ni dans la
 /// branche du projet, ni avant `checked` (le dernier commit vérifié, réussi ou
-/// non). La plus récente d'abord. Une vérification interrompue (Zyvro fermé
+/// non). La plus récente d'abord. Une vérification interrompue (Atlas Editor fermé
 /// pendant qu'elle tournait) laisse sa fusion ici.
 pub fn unchecked_merges(root: &Path, checked: Option<&str>) -> Vec<(String, TaskId)> {
     if !branch_exists(root, INTEGRATION) {
@@ -694,7 +694,7 @@ pub fn cleanup_task(root: &Path, task: TaskId) {
     } else if let Some((_, slot, _)) = slots(root).into_iter().find(|(_, _, t)| *t == Some(task)) {
         let _ = git(&slot, &["switch", "--detach", "--quiet"]);
     }
-    // `-d` : seulement si elle est bien fusionnée — dans la branche de Zyvro.
+    // `-d` : seulement si elle est bien fusionnée — dans la branche d'Atlas Editor.
     let integration = integration_dir(root);
     let at = if integration.join(".git").exists() { integration } else { root.to_path_buf() };
     let _ = git(&at, &["branch", "-d", &task_branch(task)]);
@@ -734,7 +734,7 @@ mod tests {
         run(&["config", "user.name", "zyvro"]);
         run(&["config", "user.email", "zyvro@localhost"]);
         run(&["config", "core.autocrlf", "false"]);
-        // Comme Zyvro le fait à l'ouverture : son dossier n'entre pas dans les commits.
+        // Comme Atlas Editor le fait à l'ouverture : son dossier n'entre pas dans les commits.
         std::fs::create_dir_all(dir.join(".git").join("info")).unwrap();
         std::fs::write(dir.join(".git").join("info").join("exclude"), "/.zyvro/\n").unwrap();
         std::fs::write(dir.join("README.md"), "# Projet\n\nUne ligne.\n").unwrap();
@@ -853,7 +853,7 @@ mod tests {
         assert!(merges[1].0.starts_with(&first));
         let shas: Vec<String> = merges.into_iter().map(|(sha, _)| sha).collect();
         revert_merges(&dir, &shas, "Annule l’intention I-1").unwrap();
-        assert!(matches!(follow(&dir), Follow::Advanced(_)), "main suit la branche de Zyvro");
+        assert!(matches!(follow(&dir), Follow::Advanced(_)), "main suit la branche d’Atlas Editor");
         assert!(!dir.join("A.md").exists() && !dir.join("B.md").exists());
         assert!(dir.join("C.md").exists(), "le travail des autres intentions reste");
         run(&["rm", "-q", "C.md"]);
@@ -952,7 +952,7 @@ En cours d'écriture.
         commit_on_branch(&dir, "zyvro/T-12", "B.md", "b\n");
         let MergeOutcome::Merged { commit: second, .. } = merge_task(&dir, TaskId(12), "B") else { panic!() };
         let tasks = |checked: Option<&str>| unchecked_merges(&dir, checked).into_iter().map(|(_, t)| t).collect::<Vec<_>>();
-        // Zyvro fermé pendant les vérifications : rien n'est couvert.
+        // Atlas Editor fermé pendant les vérifications : rien n'est couvert.
         assert_eq!(tasks(None), vec![TaskId(12), TaskId(1)], "la plus récente d’abord");
         assert_eq!(tasks(Some(&first)), vec![TaskId(12)], "ce qui précède le commit vérifié est couvert");
         assert_eq!(tasks(Some(&second)), Vec::<TaskId>::new());
@@ -976,11 +976,11 @@ En cours d'écriture.
         assert_eq!(git_text(&zyvro, &["log", "-1", "--format=%s"]).unwrap().trim(), "Annule la fusion de T-3");
         assert!(branch_exists(&dir, "zyvro/T-3"), "la branche reste, pour reprendre le travail");
 
-        // La recette donnée à la session : intégrer la branche de Zyvro, annuler l'annulation.
+        // La recette donnée à la session : intégrer la branche d'Atlas Editor, annuler l'annulation.
         let run = |args: &[&str]| assert!(git(&dir, args).unwrap().status.success(), "git {args:?}");
         run(&["checkout", "-q", "zyvro/T-3"]);
         run(&["merge", "-q", "--no-edit", INTEGRATION]);
-        assert!(!dir.join("HELLO.md").exists(), "la branche de Zyvro apporte l'annulation");
+        assert!(!dir.join("HELLO.md").exists(), "la branche d’Atlas Editor apporte l'annulation");
         run(&["revert", "--no-edit", &revert]);
         assert!(dir.join("HELLO.md").exists(), "le travail est rétabli sur la branche");
         std::fs::remove_dir_all(dir).ok();
@@ -1042,7 +1042,7 @@ En cours d'écriture.
         let run = |args: &[&str]| assert!(git(&dir, args).unwrap().status.success(), "git {args:?}");
         commit_on_branch(&dir, "zyvro/T-3", "A.md", "a\n");
         std::fs::write(dir.join("README.md"), "modifié sans commit\n").unwrap();
-        assert!(matches!(merge_task(&dir, TaskId(3), "A"), MergeOutcome::Merged { .. }), "la fusion se fait chez Zyvro");
+        assert!(matches!(merge_task(&dir, TaskId(3), "A"), MergeOutcome::Merged { .. }), "la fusion se fait chez Atlas Editor");
         assert_eq!(follow(&dir), Follow::Dirty(2), "main attend ton dossier");
         assert_eq!(std::fs::read_to_string(dir.join("README.md")).unwrap(), "modifié sans commit\n", "ton travail en cours reste");
         run(&["checkout", "--", "README.md"]);
@@ -1050,26 +1050,26 @@ En cours d'écriture.
         assert!(dir.join("A.md").exists());
         assert_eq!(follow(&dir), Follow::UpToDate);
 
-        // Tu commites de ton côté pendant que Zyvro fusionne : ton travail est intégré d'abord.
+        // Tu commites de ton côté pendant qu'Atlas Editor fusionne : ton travail est intégré d'abord.
         commit_on_branch(&dir, "zyvro/T-4", "B.md", "b\n");
         std::fs::write(dir.join("MOI.md"), "à moi\n").unwrap();
         run(&["add", "MOI.md"]);
         run(&["commit", "-qm", "Mon travail"]);
         assert!(matches!(merge_task(&dir, TaskId(4), "B"), MergeOutcome::Merged { .. }));
-        assert!(integration_dir(&dir).join("MOI.md").exists(), "ton commit est dans la branche de Zyvro");
+        assert!(integration_dir(&dir).join("MOI.md").exists(), "ton commit est dans la branche d’Atlas Editor");
         assert!(matches!(follow(&dir), Follow::Advanced(_)));
         assert!(dir.join("B.md").exists() && dir.join("MOI.md").exists());
-        // Puis encore un commit à toi seul : la branche de Zyvro le reprend.
+        // Puis encore un commit à toi seul : la branche d'Atlas Editor le reprend.
         std::fs::write(dir.join("MOI.md"), "encore\n").unwrap();
         run(&["commit", "-qam", "Encore moi"]);
-        assert_eq!(follow(&dir), Follow::UpToDate, "rien de neuf chez Zyvro");
+        assert_eq!(follow(&dir), Follow::UpToDate, "rien de neuf chez Atlas Editor");
         assert_eq!(merge_task(&dir, TaskId(9), "absente"), MergeOutcome::Missing);
         std::fs::remove_dir_all(dir).ok();
     }
 
     /// Le cas de bot-bcso le 2 décembre : `git add -A` avait commité `.zyvro/`
-    /// avant que Zyvro ne l'exclue ; son journal changeant sans cesse, main ne
-    /// suivait jamais et onze fusions sont restées chez Zyvro.
+    /// avant qu'Atlas Editor ne l'exclue ; son journal changeant sans cesse, main ne
+    /// suivait jamais et onze fusions sont restées chez Atlas Editor.
     #[test]
     fn a_committed_zyvro_folder_never_holds_main_back_and_can_leave_git() {
         let dir = repo("tracked");
@@ -1125,7 +1125,7 @@ En cours d'écriture.
     }
 
     /// Le dépôt d'AGE : origin/main suivi, et l'humain poussait à la main
-    /// après chaque intention. Zyvro pousse lui-même, et intègre d'abord ce que
+    /// après chaque intention. Atlas Editor pousse lui-même, et intègre d'abord ce que
     /// l'amont a reçu d'ailleurs.
     #[test]
     fn zyvro_pushes_to_the_upstream_and_takes_in_what_arrived_there() {
@@ -1160,7 +1160,7 @@ En cours d'écriture.
         assert_eq!(follow(&dir), Follow::Advanced(4), "main suit : la tâche, sa fusion, le commit d'ailleurs et son intégration");
         assert_eq!(publish(&dir, &up).unwrap(), pushed, "rien de neuf : le même commit");
 
-        // Un amont qui modifie les mêmes lignes : rien ne part, et la branche de Zyvro reste propre.
+        // Un amont qui modifie les mêmes lignes : rien ne part, et la branche d'Atlas Editor reste propre.
         git_text(&elsewhere, &["pull", "-q", "--ff-only"]).unwrap();
         std::fs::write(elsewhere.join("README.md"), "ailleurs\n").unwrap();
         git_text(&elsewhere, &["commit", "-q", "-am", "Change le README"]).unwrap();

@@ -330,14 +330,14 @@ impl Workspace {
                                 if maximized { WindowGlyph::Restore } else { WindowGlyph::Maximize },
                                 if maximized { "Restaurer" } else { "Agrandir" },
                             ))
-                            .child(window_button("win-close", WindowControlArea::Close, WindowGlyph::Close, "Fermer : Zyvro continue en arrière-plan"))
+                            .child(window_button("win-close", WindowControlArea::Close, WindowGlyph::Close, "Fermer : Atlas Editor continue en arrière-plan"))
                     }),
             )
     }
 }
 
 /// La place des trois boutons de macOS (fermer, réduire, agrandir), en px
-/// réels : ils ne suivent pas le zoom de Zyvro.
+/// réels : ils ne suivent pas le zoom d'Atlas Editor.
 const MAC_TRAFFIC_LIGHTS_W: f32 = 80.;
 
 /// Le logo et son chevron (`.ui-tbm-app`) : la porte du menu de l'app.
@@ -358,7 +358,7 @@ fn logo_tile(open: bool, cx: &mut Context<Workspace>) -> impl IntoElement + use<
         .when(open, |d| d.bg(theme::bg_hover()))
         .hover(|s| s.bg(theme::bg_hover()))
         .active(|s| s.bg(theme::bg_active()))
-        .tooltip(ui::tooltip_keys("Menu de Zyvro", &["Alt"]))
+        .tooltip(ui::tooltip_keys("Menu d’Atlas Editor", &["Alt"]))
         .on_click(cx.listener(|this, _, w, cx| this.run(Action::ToggleAppMenu, w, cx)))
         .child(ui::logo(22.))
         .child(ui::icon_hover(IconName::ChevronDown, 12., theme::text_tertiary(), theme::text_secondary()))

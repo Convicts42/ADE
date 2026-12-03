@@ -182,7 +182,7 @@ index 1111111..2222222 100644\r
  # Atelier de test\r
  \r
 -Un petit dépôt.\r
-+Un petit dépôt pour essayer Zyvro.\r
++Un petit dépôt pour essayer Atlas Editor.\r
 +\r
 +Commencez par le [mot d’accueil](HELLO.md).\r
 \\ No newline at end of file\r

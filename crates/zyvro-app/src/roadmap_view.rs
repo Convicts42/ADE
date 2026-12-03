@@ -279,15 +279,15 @@ Ne planifie aucune tâche : je garderai ou écarterai tes propositions.";
         self.submit_roadmap_intent(text, window, cx);
     }
 
-    /// La roadmap écrite dans le dépôt devient celle de Zyvro : le manager en
+    /// La roadmap écrite dans le dépôt devient celle d'Atlas Editor : le manager en
     /// propose les jalons, puis une tâche retire les fichiers, qui feraient doublon.
     pub(crate) fn import_roadmap(&mut self, files: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let list = files.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>().join(", ");
         let text = format!(
-            "Reprends la roadmap écrite dans le dépôt ({list}) dans la feuille de route de Zyvro, qui la remplace. \
+            "Reprends la roadmap écrite dans le dépôt ({list}) dans la feuille de route d’Atlas Editor, qui la remplace. \
 Pour chaque jalon encore à faire, propose un jalon (zyvro_roadmap_add) : objectif, périmètre, critères de sortie vérifiables, dépendances, horizon (le prochain en Maintenant). \
 Un reste d’un jalon presque fini (une preuve à consigner, une vérification) ne fait pas un jalon : intègre-le à un critère du jalon qui le suit, ou dis-le-moi. \
-Les jalons déjà livrés ne sont pas à reprendre. Puis propose une tâche qui supprime ces fichiers et ce qui y renvoie (README, carte du projet, autres documents) : la feuille de route de Zyvro est désormais la seule."
+Les jalons déjà livrés ne sont pas à reprendre. Puis propose une tâche qui supprime ces fichiers et ce qui y renvoie (README, carte du projet, autres documents) : la feuille de route d’Atlas Editor est désormais la seule."
         );
         self.submit_roadmap_intent(&text, window, cx);
     }

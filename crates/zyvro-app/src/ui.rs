@@ -1,4 +1,4 @@
-//! La bibliothèque de composants du design system Zyvro (voir `design/zds.css`).
+//! La bibliothèque de composants du design system Atlas Editor (voir `design/zds.css`).
 //!
 //! Tout écran se construit avec ces pièces : elles portent les états
 //! (survol, pressé, sélectionné, focus, désactivé), les échelles de
@@ -773,7 +773,7 @@ pub fn tag(t: impl Into<SharedString>) -> Div {
         .child(div().truncate().child(t.into()))
 }
 
-/// Marque d'identité d'un agent (Claude, Codex, Zyvro) : petite étiquette teintée.
+/// Marque d'identité d'un agent (Claude, Codex, Atlas Editor) : petite étiquette teintée.
 pub fn identity_mark(who: Identity, t: impl Into<SharedString>) -> Div {
     div()
         .flex()
@@ -808,7 +808,7 @@ pub fn icon_hover(name: IconName, s: f32, color: Rgba, hover: Rgba) -> Svg {
     icon(name, s, color).group_hover(HOVER, move |st| st.text_color(hover))
 }
 
-/// Le logo Zyvro (le dégradé de marque n'existe que là).
+/// Le logo Atlas Editor (le dégradé de marque n'existe que là).
 pub fn logo(s: f32) -> impl IntoElement {
     img(LOGO_PATH).size(u(s)).flex_none()
 }
@@ -1426,12 +1426,12 @@ pub fn menu_item(id: impl Into<ElementId>, icon_name: IconName, label_text: impl
 // ---------------------------------------------------------------------------
 
 /// Le logo d'un fournisseur (Claude, OpenAI pour Codex) dans sa couleur de
-/// marque ; l'étincelle pour Zyvro.
+/// marque ; l'étincelle pour Atlas Editor.
 pub fn provider_logo(who: Identity, size: f32) -> gpui_kit::AnyElement {
     match who {
         Identity::Claude => svg().path(crate::assets::BRAND_CLAUDE).size(u(size)).flex_none().text_color(who.logo()).into_any_element(),
         Identity::Gpt => svg().path(crate::assets::BRAND_CODEX).size(u(size)).flex_none().text_color(who.logo()).into_any_element(),
-        Identity::Zyvro => icon(IconName::Sparkle, size, who.fg()).into_any_element(),
+        Identity::Atlas => icon(IconName::Sparkle, size, who.fg()).into_any_element(),
     }
 }
 

@@ -6,7 +6,7 @@
 //!
 //! Le banc fabrique un petit workspace (une grosse crate `lourd`, une crate
 //! `appli` qui en dépend), puis enchaîne deux tâches qui ne touchent que
-//! `appli`, comme Zyvro : la première s'installe dans un emplacement, build,
+//! `appli`, comme Atlas Editor : la première s'installe dans un emplacement, build,
 //! committe et fusionne ; la seconde reprend le même emplacement et build à
 //! son tour. Pour comparer, la seconde tâche est aussi buildée dans un
 //! worktree neuf, comme avant les emplacements.
@@ -23,7 +23,7 @@ fn run(dir: &Path, program: &str, args: &[&str]) {
     assert!(out.status.success(), "{program} {args:?} : {}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// `cargo build` dans `dir`, avec un `target/` à lui (pas celui de Zyvro) ;
+/// `cargo build` dans `dir`, avec un `target/` à lui (pas celui d'Atlas Editor) ;
 /// renvoie la durée et les crates recompilées.
 fn build(dir: &Path) -> (f64, Vec<String>) {
     let start = Instant::now();
@@ -48,7 +48,7 @@ fn build(dir: &Path) -> (f64, Vec<String>) {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    // Absolu, comme la racine d'un projet ouvert par Zyvro : Git résout les
+    // Absolu, comme la racine d'un projet ouvert par Atlas Editor : Git résout les
     // chemins de worktree depuis la racine du dépôt.
     let root = std::path::absolute(args.next().expect("dossier")).unwrap();
     let functions: usize = args.next().and_then(|n| n.parse().ok()).unwrap_or(3000);

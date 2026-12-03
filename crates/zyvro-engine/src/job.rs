@@ -1,14 +1,14 @@
-//! Les agents meurent avec Zyvro.
+//! Les agents meurent avec Atlas Editor.
 //!
 //! Sous Windows, un processus enfant survit à son parent. Chaque agent est donc
 //! rattaché à un « Job Object » réglé pour tuer tous ses membres (et leurs
 //! propres enfants) quand la dernière poignée se ferme, c'est-à-dire quand
-//! Zyvro s'arrête, même brutalement. Aucune session ne reste orpheline à
+//! Atlas Editor s'arrête, même brutalement. Aucune session ne reste orpheline à
 //! consommer de la mémoire.
 //!
 //! Sous macOS et Linux, chaque agent démarre dans son propre groupe de
 //! processus ([`prepare`]) : l'arrêter arrête aussi ce qu'il a lancé (cargo,
-//! les tests, un serveur), et Zyvro arrête tous les groupes encore vivants en
+//! les tests, un serveur), et Atlas Editor arrête tous les groupes encore vivants en
 //! quittant ([`stop_all`]).
 
 #[cfg(windows)]
@@ -101,14 +101,14 @@ pub fn prepare(cmd: &mut tokio::process::Command) {
     let _ = cmd;
 }
 
-/// Rattache au job de Zyvro un processus lancé hors de tokio (un shell
+/// Rattache au job d'Atlas Editor un processus lancé hors de tokio (un shell
 /// intégré), par sa poignée Windows.
 #[cfg(windows)]
 pub fn adopt_handle(process: std::os::windows::io::RawHandle) {
     imp::adopt(process);
 }
 
-/// Rattache le processus `child` au job de Zyvro (Windows), ou retient son
+/// Rattache le processus `child` au job d'Atlas Editor (Windows), ou retient son
 /// groupe pour l'arrêter en quittant (macOS, Linux).
 pub fn adopt(child: &tokio::process::Child) {
     #[cfg(windows)]
@@ -144,7 +144,7 @@ pub fn forget(pid: Option<u32>) {
 }
 
 /// Attend que le processus `pid` soit terminé, au plus `timeout` ; vrai s'il
-/// l'est. Sert au redémarrage après une mise à jour : le nouveau Zyvro attend
+/// l'est. Sert au redémarrage après une mise à jour : le nouvel Atlas Editor attend
 /// que l'ancien ait rendu ses projets.
 pub fn wait_for_exit(pid: u32, timeout: std::time::Duration) -> bool {
     #[cfg(windows)]
@@ -182,7 +182,7 @@ pub fn wait_for_exit(pid: u32, timeout: std::time::Duration) -> bool {
     }
 }
 
-/// Zyvro quitte : sous macOS et Linux, les agents encore en vie s'arrêtent
+/// Atlas Editor quitte : sous macOS et Linux, les agents encore en vie s'arrêtent
 /// avec lui (sous Windows, le job s'en charge).
 pub fn stop_all() {
     #[cfg(unix)]

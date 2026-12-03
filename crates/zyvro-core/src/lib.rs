@@ -1,4 +1,4 @@
-﻿//! Cœur de Zyvro, la passerelle entre des agents et un humain.
+﻿//! Cœur d'Atlas Editor, la passerelle entre des agents et un humain.
 //!
 //! Ce crate ne dépend d'aucune interface et ne fait aucune entrée-sortie. Il
 //! porte le domaine (intentions, tâches, décisions, savoir), le journal

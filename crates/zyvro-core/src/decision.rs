@@ -96,7 +96,7 @@ impl DecisionKind {
                 a("ignore", "Ignorer", Some("L"), Variant::Ghost),
             ],
             // Une question propose ses propres réponses ; plan et livraison
-            // reçoivent celles de Zyvro.
+            // reçoivent celles d'Atlas Editor.
             DecisionKind::Question | DecisionKind::Plan | DecisionKind::Delivery => Vec::new(),
         }
     }

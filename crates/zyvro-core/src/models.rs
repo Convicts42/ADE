@@ -168,7 +168,7 @@ C’est ce qui décide de la qualité et de ce que consomme l’abonnement de l�
 - fable : le plus capable, deux fois opus. Seulement pour ce qui a résisté à opus ou qui est clairement hors de sa portée.
 Effort : low pour un changement trivial et sans ambiguïté ; medium pour une tâche courante bien spécifiée ; high dès qu’il faut du jugement ou toucher plusieurs fichiers ; xhigh pour une tâche difficile ou longue où une erreur coûte cher ; max exceptionnellement, quand la justesse compte plus que tout. \
 Pour une tâche de jugement, un modèle plus capable à effort moindre vaut mieux qu’un petit modèle poussé au maximum. \
-Les réglages plafonnent les sessions à {} et à l’effort {} : au-dessus, Zyvro ramène au plafond. Quand une tâche revient (vérifications ou relecture en échec), Zyvro relance sa session avec un cran d’effort de plus : inutile de viser haut « au cas où ».",
+Les réglages plafonnent les sessions à {} et à l’effort {} : au-dessus, Atlas Editor ramène au plafond. Quand une tâche revient (vérifications ou relecture en échec), Atlas Editor relance sa session avec un cran d’effort de plus : inutile de viser haut « au cas où ».",
         max_model.cli(),
         max_effort.cli()
     )

@@ -8,7 +8,7 @@
 //! set ZYVRO_AGENTS=off & target\debug\zyvro.exe <dossier>
 //! ```
 //!
-//! Lancer Zyvro avec `ZYVRO_AGENTS=off` : sinon le manager répondrait pour de vrai.
+//! Lancer Atlas Editor avec `ZYVRO_AGENTS=off` : sinon le manager répondrait pour de vrai.
 
 use std::path::Path;
 use std::process::Command;
@@ -47,7 +47,7 @@ fn main() {
     std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
     std::fs::write(root.join("src/main.rs"), "mod textures;\n\nfn main() {\n    println!(\"démo\");\n}\n").unwrap();
     std::fs::write(root.join("src/textures/mod.rs"), "pub fn load(path: &str) -> Vec<u8> {\n    std::fs::read(path).unwrap_or_default()\n}\n").unwrap();
-    std::fs::write(root.join("README.md"), "# Démo\n\nUn petit moteur de rendu pour regarder Zyvro.\n").unwrap();
+    std::fs::write(root.join("README.md"), "# Démo\n\nUn petit moteur de rendu pour regarder Atlas Editor.\n").unwrap();
     std::fs::write(root.join(".gitignore"), ".zyvro/\n").unwrap();
     git(root, &["init", "-q", "-b", "main"]);
     git(root, &["add", "."]);
@@ -159,9 +159,9 @@ fn main() {
     });
     e.record(read).expect("lecture des fils");
 
-    // Ce que Zyvro demanderait lui-même : le plan à lancer, la livraison à valider.
+    // Ce qu'Atlas Editor demanderait lui-même : le plan à lancer, la livraison à valider.
     for ask in e.read(zyvro_engine::orchestrator::pending_asks) {
-        println!("demande de Zyvro : {}", call(&e, &sys, ASK_HUMAN, ask));
+        println!("demande d’Atlas Editor : {}", call(&e, &sys, ASK_HUMAN, ask));
     }
 
     // Savoir.
@@ -193,7 +193,7 @@ fn merge_demo(root: &Path, task: &str, title: &str) {
         "mod cache;\n\npub use cache::TextureCache;\n\n/// Lit une texture sur le disque ; vide si elle manque.\npub fn load(path: &str) -> Vec<u8> {\n    std::fs::read(path).unwrap_or_default()\n}\n",
     )
     .unwrap();
-    std::fs::write(root.join("README.md"), "# Démo\n\nUn petit moteur de rendu pour regarder Zyvro.\n\nLes textures passent par un cache LRU borné en mémoire.\n").unwrap();
+    std::fs::write(root.join("README.md"), "# Démo\n\nUn petit moteur de rendu pour regarder Atlas Editor.\n\nLes textures passent par un cache LRU borné en mémoire.\n").unwrap();
     git(root, &["add", "."]);
     git(root, &["commit", "-q", "-m", &format!("{title} ({task})")]);
     git(root, &["checkout", "-q", "main"]);

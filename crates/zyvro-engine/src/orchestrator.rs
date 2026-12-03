@@ -4,7 +4,7 @@
 //!   Claude Code, au choix des réglages) lit le fil, répond, et propose un
 //!   plan (`zyvro_plan_commit`) que l'humain lance.
 //! - Une tâche prête, dépendances satisfaites → une session Claude Code dans
-//!   un worktree Git dédié (`zyvro/T-n`), qui rend compte par les outils Zyvro.
+//!   un worktree Git dédié (`zyvro/T-n`), qui rend compte par les outils Atlas Editor.
 //!
 //! Sobre en mémoire : un agent n'existe que le temps de son travail, le
 //! nombre de sessions simultanées est plafonné (une session Claude Code pèse
@@ -156,11 +156,11 @@ struct Book {
     quota_noticed: HashSet<String>,
     /// Tâches arrêtées (budget, échec) : pas de relance sans l'humain.
     held_tasks: HashSet<TaskId>,
-    /// Décisions de Zyvro dont la réponse a déjà été appliquée.
+    /// Décisions d'Atlas Editor dont la réponse a déjà été appliquée.
     handled: HashSet<DecisionId>,
     /// Conversation Claude Code de chaque tâche, pour reprendre plutôt que recommencer.
     conversations: BTreeMap<TaskId, String>,
-    /// Sessions coupées par une fermeture de Zyvro, reprises dans leur conversation.
+    /// Sessions coupées par une fermeture d'Atlas Editor, reprises dans leur conversation.
     interrupted: HashSet<TaskId>,
     /// Relancées à la demande de l'humain : une conversation neuve, pas celle du journal.
     fresh: HashSet<TaskId>,
@@ -178,7 +178,7 @@ struct Book {
     codex_error: Option<String>,
     /// Dernière lecture réussie : une limite inchangée n'est pas rejournalisée.
     codex_read_at: Option<u64>,
-    /// Où en est la branche du projet par rapport à celle de Zyvro.
+    /// Où en est la branche du projet par rapport à celle d'Atlas Editor.
     follow: Option<git::Follow>,
     /// Intentions dont le retour est en cours.
     reverting: HashSet<IntentId>,
@@ -190,7 +190,7 @@ struct Book {
     upstream: Option<git::Upstream>,
     /// L'amont a été lu au moins une fois depuis le démarrage.
     upstream_read: bool,
-    /// Intentions dont Zyvro pousse le travail ou attend la CI.
+    /// Intentions dont Atlas Editor pousse le travail ou attend la CI.
     publishing: HashSet<IntentId>,
 }
 
@@ -198,7 +198,7 @@ struct Inner {
     engine: Arc<Engine>,
     mcp: McpAccess,
     config: AgentsConfig,
-    /// Le dossier est un dépôt Git (il peut le devenir pendant que Zyvro tourne).
+    /// Le dossier est un dépôt Git (il peut le devenir pendant qu'Atlas Editor tourne).
     git: AtomicBool,
     /// Ce qui ne tourne qu'avec Git (suivi de la branche…) est lancé.
     git_upkeep: AtomicBool,
@@ -260,7 +260,7 @@ impl Orchestrator {
         if !inner.git() {
             return Some(StartBlocker {
                 short: "pas de dépôt Git".to_owned(),
-                long: "ce dossier n’est pas un dépôt Git (il n’a pas de .git) : chaque session travaille dans sa propre copie Git du projet. Initialise Git ici, ou ouvre dans Zyvro le dossier où le dépôt est cloné.".to_owned(),
+                long: "ce dossier n’est pas un dépôt Git (il n’a pas de .git) : chaque session travaille dans sa propre copie Git du projet. Initialise Git ici, ou ouvre dans Atlas Editor le dossier où le dépôt est cloné.".to_owned(),
                 below_limit: false,
                 needs_git: true,
             });
@@ -311,7 +311,7 @@ impl Orchestrator {
         )
     }
 
-    /// Où en est la branche courante du projet par rapport à celle de Zyvro
+    /// Où en est la branche courante du projet par rapport à celle d'Atlas Editor
     /// (`None` avant le premier relevé).
     pub fn main_follow(&self) -> Option<git::Follow> {
         self.inner.book().follow.clone()
@@ -327,7 +327,7 @@ impl Orchestrator {
         self.inner.book().publishing.iter().copied().collect()
     }
 
-    /// Fait suivre la branche de Zyvro maintenant, si le dossier le permet.
+    /// Fait suivre la branche d'Atlas Editor maintenant, si le dossier le permet.
     pub fn follow_now(&self) {
         self.runtime.spawn(self.inner.clone().sync_main());
     }
@@ -397,7 +397,7 @@ impl Orchestrator {
         });
     }
 
-    /// Arrête tous les agents (fermeture de Zyvro).
+    /// Arrête tous les agents (fermeture d'Atlas Editor).
     pub fn stop_all(&self) {
         let mut guard = self.inner.book();
         let book = &mut *guard;
@@ -409,7 +409,7 @@ impl Orchestrator {
     }
 }
 
-/// Une réponse de Zyvro encodée dans l'identifiant de l'action : « verbe/cible ».
+/// Une réponse d'Atlas Editor encodée dans l'identifiant de l'action : « verbe/cible ».
 fn action_id(verb: &str, target: impl std::fmt::Display) -> String {
     format!("{verb}/{target}")
 }
@@ -431,13 +431,13 @@ impl Inner {
         }
         let this = self.clone();
         tokio::spawn(async move {
-            // Le journal de Zyvro n'a rien à faire dans les commits du projet, même
+            // Le journal d'Atlas Editor n'a rien à faire dans les commits du projet, même
             // avant la première session.
             exclude_data_dir(this.engine.root()).await;
             this.ask_untrack_data_dir().await;
             // Avant toute livraison : les fusions qu'une fermeture a laissées sans vérification.
             this.unchecked().await;
-            // La branche du projet suit celle de Zyvro dès que le dossier est propre.
+            // La branche du projet suit celle d'Atlas Editor dès que le dossier est propre.
             loop {
                 this.refresh_upstream().await;
                 this.clone().sync_main().await;
@@ -447,7 +447,7 @@ impl Inner {
     }
 
     /// Relit l'amont de la branche du projet : l'humain peut en ajouter un
-    /// (`git push -u`) ou changer de branche pendant que Zyvro tourne.
+    /// (`git push -u`) ou changer de branche pendant qu'Atlas Editor tourne.
     async fn refresh_upstream(&self) {
         let root = self.engine.root().to_path_buf();
         let up = tokio::task::spawn_blocking(move || git::upstream(&root)).await.unwrap_or(None);
@@ -489,7 +489,7 @@ impl Inner {
         let _ = self.engine.call(&Actor::System, tools::INTENT_MESSAGE, json!({ "intent": intent, "text": text }));
     }
 
-    /// Pousse la branche de Zyvro vers l'amont du projet pour une intention
+    /// Pousse la branche d'Atlas Editor vers l'amont du projet pour une intention
     /// prête (sous le verrou des fusions), puis suit la CI de ce commit jusqu'au
     /// bout. Le résultat est journalisé et dit dans le fil ; le bilan du
     /// manager vient ensuite, avec lui.
@@ -532,7 +532,7 @@ impl Inner {
             (None, CiVerdict::TimedOut) => format!("Poussé sur {target} ({short}) ; la CI tourne encore après {}, je ne l’attends plus : {links}.", format_duration(CI_TIMEOUT.as_millis() as u64)),
         };
         if first {
-            text.push_str(" Zyvro pousse désormais seul quand une intention est prête, et suit la CI ; ça se coupe dans les Réglages (« Pousser et suivre la CI »).");
+            text.push_str(" Atlas Editor pousse désormais seul quand une intention est prête, et suit la CI ; ça se coupe dans les Réglages (« Pousser et suivre la CI »).");
         }
         self.say(intent, text);
         let _ = self.engine.record(vec![EventKind::Published { publication }]);
@@ -623,7 +623,7 @@ impl Inner {
             json!({
                 "kind": "question",
                 "title": "Le dossier .zyvro est commité dans ton dépôt",
-                "body": "Son journal change à chaque action de Zyvro : il n’a rien à faire dans l’historique de ton projet, ni dans les dossiers des sessions. Je peux le retirer du suivi de Git en un commit sur ta branche ; les fichiers restent sur ton disque.",
+                "body": "Son journal change à chaque action d’Atlas Editor : il n’a rien à faire dans l’historique de ton projet, ni dans les dossiers des sessions. Je peux le retirer du suivi de Git en un commit sur ta branche ; les fichiers restent sur ton disque.",
                 "facts": [{ "label": "Commit", "text": "git rm -r --cached .zyvro, puis « Retire .zyvro du suivi Git »" }],
                 "actions": [
                     { "id": untrack, "label": "Le retirer du suivi", "key": "R", "variant": "primary" },
@@ -702,7 +702,7 @@ impl Inner {
             );
             let why = if limit.exhausted() { "la limite est atteinte".to_owned() } else { format!("ton réglage met les agents en pause à {pause_at} %") };
             self.notice(format!(
-                "{} à {} % ({}) : {why}. Zyvro ne lance plus d’agent sur cet abonnement et reprendra {reset}. Le seuil se règle dans les Réglages.",
+                "{} à {} % ({}) : {why}. Atlas Editor ne lance plus d’agent sur cet abonnement et reprendra {reset}. Le seuil se règle dans les Réglages.",
                 limit.provider.label(),
                 limit.percent,
                 limit.window_label()
@@ -732,13 +732,13 @@ impl Inner {
         self.config.slots.unwrap_or_else(|| self.max_sessions() + 1)
     }
 
-    /// Fait suivre la branche de Zyvro à celle du projet, sous le verrou des
+    /// Fait suivre la branche d'Atlas Editor à celle du projet, sous le verrou des
     /// fusions ; si l'humain a commité de son côté, son travail est intégré
-    /// d'abord. Rien ne bouge tant que la branche de Zyvro ne passe plus ses
+    /// d'abord. Rien ne bouge tant que la branche d'Atlas Editor ne passe plus ses
     /// vérifications.
     async fn sync_main(self: Arc<Self>) {
         let _turn = self.merging.lock().await;
-        // Une vérification après fusion interrompue (Zyvro fermé pendant
+        // Une vérification après fusion interrompue (Atlas Editor fermé pendant
         // qu'elle tournait) est refaite avant que quoi que ce soit ne suive.
         if !self.main_broken()
             && let Some(command) = self.engine.read(|s| s.checks.as_ref().and_then(|c| c.after_merge.clone()))
@@ -798,7 +798,7 @@ impl Inner {
         .unwrap_or_else(|e| git::Follow::Failed(e.to_string()));
         if let git::Follow::Advanced(n) = &state {
             let branch = crate::engine::git_branch(self.engine.root()).unwrap_or_else(|| "La branche du projet".to_owned());
-            self.notice(format!("{branch} a suivi la branche de Zyvro : {n} commit{} de plus.", if *n > 1 { "s" } else { "" }));
+            self.notice(format!("{branch} a suivi la branche d’Atlas Editor : {n} commit{} de plus.", if *n > 1 { "s" } else { "" }));
         }
         let changed = {
             let mut book = self.book();
@@ -864,14 +864,14 @@ impl Inner {
             Ok(Some((commit, undone))) => {
                 let list: Vec<String> = undone.iter().map(ToString::to_string).collect();
                 say(format!(
-                    "Zyvro est revenu sur cette intention : les fusions de {} sont annulées dans sa branche, en un commit ({commit}), et ta branche suivra dès que ton dossier sera propre. Elle est abandonnée ; son travail reste dans l’historique Git.",
+                    "Atlas Editor est revenu sur cette intention : les fusions de {} sont annulées dans sa branche, en un commit ({commit}), et ta branche suivra dès que ton dossier sera propre. Elle est abandonnée ; son travail reste dans l’historique Git.",
                     list.join(", ")
                 ));
                 for task in &undone {
                     self.system(tools::TASK_UPDATE, json!({ "task": task, "activity": format!("Fusion annulée avec l’intention ({commit})") }));
                 }
                 self.system(tools::INTENT_UPDATE, json!({ "intent": id, "status": "dropped" }));
-                self.notice(format!("Retour sur {id} : {} annulées dans la branche de Zyvro ({commit}).", list.join(", ")));
+                self.notice(format!("Retour sur {id} : {} annulées dans la branche d’Atlas Editor ({commit}).", list.join(", ")));
                 self.follow_locked().await;
             }
             Ok(None) => {
@@ -908,12 +908,12 @@ impl Inner {
             .and_then(|dir| dir.ok_or_else(|| format!("les {slots} emplacements de travail sont pris")))
     }
 
-    /// Ce que Zyvro a fait seul : dans le fil « Atelier ».
+    /// Ce qu'Atlas Editor a fait seul : dans le fil « Atelier ».
     fn notice(&self, text: String) {
         let _ = self.engine.record(vec![EventKind::Notice { text }]);
     }
 
-    /// Répond tout de suite, au nom des réglages, à une décision que Zyvro
+    /// Répond tout de suite, au nom des réglages, à une décision qu'Atlas Editor
     /// vient de poser : elle reste dans l'historique avec sa raison. Avec
     /// `applied_here`, l'appelant applique la réponse lui-même : le passage
     /// suivant ne doit pas l'appliquer une seconde fois.
@@ -1004,7 +1004,7 @@ impl Inner {
         }
     }
 
-    /// Tâches restées « en cours » après un arrêt de Zyvro : elles redeviennent prêtes.
+    /// Tâches restées « en cours » après un arrêt d'Atlas Editor : elles redeviennent prêtes.
     fn recover_orphans(&self) {
         let orphans: Vec<TaskId> = self.engine.read(|s| {
             s.tasks
@@ -1017,7 +1017,7 @@ impl Inner {
         // restées ouvertes n'attendent plus personne, et retiendraient leur tâche.
         let stale: Vec<DecisionId> = self.engine.read(|s| s.open_decisions().filter(|d| d.kind.is_permission()).map(|d| d.id).collect());
         for id in stale {
-            self.engine.expire(id, "Zyvro a été fermé pendant la session ; elle redemandera si besoin.");
+            self.engine.expire(id, "Atlas Editor a été fermé pendant la session ; elle redemandera si besoin.");
         }
         let root = self.engine.root().to_path_buf();
         for task in orphans {
@@ -1029,7 +1029,7 @@ impl Inner {
             }
             self.system(
                 tools::TASK_UPDATE,
-                json!({ "task": task, "stage": "ready", "release_agent": true, "clear_flag": true, "activity": "Reprise : Zyvro avait été fermé pendant la session" }),
+                json!({ "task": task, "stage": "ready", "release_agent": true, "clear_flag": true, "activity": "Reprise : Atlas Editor avait été fermé pendant la session" }),
             );
         }
         // Une vérification ou une relecture interrompue par la fermeture sera refaite.
@@ -1073,7 +1073,7 @@ impl Inner {
     }
 
     /// Réglage « Enchaîner la feuille de route » : quand rien n'est en cours,
-    /// Zyvro ouvre l'intention de la prochaine étape « Maintenant » jamais
+    /// Atlas Editor ouvre l'intention de la prochaine étape « Maintenant » jamais
     /// commencée. Le manager la planifie ; l'humain lance son premier plan.
     fn maybe_follow_roadmap(&self) {
         let Some(next) = self.engine.read(|s| next_roadmap_start(s).cloned()) else { return };
@@ -1086,7 +1086,7 @@ impl Inner {
         self.notice(format!("Feuille de route : {intent} ouverte pour le jalon {} « {} », le prochain de « Maintenant ». Tu lanceras son plan.", next.id, next.title));
     }
 
-    /// Applique les réponses de l'humain aux décisions posées par Zyvro.
+    /// Applique les réponses de l'humain aux décisions posées par Atlas Editor.
     fn apply_system_answers(self: &Arc<Self>) {
         let answered: Vec<(DecisionId, String, Option<String>)> = {
             let handled = self.book().handled.clone();
@@ -1181,7 +1181,7 @@ impl Inner {
                         self.book().held_tasks.insert(task);
                         self.system(tools::TASK_UPDATE, json!({ "task": task, "release_agent": true, "activity": "Arrêtée à ta demande" }));
                     }
-                    // Revue : l'humain approuve, Zyvro fusionne.
+                    // Revue : l'humain approuve, Atlas Editor fusionne.
                     "approve" => {
                         self.system(
                             tools::TASK_UPDATE,
@@ -1281,7 +1281,7 @@ impl Inner {
         let input = json!({ "build": detected.build, "tests": detected.tests, "format": detected.format });
         if self.system(tools::CHECKS_SET, input).is_some() {
             self.notice(format!(
-                "Vérifications adoptées d’après le dépôt : {}. Zyvro les lance sur la branche de chaque tâche avant sa relecture ; tu peux les changer dans les Réglages.",
+                "Vérifications adoptées d’après le dépôt : {}. Atlas Editor les lance sur la branche de chaque tâche avant sa relecture ; tu peux les changer dans les Réglages.",
                 list.join(" · ")
             ));
         }
@@ -1321,7 +1321,7 @@ impl Inner {
             self.engine.expire(id, why);
         }
         for intent in ready {
-            // Pas livrée tant que sa fusion n'est pas vérifiée sur la branche de Zyvro.
+            // Pas livrée tant que sa fusion n'est pas vérifiée sur la branche d'Atlas Editor.
             let (reverting, unchecked) = {
                 let book = self.book();
                 (book.reverting.contains(&intent), book.unchecked.clone())
@@ -1336,7 +1336,7 @@ impl Inner {
             // Avant de te la présenter, le manager fait le bilan : une exploration
             // n'est qu'une étape, et ce qui reste à faire est planifié sans que
             // tu aies à relancer. Sans manager disponible, elle est livrée telle quelle.
-            // Un jalon incomplet : le manager est relancé une fois avant que Zyvro livre.
+            // Un jalon incomplet : le manager est relancé une fois avant qu'Atlas Editor livre.
             let bilan = self.engine.read(|s| {
                 let i = s.intents.get(&intent)?;
                 if needs_bilan(s, i) {
@@ -1808,10 +1808,10 @@ impl Inner {
                 ]
             }),
         );
-        // Au premier échec, Zyvro annule lui-même, tout de suite, sous le verrou
+        // Au premier échec, Atlas Editor annule lui-même, tout de suite, sous le verrou
         // des fusions : aucune autre ne passe sur une branche principale cassée.
         if first {
-            let why = "Réglage : au premier échec, Zyvro revient sur la fusion et la session reprend sur sa branche.";
+            let why = "Réglage : au premier échec, Atlas Editor revient sur la fusion et la session reprend sur sa branche.";
             if self.answer_now(asked, action_id("revert", task), why, true).is_some() {
                 self.revert_locked(task).await;
             }
@@ -1951,7 +1951,7 @@ impl Inner {
                 failed_gate(&format!("{into} a des modifications non commitées"));
                 ask(
                     format!("{into} a des modifications non commitées"),
-                    format!("Zyvro ne fusionne {task} que dans une branche propre. Committe ou mets de côté tes modifications dans le projet, puis réessaie."),
+                    format!("Atlas Editor ne fusionne {task} que dans une branche propre. Committe ou mets de côté tes modifications dans le projet, puis réessaie."),
                     Vec::new(),
                     false,
                 );
@@ -2012,7 +2012,7 @@ impl Inner {
         self.start_manager(intent, None);
     }
 
-    /// Un tour du manager sur une intention ; `task_note` : ce que Zyvro lui
+    /// Un tour du manager sur une intention ; `task_note` : ce qu'Atlas Editor lui
     /// demande en plus de répondre au fil (le bilan d'une intention finie).
     fn start_manager(self: &Arc<Self>, intent: Intent, task_note: Option<String>) {
         // Le fil lui est remis jusqu'ici ; ce que l'humain écrira pendant son
@@ -2169,7 +2169,7 @@ impl Inner {
         let provider = self.manager_provider();
         let token = self.mcp.grant(Actor::Manager);
         let root = self.engine.root().to_path_buf();
-        // Le manager lit le code tel que Zyvro l'a fusionné : le dossier de
+        // Le manager lit le code tel qu'Atlas Editor l'a fusionné : le dossier de
         // l'humain peut avoir du retard (main suit quand il est propre), et un
         // plan fait sur ce retard refait ce qui est déjà fusionné.
         let at = {
@@ -2329,7 +2329,7 @@ impl Inner {
                     .arg("--strict-mcp-config")
                     .arg("--mcp-config")
                     .arg(&mcp_file)
-                    .args(["-n", &format!("Zyvro · {stem}")])
+                    .args(["-n", &format!("Atlas Editor · {stem}")])
                     .arg("--disallowedTools")
                     .args(READER_DENIED_TOOLS)
                     .arg("--allowedTools")
@@ -2399,7 +2399,7 @@ impl Inner {
             return;
         }
 
-        // Un retour (vérifications, relecture) après un redémarrage de Zyvro reprend
+        // Un retour (vérifications, relecture) après un redémarrage d'Atlas Editor reprend
         // la conversation de la session, retrouvée dans son journal.
         let resume = {
             let book = self.book();
@@ -2429,7 +2429,7 @@ impl Inner {
             .arg(&mcp_file)
             .args(["--permission-mode", "acceptEdits"])
             .args(["--permission-prompt-tool", "mcp__zyvro__zyvro_permission_request"])
-            .args(["-n", &format!("Zyvro · {}", task.id)])
+            .args(["-n", &format!("Atlas Editor · {}", task.id)])
             .arg("--append-system-prompt")
             .arg(session_rules(&task, &checks, map.as_ref(), &knowledge))
             .arg("--allowedTools")
@@ -2468,7 +2468,7 @@ impl Inner {
                 session_prompt(&task, serves.as_deref())
             ),
             (Some(_), None) if self.book().interrupted.remove(&task.id) => {
-                "Zyvro a été fermé pendant ta session : reprends la tâche là où tu l’avais laissée (ton emplacement de travail est intact). Termine, vérifie, committe, puis rends compte.".to_owned()
+                "Atlas Editor a été fermé pendant ta session : reprends la tâche là où tu l’avais laissée (ton emplacement de travail est intact). Termine, vérifie, committe, puis rends compte.".to_owned()
             }
             (Some(_), None) => {
                 "Reprends la tâche là où tu l’avais laissée : le budget a été relevé. Termine, vérifie, puis rends compte.".to_owned()
@@ -2552,7 +2552,7 @@ impl Inner {
         };
 
         if outcome.stopped {
-            // Arrêt demandé (fermeture de Zyvro) : la tâche sera reprise.
+            // Arrêt demandé (fermeture d'Atlas Editor) : la tâche sera reprise.
             self.system(tools::TASK_UPDATE, json!({ "task": task.id, "stage": "ready", "release_agent": true, "activity": "Session interrompue ; elle reprendra" }));
         } else if lane == Lane::Subscription && spent_now > budget && current.stage < Stage::Review {
             self.book().held_tasks.insert(task.id);
@@ -2717,7 +2717,7 @@ fn review_rounds(state: &ProjectState, task: TaskId) -> usize {
 
 const FROM_HUMAN: &str = "Retour de l’humain";
 const FROM_REVIEWER: &str = "Retour du relecteur";
-const FROM_ZYVRO: &str = "Retour de Zyvro";
+const FROM_ZYVRO: &str = "Retour d’Atlas Editor";
 
 /// Ce que la session doit reprendre : le retour le plus récent, de l'humain
 /// (ou un conflit à résoudre), du relecteur, ou des vérifications du projet.
@@ -2756,7 +2756,7 @@ fn decision_feedback(decision: &Decision) -> Option<Feedback> {
             Some(Feedback {
                 from: FROM_ZYVRO,
                 text: format!(
-                    "ta branche entre en conflit avec la branche de Zyvro ({files}). Intègre-la dans ta branche (git merge zyvro/integration), résous les conflits en gardant l’intention des deux côtés, vérifie, puis committe."
+                    "ta branche entre en conflit avec la branche d’Atlas Editor ({files}). Intègre-la dans ta branche (git merge zyvro/integration), résous les conflits en gardant l’intention des deux côtés, vérifie, puis committe."
                 ),
             })
         }
@@ -2772,7 +2772,7 @@ fn check_rounds(state: &ProjectState, task: TaskId) -> usize {
 
 /// La cible des actions de la question sur les vérifications du projet.
 const CHECKS_TARGET: &str = "checks";
-/// Les décisions sur le dossier de Zyvro lui-même (`untrack/zyvro`).
+/// Les décisions sur le dossier d'Atlas Editor lui-même (`untrack/zyvro`).
 const DATA_TARGET: &str = "zyvro";
 
 /// Les vérifications du projet passent avant toute relecture : `None` quand
@@ -2814,7 +2814,7 @@ enum ReviewStep {
     SendBack,
     /// À l'humain de relire (relecture faite, sautée, ou tours épuisés).
     AskHuman,
-    /// Vérifiée et approuvée par le relecteur : Zyvro la fusionne (réglages).
+    /// Vérifiée et approuvée par le relecteur : Atlas Editor la fusionne (réglages).
     Merge,
 }
 
@@ -2861,7 +2861,7 @@ fn reviewer_prompt(task: &Task, diff: &str, previous: Option<&AgentReview>, chec
     let checked = checked.map_or_else(String::new, |run| {
         let commands: Vec<&str> = run.results.iter().map(|r| r.command.as_str()).collect();
         format!(
-            "\nVérifications lancées par Zyvro sur ce commit : {} ({}). Inutile de les relancer.\n",
+            "\nVérifications lancées par Atlas Editor sur ce commit : {} ({}). Inutile de les relancer.\n",
             run.summary(),
             commands.join(", ")
         )
@@ -2880,7 +2880,7 @@ fn reviewer_prompt(task: &Task, diff: &str, previous: Option<&AgentReview>, chec
         )
     });
     format!(
-        "Tu es le relecteur de Zyvro, un atelier où des agents IA écrivent le code et où un humain dirige. \
+        "Tu es le relecteur d’Atlas Editor, un atelier où des agents IA écrivent le code et où un humain dirige. \
 Une session Claude Code vient de terminer la tâche {id} sur la branche zyvro/{id}. Avant que l’humain la relise, tu la relis d’un œil neuf. \
 Tu ne modifies rien : tu es en lecture seule, dans le worktree de la tâche.
 
@@ -2890,7 +2890,7 @@ Brief du manager :
 
 Compte rendu de la session : {activity}
 {previous}{checked}
-Changements de la branche depuis son point de départ sur zyvro/integration, la branche où Zyvro fusionne ({stats}). Pour comparer toi-même, utilise git diff zyvro/integration...HEAD, jamais main : la branche de l’humain peut avoir du retard et tu prendrais des fusions déjà faites pour des changements de la tâche.
+Changements de la branche depuis son point de départ sur zyvro/integration, la branche où Atlas Editor fusionne ({stats}). Pour comparer toi-même, utilise git diff zyvro/integration...HEAD, jamais main : la branche de l’humain peut avoir du retard et tu prendrais des fusions déjà faites pour des changements de la tâche.
 ```diff
 {shown}
 ```
@@ -2916,7 +2916,7 @@ fn session_name(task: TaskId) -> String {
     format!("t-{}", task.0)
 }
 
-/// Outils autorisés d'office : ceux de Zyvro, et Git en lecture et en commit
+/// Outils autorisés d'office : ceux d'Atlas Editor, et Git en lecture et en commit
 /// dans le worktree. Le reste passe par l'humain (Needs you).
 const SESSION_ALLOWED_TOOLS: &[&str] = &[
     "mcp__zyvro",
@@ -2939,7 +2939,7 @@ const SESSION_ALLOWED_TOOLS: &[&str] = &[
 const READER_DENIED_TOOLS: &[&str] = &["Edit", "MultiEdit", "Write", "NotebookEdit"];
 
 /// Ce qu'un agent Claude en lecture seule lance sans demander : lire le dépôt et ses
-/// commandes qui ne font que lire, Git en lecture, et les outils de Zyvro.
+/// commandes qui ne font que lire, Git en lecture, et les outils d'Atlas Editor.
 fn reader_allowed_tools() -> Vec<String> {
     let mut tools: Vec<String> = ["mcp__zyvro", "Read", "Grep", "Glob"].iter().map(|t| (*t).to_owned()).collect();
     for prefix in READ_ONLY_COMMANDS.iter().chain(&["git status", "git diff", "git log"]) {
@@ -3000,7 +3000,7 @@ fn quota_gate(s: &ProjectState, provider: Provider, now: u64) -> (QuotaGate, Vec
     (gate, stale)
 }
 
-/// Décisions de cette tâche auxquelles Zyvro a déjà répondu seul par ce verbe.
+/// Décisions de cette tâche auxquelles Atlas Editor a déjà répondu seul par ce verbe.
 fn auto_answers(s: &ProjectState, task: TaskId, verb: &str) -> usize {
     let prefix = format!("{verb}/");
     s.decisions
@@ -3018,7 +3018,7 @@ fn plan_ids(tasks: &[&Task]) -> String {
     tasks.iter().map(|t| t.id.to_string()).collect::<Vec<_>>().join(", ")
 }
 
-/// Les demandes que Zyvro poserait sur cet état : plans à lancer et
+/// Les demandes qu'Atlas Editor poserait sur cet état : plans à lancer et
 /// livraisons à valider. Pour les démonstrations (exemple `ui_demo`) et les tests.
 pub fn pending_asks(s: &ProjectState) -> Vec<Value> {
     let (mut asks, _) = plan_proposals(s, None);
@@ -3180,7 +3180,7 @@ fn unfinished_milestone<'a>(s: &'a ProjectState, intent: &Intent) -> Option<&'a 
 }
 
 /// Le manager a fait son bilan sans planifier ni demander, alors que des
-/// critères du jalon manquent : Zyvro le relance une fois avant de livrer.
+/// critères du jalon manquent : Atlas Editor le relance une fois avant de livrer.
 fn needs_push(s: &ProjectState, intent: &Intent) -> bool {
     unfinished_milestone(s, intent).is_some() && replies_since_merge(s, intent) == 1
 }
@@ -3191,7 +3191,7 @@ fn push_note(s: &ProjectState, intent: &Intent) -> String {
     format!(
         "Le jalon {id} n’est pas atteint : il manque encore {left}. Tu as fait le bilan sans planifier la suite. \
 Planifie maintenant ce qui manque (zyvro_plan_commit), ou, si cela dépend vraiment de l’humain, pose-lui la question (zyvro_ask_human). \
-Si un de ces critères est en fait atteint, coche-le (zyvro_roadmap_update, checks). Sans plan ni question, Zyvro lui présentera la livraison avec les critères manquants.",
+Si un de ces critères est en fait atteint, coche-le (zyvro_roadmap_update, checks). Sans plan ni question, Atlas Editor lui présentera la livraison avec les critères manquants.",
         id = m.id,
         left = left.join(" ; ")
     )
@@ -3201,17 +3201,17 @@ Si un de ces critères est en fait atteint, coche-le (zyvro_roadmap_update, chec
 const BILAN_REPORT_CHARS: usize = 6_000;
 const BILAN_CHARS: usize = 14_000;
 
-/// Ce que Zyvro demande au manager quand tout est fusionné, avec les comptes
+/// Ce qu'Atlas Editor demande au manager quand tout est fusionné, avec les comptes
 /// rendus complets des sessions (le plus récent d'abord quand il faut couper).
 fn bilan_note(s: &ProjectState, intent: &Intent) -> String {
     let mut note = "Bilan : toutes les tâches lancées de cette intention sont fusionnées. Relis la demande de l’humain dans le fil et les comptes rendus ci-dessous, puis :
 - s’il reste du travail qu’il a demandé (une exploration ou un audit n’est qu’une étape : sa feuille de route se réalise ensuite), propose la suite tout de suite avec zyvro_plan_commit, sans attendre qu’il te relance ; ne lui pose une question que si une décision lui revient vraiment ;
-- si l’intention est accomplie, dis-le en quelques lignes : ce qui a été fait, et ce qui resterait hors de ce qu’il a demandé. Zyvro lui présentera la livraison.".to_owned();
+- si l’intention est accomplie, dis-le en quelques lignes : ce qui a été fait, et ce qui resterait hors de ce qu’il a demandé. Atlas Editor lui présentera la livraison.".to_owned();
     if let Some(m) = intent.milestone.and_then(|id| s.milestone(id)).filter(|m| m.status == MilestoneStatus::Active && !m.criteria.is_empty()) {
         note.push_str(&format!(
             "\n- cette intention est le jalon {id} « {title} » : son contrat est plus bas, dans la feuille de route. Constate chacun de ses critères de sortie, atteint ou non, avec ce qui le montre \
 (zyvro_roadmap_update, milestone \"{id}\", intent \"{intent}\", checks : [{{criterion, met, evidence}}]), d’après les comptes rendus et, au besoin, une lecture rapide du dépôt. \
-Si un critère n’est pas atteint, planifie tout de suite ce qui manque (zyvro_plan_commit) : Zyvro ne livre pas un jalon incomplet. \
+Si un critère n’est pas atteint, planifie tout de suite ce qui manque (zyvro_plan_commit) : Atlas Editor ne livre pas un jalon incomplet. \
 Ne t’arrête sans plan que si ce qui manque revient à l’humain (une décision, ou une action de sa part comme une URL ou un accès) : pose-lui alors la question (zyvro_ask_human).",
             id = m.id,
             title = m.title,
@@ -3423,7 +3423,7 @@ fn tasks_section(state: &ProjectState, intent: &Intent) -> String {
 }
 
 /// Ajouté au manager quand le dossier n'est pas un dépôt Git.
-const NO_GIT_NOTE: &str = "Important : ce dossier n’est pas un dépôt Git (aucun dossier .git). Aucune session ne peut démarrer tant qu’il ne l’est pas, même si le plan est lancé ; Zyvro l’affiche à l’humain avec un bouton « Initialiser Git ici ». Si l’humain dit que c’est un dépôt Git ou demande pourquoi rien ne démarre, ne le confirme pas : dis-lui qu’il n’y a pas de .git dans ce dossier, qu’il peut cliquer sur « Initialiser Git ici » ou ouvrir dans Zyvro le dossier où le dépôt est cloné. Ne repropose pas un plan pour autant : celui qui est lancé partira dès que Git sera là.";
+const NO_GIT_NOTE: &str = "Important : ce dossier n’est pas un dépôt Git (aucun dossier .git). Aucune session ne peut démarrer tant qu’il ne l’est pas, même si le plan est lancé ; Atlas Editor l’affiche à l’humain avec un bouton « Initialiser Git ici ». Si l’humain dit que c’est un dépôt Git ou demande pourquoi rien ne démarre, ne le confirme pas : dis-lui qu’il n’y a pas de .git dans ce dossier, qu’il peut cliquer sur « Initialiser Git ici » ou ouvrir dans Atlas Editor le dossier où le dépôt est cloné. Ne repropose pas un plan pour autant : celui qui est lancé partira dès que Git sera là.";
 
 /// Demandé au manager tant que l'intention n'a pas de nom : la liste et
 /// l'en-tête du fil affichent ce titre.
@@ -3445,7 +3445,7 @@ fn manager_prompt(intent: &Intent, tasks: &str, note: Option<&str>, map: Option<
             let who = match m.from {
                 Actor::Human => "Humain",
                 Actor::Manager => "Toi (manager)",
-                _ => "Zyvro",
+                _ => "Atlas Editor",
             };
             format!("[{who}] {}", truncate(m.text.trim(), MESSAGE_EXCERPT))
         })
@@ -3454,7 +3454,7 @@ fn manager_prompt(intent: &Intent, tasks: &str, note: Option<&str>, map: Option<
         thread.insert(0, format!("[… {skipped} messages plus anciens]"));
     }
     let mut prompt = format!(
-        "Tu es le manager de Zyvro, dans un atelier où des agents IA écrivent le code et où un humain dirige. \
+        "Tu es le manager d’Atlas Editor, dans un atelier où des agents IA écrivent le code et où un humain dirige. \
 Tu discutes avec l’humain dans le fil de son intention, et tu découpes le travail en tâches que des sessions Claude Code exécutent en parallèle, chacune dans son worktree Git. \
 Tu ne codes pas et tu ne modifies aucun fichier. Pour lire le dépôt, sers-toi de tes commandes en lecture seule (lister, lire un fichier, chercher) ; pour agir (plan, questions, savoir, carte du projet), uniquement des outils MCP du serveur « zyvro ».
 
@@ -3465,8 +3465,8 @@ Tu ne codes pas et tu ne modifies aucun fichier. Pour lire le dépôt, sers-toi 
 La feuille de route du projet (ses jalons, au-delà de cette intention) est aussi plus bas. Si cette intention est un jalon, son contrat (objectif, périmètre, critères de sortie) est ton objectif : planifie pour atteindre tous ses critères, en plusieurs vagues s’il le faut. Sinon, si un jalon lui correspond clairement, rattache-la (zyvro_intent_update, intent \"{id}\", milestone). N’y propose un jalon (zyvro_roadmap_add) que si l’humain exprime un objectif durable qui n’y est pas : un jalon est ce qu’une intention livre en entier, avec ses critères de sortie, jamais une tâche ni un reste de tâche. Ne réécris pas ses jalons.
 4. S’il faut du travail, propose le plan avec zyvro_plan_commit : des tâches petites et vérifiables (une session chacune), un brief précis (quoi, où, limites, comment vérifier), un rôle, des dépendances seulement quand elles sont réelles ; mais une tâche qui documente, teste ou utilise ce qu’une autre crée en dépend, même si elles touchent des fichiers différents (chaque session part de la branche principale telle qu’elle est à son lancement). \
 Budget en jetons entiers : une session coûte déjà environ 50000 jetons au démarrage, compte donc 150000 à 400000 pour une petite tâche, jusqu’à 1000000 pour une grosse. \
-Une tâche qui n’a plus d’objet (déjà faite par une autre, session finie sans rien changer, doublon) : clos-la avec zyvro_task_update (task, close : la raison en une phrase) ; elle ne retient plus la livraison de l’intention. Une tâche d’exploration (rôle explorer : audit, analyse) ne livre rien par elle-même : quand tout est fusionné, Zyvro te relance avec les comptes rendus complets pour que tu planifies la suite ; ne fais donc pas d’un audit tout le plan quand l’humain demande un résultat. Une intention livrée ou terminée se rouvre d’elle-même quand tu proposes une suite : ne demande pas à l’humain de la rouvrir. Pour chaque tâche, touches : les dossiers ou fichiers qu’elle modifiera, au plus juste (« crates/kage_i18n », « Cargo.lock » si elle ajoute une dépendance). Zyvro ne fait pas travailler en même temps deux tâches qui touchent les mêmes chemins, pour éviter les conflits de fusion : des tâches vraiment parallèles ont des touches disjointes. \
-L’humain lance le premier plan d’une intention lui-même ; ensuite, sauf s’il a coupé ce réglage, Zyvro lance tes plans suivants de cette intention sans lui demander : ne lui dis donc pas de les lancer, dis ce que tu as lancé. Tant qu’un plan n’est pas lancé, un nouveau plan remplace toutes les tâches proposées : redonne alors toutes celles que tu veux garder. Sur une intention déjà lancée, ne propose que les tâches à ajouter ; pour changer une tâche lancée qu’aucune session n’a encore prise (« Prête » plus bas), redonne-la modifiée et nomme-la dans replaces, plutôt que d’en ajouter une deuxième qui ferait le même travail.
+Une tâche qui n’a plus d’objet (déjà faite par une autre, session finie sans rien changer, doublon) : clos-la avec zyvro_task_update (task, close : la raison en une phrase) ; elle ne retient plus la livraison de l’intention. Une tâche d’exploration (rôle explorer : audit, analyse) ne livre rien par elle-même : quand tout est fusionné, Atlas Editor te relance avec les comptes rendus complets pour que tu planifies la suite ; ne fais donc pas d’un audit tout le plan quand l’humain demande un résultat. Une intention livrée ou terminée se rouvre d’elle-même quand tu proposes une suite : ne demande pas à l’humain de la rouvrir. Pour chaque tâche, touches : les dossiers ou fichiers qu’elle modifiera, au plus juste (« crates/kage_i18n », « Cargo.lock » si elle ajoute une dépendance). Atlas Editor ne fait pas travailler en même temps deux tâches qui touchent les mêmes chemins, pour éviter les conflits de fusion : des tâches vraiment parallèles ont des touches disjointes. \
+L’humain lance le premier plan d’une intention lui-même ; ensuite, sauf s’il a coupé ce réglage, Atlas Editor lance tes plans suivants de cette intention sans lui demander : ne lui dis donc pas de les lancer, dis ce que tu as lancé. Tant qu’un plan n’est pas lancé, un nouveau plan remplace toutes les tâches proposées : redonne alors toutes celles que tu veux garder. Sur une intention déjà lancée, ne propose que les tâches à ajouter ; pour changer une tâche lancée qu’aucune session n’a encore prise (« Prête » plus bas), redonne-la modifiée et nomme-la dans replaces, plutôt que d’en ajouter une deuxième qui ferait le même travail.
 {choosing}
 5. Si un choix revient vraiment à l’humain et bloque, pose-lui la question avec zyvro_ask_human (intent \"{id}\", au moins deux réponses, une recommandée ; chaque réponse se suffit à elle-même, avec des valeurs concrètes : jamais « indique les valeurs dans ta réponse », l’humain répond d’un clic). Pour un détail technique que tu peux trancher avec une valeur raisonnable, tranche et dis-le plutôt que de demander. Puis termine ton tour sans attendre : sa réponse arrivera dans le fil et tu seras relancé. Tes questions restées sans réponse sont closes quand l’humain écrit : s’il n’y a pas répondu dans le fil et qu’elles bloquent encore, repose-les. Une simple précision se demande dans ton message final.
 6. N’appelle ni zyvro_task_update ni zyvro_intent_message. Ton dernier message est ta réponse dans le fil : court, en français, au tutoiement ; dis ce que tu proposes ou réponds, sans recopier le plan (l’humain le voit).{naming}
@@ -3586,7 +3586,7 @@ fn next_roadmap_start(s: &ProjectState) -> Option<&Milestone> {
 }
 
 
-/// Outils accordés d'office aux sessions : Zyvro, Git, et les vérifications
+/// Outils accordés d'office aux sessions : Atlas Editor, Git, et les vérifications
 /// du projet que l'humain a acceptées.
 fn allowed_tools(checks: &Checks, policy: &Policy) -> Vec<String> {
     let mut tools: Vec<String> = SESSION_ALLOWED_TOOLS.iter().map(|t| (*t).to_owned()).collect();
@@ -3614,7 +3614,7 @@ fn session_rules(task: &Task, checks: &Checks, map: Option<&ProjectMap>, knowled
     } else {
         let list: Vec<String> = checks.commands().iter().map(|(g, c)| format!("{} : {c}", g.label())).collect();
         format!(
-            "pas les barrières {} : Zyvro lance lui-même ces vérifications sur ta branche quand tu passes en review ({}), sur ce qui est commité. Lance-les avant, elles te sont accordées d’office{}",
+            "pas les barrières {} : Atlas Editor lance lui-même ces vérifications sur ta branche quand tu passes en review ({}), sur ce qui est commité. Lance-les avant, elles te sont accordées d’office{}",
             checks.commands().iter().map(|(g, _)| g.label()).collect::<Vec<_>>().join(", "),
             list.join(" ; "),
             if checks.commands().iter().any(|(_, c)| c.contains(zyvro_core::checks::PACKAGES)) {
@@ -3625,7 +3625,7 @@ fn session_rules(task: &Task, checks: &Checks, map: Option<&ProjectMap>, knowled
         )
     };
     format!(
-        "Tu es une session de travail de Zyvro, sur la tâche {id}. Tu travailles dans un emplacement de travail Git, sur la branche zyvro/{id} : ne touche à rien en dehors de ce dossier. Les builds des tâches précédentes y sont gardés (target/, node_modules/…) : ne recompile pas tout, seul ce qui change sera reconstruit.
+        "Tu es une session de travail d’Atlas Editor, sur la tâche {id}. Tu travailles dans un emplacement de travail Git, sur la branche zyvro/{id} : ne touche à rien en dehors de ce dossier. Les builds des tâches précédentes y sont gardés (target/, node_modules/…) : ne recompile pas tout, seul ce qui change sera reconstruit.
 Rends compte avec l’outil zyvro_task_update (task: \"{id}\") : une ligne d’activité quand tu changes d’étape de travail ; {gates}.
 Le savoir du projet qui semble s’appliquer à ta tâche est plus bas ; les décisions de l’humain s’imposent. Avant de redécouvrir autre chose, cherche (zyvro_knowledge_search). Enregistre ce qui servira aux suivants (zyvro_knowledge_record), court et vérifiable ; la structure du dépôt et les commandes vont dans la carte, pas dans le savoir. Si une entrée est fausse ou incomplète, corrige-la (zyvro_knowledge_update) ou retire-la (zyvro_knowledge_retire) plutôt que d’en ajouter une autre.
 Ne sollicite l’humain (zyvro_ask_human) que si une décision lui revient vraiment ; sinon décide et avance.
@@ -3648,7 +3648,7 @@ Quand le travail est fait et vérifié : committe sur ta branche avec un message
                 if unmapped.is_empty() {
                     String::new()
                 } else {
-                    format!(" La carte ne dit encore rien de {} : avant ta review, ajoute-y l’essentiel de ce que tu en as appris (Zyvro refuse la review sinon).", unmapped.join(", "))
+                    format!(" La carte ne dit encore rien de {} : avant ta review, ajoute-y l’essentiel de ce que tu en as appris (Atlas Editor refuse la review sinon).", unmapped.join(", "))
                 }
             )
         },
@@ -3709,7 +3709,7 @@ enum LineEffect {
 
 #[derive(Default)]
 struct Outcome {
-    /// Arrêt demandé par Zyvro.
+    /// Arrêt demandé par Atlas Editor.
     stopped: bool,
     /// Code de sortie en erreur ou résultat en erreur.
     failed: bool,
@@ -3889,8 +3889,8 @@ fn pick_sessions(
     picked
 }
 
-/// La branche de Zyvro ne passe plus ses vérifications et l'humain n'a pas
-/// encore répondu : une décision de Zyvro propose de revenir sur la fusion
+/// La branche d'Atlas Editor ne passe plus ses vérifications et l'humain n'a pas
+/// encore répondu : une décision d'Atlas Editor propose de revenir sur la fusion
 /// d'une tâche. (Revenir sur une intention, proposé par sa livraison, ne compte pas.)
 fn main_is_broken(s: &ProjectState) -> bool {
     s.open_decisions().any(|d| {
@@ -3919,7 +3919,7 @@ fn teaches(known: Option<&UsageLimit>, seen: &UsageLimit) -> bool {
     known.is_none_or(|k| !k.same_as(seen) && k.observed_at <= seen.observed_at)
 }
 
-/// Toutes les combien la branche du projet essaie de suivre celle de Zyvro.
+/// Toutes les combien la branche du projet essaie de suivre celle d'Atlas Editor.
 const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Après un push : le temps laissé à GitHub pour lancer un workflow, la
@@ -3929,11 +3929,11 @@ const CI_POLL: std::time::Duration = std::time::Duration::from_secs(20);
 const CI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3 * 3600);
 const CI_ERRORS: u32 = 5;
 
-/// Ce que le manager sait de Git quand Zyvro pousse lui-même : sur AGE, il
+/// Ce que le manager sait de Git quand Atlas Editor pousse lui-même : sur AGE, il
 /// demandait à l'humain l'adresse de chaque run de CI.
 fn remote_note(up: &git::Upstream) -> String {
     format!(
-        "Git et le dépôt distant sont l’affaire de Zyvro : il fusionne les tâches vérifiées, fait suivre la branche de l’humain, la pousse vers {}/{} quand toutes les tâches de l’intention sont fusionnées, et suit la CI que ce push lance{}. \
+        "Git et le dépôt distant sont l’affaire d’Atlas Editor : il fusionne les tâches vérifiées, fait suivre la branche de l’humain, la pousse vers {}/{} quand toutes les tâches de l’intention sont fusionnées, et suit la CI que ce push lance{}. \
 Son résultat (adresses des runs, jobs en échec, fin du journal) t’est donné au bilan : c’est la preuve à citer pour un critère qui demande la CI. \
 Ne demande jamais à l’humain de pousser, de lancer la CI ni de te donner l’adresse d’un run, et ne planifie pas de tâche pour ça ; si la CI échoue, planifie la correction.",
         up.remote,
@@ -4078,7 +4078,7 @@ mod tests {
         j.record(&mut s, EventKind::UsageObserved { limit: limit(95, "allowed_warning") });
         assert_eq!(gate(&s), QuotaGate::Hold, "le seuil par défaut est 95 %");
         assert_eq!(quota_gate(&s, Provider::Codex, 2_000).0, QuotaGate::Open, "Claude ne retient pas Codex");
-        // L'humain monte le seuil : Zyvro continue jusqu'à la limite.
+        // L'humain monte le seuil : Atlas Editor continue jusqu'à la limite.
         j.call(&mut s, Actor::Human, tools::POLICY_SET, json!({ "pause_at": 100 }));
         assert_eq!(gate(&s), QuotaGate::Open);
         j.record(&mut s, EventKind::UsageObserved { limit: limit(100, "rejected") });
@@ -4212,7 +4212,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
         assert_eq!(deliveries(&s, None).1.len(), 1);
         let (asks, _) = plan_proposals(&s, None);
         assert_eq!(asks.len(), 1);
-        assert_eq!(asks[0]["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok()), Some(IntentId(1)), "la décision dit son intention : Zyvro y répond seul");
+        assert_eq!(asks[0]["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok()), Some(IntentId(1)), "la décision dit son intention : Atlas Editor y répond seul");
 
         // La suite était déjà faite (bot-bcso, T-12 et T-13) : la session finit
         // sans rien changer, et la tâche close ne retient plus la livraison.
@@ -4230,7 +4230,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
         assert_eq!((closed.closed.as_deref(), closed.flag, closed.done()), (Some("Déjà fait par T-3"), None, true));
         assert!(!startable(&s, closed), "une tâche close ne repart pas");
         assert!(!alive_tasks(&s).contains(&suite), "son emplacement de travail se libère");
-        // La livraison d'avant la suite a expiré (Zyvro le fait à son passage).
+        // La livraison d'avant la suite a expiré (Atlas Editor le fait à son passage).
         let (_, stale) = deliveries(&s, None);
         for (id, _) in stale {
             j.call(&mut s, Actor::System, tools::DECISION_RESOLVE, json!({ "decision": id, "answer": tools::EXPIRED }));
@@ -4324,7 +4324,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
         assert!(text.contains("Périmètre : Le cœur seulement") && text.contains("\n2. div refuse zéro"));
         j.call(&mut s, Actor::System, tools::INTENT_SUBMIT, json!({ "text": text, "milestone": "R-1" }));
         let i1 = s.intents[&IntentId(1)].clone();
-        assert!(i1.awaits_manager(), "ouverte par Zyvro, le manager la prend");
+        assert!(i1.awaits_manager(), "ouverte par Atlas Editor, le manager la prend");
         assert!(next_roadmap_start(&s).is_none(), "une intention en cours");
 
         // Le manager reçoit le contrat du jalon ; R-2 attend R-1.
@@ -4346,7 +4346,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
         j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-1", "stage": "merged" }));
         let i1 = s.intents[&IntentId(1)].clone();
         assert!(needs_bilan(&s, &i1));
-        assert!(bilan_note(&s, &i1).contains("checks : [{criterion, met, evidence}]") && bilan_note(&s, &i1).contains("Zyvro ne livre pas un jalon incomplet"));
+        assert!(bilan_note(&s, &i1).contains("checks : [{criterion, met, evidence}]") && bilan_note(&s, &i1).contains("Atlas Editor ne livre pas un jalon incomplet"));
 
         // Bilan sans plan alors qu'un critère manque : une relance, une seule.
         let checks = json!({ "milestone": "R-1", "intent": "I-1", "checks": [{ "criterion": 1, "met": true, "evidence": "npm test : ok" }, { "criterion": 2, "met": false, "evidence": "div absente" }] });
@@ -4357,7 +4357,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
         assert!(push_note(&s, &i1).contains("il manque encore 2. div refuse zéro"));
         j.call(&mut s, Actor::Manager, tools::INTENT_MESSAGE, json!({ "intent": "I-1", "text": "Toujours pas de div." }));
         let i1 = s.intents[&IntentId(1)].clone();
-        assert!(!needs_push(&s, &i1), "relancé une fois : Zyvro livre en montrant ce qui manque");
+        assert!(!needs_push(&s, &i1), "relancé une fois : Atlas Editor livre en montrant ce qui manque");
         let ask = delivery_ask(&s, &i1);
         assert_eq!(ask["actions"][0]["id"], json!("continue/I-1"));
         assert_eq!(ask["actions"][1]["label"], json!("Valider quand même"));
@@ -4376,7 +4376,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
         assert_eq!((ask["actions"][0]["id"].clone(), ask["actions"][0]["label"].clone()), (json!("accept/I-1"), json!("Valider")));
         assert!(roadmap_fact(&s, &i1).unwrap().starts_with("R-1 Calcul de base · tous les critères atteints"));
 
-        // Validée (Zyvro dit alors le jalon atteint) : R-2 se débloque et s'ouvre seul.
+        // Validée (Atlas Editor dit alors le jalon atteint) : R-2 se débloque et s'ouvre seul.
         j.call(&mut s, Actor::System, tools::INTENT_UPDATE, json!({ "intent": "I-1", "status": "delivered" }));
         assert!(next_roadmap_start(&s).is_none(), "livrée, pas encore validée");
         j.call(&mut s, Actor::Human, tools::INTENT_UPDATE, json!({ "intent": "I-1", "status": "done" }));
@@ -4510,7 +4510,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
         assert_eq!(pending_feedback(&s, TaskId(1)), None);
         // Un passage réussi n'efface pas la relecture : elle vient ensuite, et c'est elle qu'on lit.
         let prompt = reviewer_prompt(&s.tasks[&TaskId(1)], "", None, s.check_runs[&TaskId(1)].last(), "");
-        assert!(prompt.contains("Vérifications lancées par Zyvro sur ce commit : tests réussi (npm test)"), "{prompt}");
+        assert!(prompt.contains("Vérifications lancées par Atlas Editor sur ce commit : tests réussi (npm test)"), "{prompt}");
     }
 
     #[test]
@@ -4612,7 +4612,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
     #[test]
     fn claude_readers_read_but_never_write() {
         let allowed = reader_allowed_tools();
-        assert!(allowed.iter().any(|t| t == "mcp__zyvro"), "ses outils Zyvro");
+        assert!(allowed.iter().any(|t| t == "mcp__zyvro"), "ses outils Atlas Editor");
         assert!(allowed.iter().any(|t| t == "Bash(git log:*)") && allowed.iter().any(|t| t == "PowerShell(Get-Content:*)"));
         for write in READER_DENIED_TOOLS {
             assert!(!allowed.iter().any(|t| t == write), "{write} lui est refusé");
@@ -4671,7 +4671,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
         assert!(prompt.contains("[Humain] Ajoute HELLO.md\n\n[Toi (manager)] Une tâche suffit.\n\n[Humain] En anglais."), "{prompt}");
         assert!(prompt.contains("Intention I-1 (plan proposé)."));
         assert!(prompt.contains("intent \"I-1\""));
-        assert!(prompt.starts_with("Tu es le manager de Zyvro, dans un atelier où"));
+        assert!(prompt.starts_with("Tu es le manager d’Atlas Editor, dans un atelier où"));
         // Sans nom, il en donne un ; nommée, on ne le lui redemande pas.
         assert!(prompt.contains("7. Cette intention n’a pas encore de titre : donne-lui-en un avec zyvro_intent_update (intent \"I-1\", title)"), "{prompt}");
         let named = Intent { name: Some("Fichier HELLO".into()), named_by: Some(Actor::Human), ..intent.clone() };
@@ -4679,7 +4679,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
         assert!(prompt.contains("Intention I-1 « Fichier HELLO » (plan proposé).") && !prompt.contains("pas encore de titre"), "{prompt}");
         assert!(manager_prompt(&intent, "", None, Some(&map), "", "", "").contains("Pars de la carte du projet"));
         let checks = Checks { build: None, tests: Some("npm test".into()), format: None, after_merge: None };
-        assert!(session_rules(&task, &checks, None, "").contains("pas les barrières tests : Zyvro lance lui-même"));
+        assert!(session_rules(&task, &checks, None, "").contains("pas les barrières tests : Atlas Editor lance lui-même"));
         assert!(allowed_tools(&checks, &Policy::default()).contains(&"Bash(npm test:*)".to_owned()));
         let policy = Policy { allowed_commands: vec!["cargo clippy".into(), "npm test".into()], ..Policy::default() };
         let tools = allowed_tools(&checks, &policy);

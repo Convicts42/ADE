@@ -1,4 +1,4 @@
-//! La fenêtre de Zyvro : état de la coque, exécution des actions, mise en page.
+//! La fenêtre d'Atlas Editor : état de la coque, exécution des actions, mise en page.
 //!
 //! L'interface n'est qu'une passerelle : elle lit l'état du moteur et agit par
 //! les mêmes outils que les agents, en tant qu'humain.
@@ -226,7 +226,7 @@ pub struct Workspace {
     pub(crate) archived: Option<(IntentId, Option<Arc<zyvro_core::ProjectState>>)>,
     /// Alt pressé seul, sans autre touche : au relâchement, le menu s'ouvre.
     alt_armed: bool,
-    /// Zyvro vient de se ramener au premier plan : Windows simule pour cela
+    /// Atlas Editor vient de se ramener au premier plan : Windows simule pour cela
     /// un Alt, qui ne doit pas ouvrir le menu.
     raised_at: Option<std::time::Instant>,
     me: Human,
@@ -500,7 +500,7 @@ impl Workspace {
     /// Relève, dans chaque projet ouvert, ce qui vient d'arriver pour l'humain
     /// — une décision ouverte, une réponse du manager — et le signale par une
     /// notification Windows quand ce n'est pas sous ses yeux (fenêtre cachée,
-    /// ou un autre projet à l'écran). Une décision que Zyvro tranche seul dans
+    /// ou un autre projet à l'écran). Une décision qu'Atlas Editor tranche seul dans
     /// la foulée n'est pas signalée. « Ne pas déranger » les tait toutes.
     fn watch_attention(&mut self, cx: &mut Context<Self>) {
         let shown = self.engine.root().to_path_buf();
@@ -535,10 +535,10 @@ impl Workspace {
         let agents = self.snapshot.agents_active;
         let place = if self.slots.len() > 1 { waiting_where.join(", ") } else { self.engine.name() };
         let tooltip = match (waiting_total, agents) {
-            (0, 0) => format!("Zyvro · {}", self.engine.name()),
-            (0, n) => format!("Zyvro · {} · {n} agent{} au travail", self.engine.name(), if n > 1 { "s" } else { "" }),
-            (1, _) => format!("Zyvro · {place} · une décision t’attend"),
-            (n, _) => format!("Zyvro · {place} · {n} décisions t’attendent"),
+            (0, 0) => format!("Atlas Editor · {}", self.engine.name()),
+            (0, n) => format!("Atlas Editor · {} · {n} agent{} au travail", self.engine.name(), if n > 1 { "s" } else { "" }),
+            (1, _) => format!("Atlas Editor · {place} · une décision t’attend"),
+            (n, _) => format!("Atlas Editor · {place} · {n} décisions t’attendent"),
         };
         crate::tray::set_status(&tooltip, waiting_total > 0);
         // Ce qui arrive dans le projet à l'écran, fenêtre visible, se voit déjà.
@@ -600,7 +600,7 @@ impl Workspace {
             (first.2, first.3)
         } else {
             let list: Vec<&str> = items.iter().take(3).map(|(_, _, t, _)| t.as_str()).collect();
-            (format!("Zyvro · {} choses t’attendent", items.len()), list.join(" · "))
+            (format!("Atlas Editor · {} choses t’attendent", items.len()), list.join(" · "))
         };
         self.last_notified = Some((first.0, first.1));
         if cfg!(debug_assertions) {
@@ -1130,10 +1130,10 @@ impl Workspace {
     /// Une nouvelle version est téléchargée : un toast, et une notification si
     /// la fenêtre n'est pas sous les yeux.
     pub(crate) fn announce_update(&mut self, version: &str, cx: &mut Context<Self>) {
-        let text = "Elle s’installe quand tu quittes Zyvro ; « Redémarrer », dans la barre d’état, l’installe tout de suite.";
-        self.notify_success(&format!("Zyvro {version} est prête"), text, cx);
+        let text = "Elle s’installe quand tu quittes Atlas Editor ; « Redémarrer », dans la barre d’état, l’installe tout de suite.";
+        self.notify_success(&format!("Atlas Editor {version} est prête"), text, cx);
         if !self.window_active {
-            crate::tray::notify(&format!("Zyvro {version} est prête"), text);
+            crate::tray::notify(&format!("Atlas Editor {version} est prête"), text);
         }
         cx.notify();
     }
@@ -1234,7 +1234,7 @@ impl Workspace {
     }
 
     /// Un shell dans l'emplacement de travail d'une tâche (sa branche), sinon
-    /// sur la branche de Zyvro.
+    /// sur la branche d'Atlas Editor.
     pub(crate) fn open_task_shell(&mut self, task: zyvro_core::ids::TaskId, window: &mut Window, cx: &mut Context<Self>) {
         let root = self.engine.root().to_path_buf();
         let held = zyvro_engine::git::slots(&root).into_iter().find(|(_, _, t)| *t == Some(task)).map(|(_, dir, _)| dir);

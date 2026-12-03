@@ -1,4 +1,4 @@
-//! Le Zyvro Design System (ZDS, `design/zyvro/zds.css`), traduit pour GPUI.
+//! L'Atlas Editor Design System (ZDS, `design/zyvro/zds.css`), traduit pour GPUI.
 //!
 //! « Une passerelle calme entre des agents et un humain » : un seul thème
 //! sombre, dense, pensé pour le clavier. Gris graphite légèrement froids ; la
@@ -280,8 +280,8 @@ pub enum Identity {
     Claude,
     /// Codex (GPT) : la relecture, et le manager quand il est choisi (jade).
     Gpt,
-    /// Zyvro lui-même : les vérifications, les fusions (bleu d'action).
-    Zyvro,
+    /// Atlas Editor lui-même : les vérifications, les fusions (bleu d'action).
+    Atlas,
 }
 
 impl Identity {
@@ -297,30 +297,30 @@ impl Identity {
         match self {
             Identity::Claude => rgb(0x2A1F18),
             Identity::Gpt => rgb(0x14261F),
-            Identity::Zyvro => Tone::Accent.subtle(),
+            Identity::Atlas => Tone::Accent.subtle(),
         }
     }
     pub fn border(self) -> Rgba {
         match self {
             Identity::Claude => rgb(0x5A3B28),
             Identity::Gpt => rgb(0x2B4E40),
-            Identity::Zyvro => Tone::Accent.border(),
+            Identity::Atlas => Tone::Accent.border(),
         }
     }
     /// La couleur du logo : celle des marques (le terracotta de Claude,
-    /// le blanc d'OpenAI) ; Zyvro garde son bleu d'action.
+    /// le blanc d'OpenAI) ; Atlas Editor garde son bleu d'action.
     pub fn logo(self) -> Rgba {
         match self {
             Identity::Claude => rgb(0xD97757),
             Identity::Gpt => text_primary(),
-            Identity::Zyvro => Tone::Accent.text(),
+            Identity::Atlas => Tone::Accent.text(),
         }
     }
     pub fn fg(self) -> Rgba {
         match self {
             Identity::Claude => rgb(0xF0B08A),
             Identity::Gpt => rgb(0x8FD9B6),
-            Identity::Zyvro => Tone::Accent.text(),
+            Identity::Atlas => Tone::Accent.text(),
         }
     }
 }

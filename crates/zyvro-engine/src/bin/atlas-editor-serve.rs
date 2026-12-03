@@ -1,7 +1,7 @@
-//! Sert un projet Zyvro sans interface : le serveur MCP seul.
+//! Sert un projet Atlas Editor sans interface : le serveur MCP seul.
 //!
 //! Utile pour brancher un agent à la main ou tester les outils :
-//! `cargo run -p zyvro-engine --bin zyvro-serve -- <dossier du projet> [--agents]`.
+//! `cargo run -p zyvro-engine --bin atlas-editor-serve -- <dossier du projet> [--agents]`.
 //! Affiche l'URL et un jeton par rôle, puis tourne jusqu'à Ctrl+C. Avec
 //! `--agents`, l'orchestrateur tourne aussi : manager, sessions, relectures.
 

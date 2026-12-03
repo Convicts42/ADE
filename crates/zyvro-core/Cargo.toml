@@ -1,10 +1,12 @@
 [package]
 name = "zyvro-core"
-description = "Cœur de Zyvro : domaine, événements, outils typés. Aucune interface, aucune entrée-sortie."
+description = "Cœur d'Atlas Editor : domaine, événements, outils typés. Aucune interface, aucune entrée-sortie."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true

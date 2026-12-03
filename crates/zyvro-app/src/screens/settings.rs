@@ -1,4 +1,4 @@
-//! Réglages : ce que Zyvro fait seul, les vérifications du projet,
+//! Réglages : ce qu'Atlas Editor fait seul, les vérifications du projet,
 //! l'apparence, les raccourcis, où vit le projet et comment les agents sont lancés.
 
 use std::path::MAIN_SEPARATOR as SEP;
@@ -125,8 +125,8 @@ impl SettingsTab {
     fn summary(self) -> &'static str {
         match self {
             Self::Agents => "Qui manage, qui relit, avec quels modèles, combien en même temps et jusqu’où dans tes abonnements.",
-            Self::Autonomy => "Ce que Zyvro et ses sessions font sans te demander : permissions, plans, feuille de route, fusions.",
-            Self::Git => "Le dépôt distant et la CI, les vérifications du projet, la branche de Zyvro et ses emplacements de travail.",
+            Self::Autonomy => "Ce qu’Atlas Editor et ses sessions font sans te demander : permissions, plans, feuille de route, fusions.",
+            Self::Git => "Le dépôt distant et la CI, les vérifications du projet, la branche d’Atlas Editor et ses emplacements de travail.",
             Self::Appearance => "Le zoom, les animations et tous les raccourcis clavier.",
             Self::Project => "Où vit le projet, son journal, et comment les agents sont lancés.",
         }
@@ -155,12 +155,12 @@ impl Workspace {
 
     fn set_policy(&mut self, input: Value, cx: &mut Context<Self>) {
         match self.engine.call(&Actor::Human, tools::POLICY_SET, input) {
-            Ok(_) => self.notify("Réglages enregistrés", "Zyvro les applique dès maintenant.", cx),
+            Ok(_) => self.notify("Réglages enregistrés", "Atlas Editor les applique dès maintenant.", cx),
             Err(e) => self.notify("Réglages refusés", &e.to_string(), cx),
         }
     }
 
-    /// Ce que Zyvro fait seul, et jusqu'où : à la place des questions de
+    /// Ce qu'Atlas Editor fait seul, et jusqu'où : à la place des questions de
     /// routine ; la part de l'onglet ouvert.
     fn render_policy(&mut self, tab: SettingsTab, cx: &mut Context<Self>) -> AnyElement {
         let policy: Policy = self.engine.read(|s| s.policy.clone());
@@ -183,7 +183,7 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "publish": !publish }), cx)));
         let push_hint = match self.agents.upstream() {
             Some(up) => format!(
-                "Quand toutes les tâches d’une intention sont fusionnées, Zyvro pousse vers {}/{}{}, et en donne le résultat au manager pour son bilan.",
+                "Quand toutes les tâches d’une intention sont fusionnées, Atlas Editor pousse vers {}/{}{}, et en donne le résultat au manager pour son bilan.",
                 up.remote,
                 up.branch,
                 if up.on_github() { " et suit la CI (GitHub Actions, avec le GitHub CLI connecté)" } else { "" }
@@ -326,7 +326,7 @@ impl Workspace {
                     rows_card([
                         setting(
                             "Sessions autonomes",
-                            Some("Zyvro répond seul à leurs demandes, sans jamais te les poser : il refuse ce qui publie (pousser, PR, CI : c’est lui qui le fait), arrête des programmes ou touche au système, accorde le reste. Chaque réponse laisse une trace dans « Maintenant ». Coupé : chaque demande te revient.".into()),
+                            Some("Atlas Editor répond seul à leurs demandes, sans jamais te les poser : il refuse ce qui publie (pousser, PR, CI : c’est lui qui le fait), arrête des programmes ou touche au système, accorde le reste. Chaque réponse laisse une trace dans « Maintenant ». Coupé : chaque demande te revient.".into()),
                             free,
                         ),
                         setting("Commandes autorisées", Some("Sans sessions autonomes : lancées sans te demander ; « Toujours dans ce projet » en ajoute une.".into()), allowed),
@@ -340,7 +340,7 @@ impl Workspace {
                         setting("Enchaîner les plans", Some("Tu lances le premier plan d’une intention ; les suivants du manager partent seuls. Tu valides le résultat à la livraison.".into()), chain),
                         setting(
                             "Enchaîner la feuille de route",
-                            Some("Quand rien n’est en cours, Zyvro ouvre l’intention du prochain jalon « Maintenant » jamais commencé et dont les dépendances sont atteintes. Tu lances toujours son plan.".into()),
+                            Some("Quand rien n’est en cours, Atlas Editor ouvre l’intention du prochain jalon « Maintenant » jamais commencé et dont les dépendances sont atteintes. Tu lances toujours son plan.".into()),
                             roadmap,
                         ),
                         setting("Fusionner les tâches vertes", Some("Vérifications passées et relecture croisée approuvée ; sinon tu relis chaque tâche.".into()), merge),
@@ -351,7 +351,7 @@ impl Workspace {
         }
     }
 
-    /// Le dépôt distant, la branche de Zyvro, ses emplacements et la
+    /// Le dépôt distant, la branche d'Atlas Editor, ses emplacements et la
     /// vérification après fusion (le formulaire des vérifications suit).
     fn render_git_settings(&mut self, push: AnyElement, push_hint: String) -> impl IntoElement + use<> {
         let remote = match self.agents.upstream() {
@@ -360,9 +360,9 @@ impl Workspace {
         };
         let branch = self.snapshot.branch.clone().unwrap_or_else(|| "Ta branche".to_owned());
         let follow = match self.agents.main_follow() {
-            None | Some(zyvro_engine::git::Follow::UpToDate) | Some(zyvro_engine::git::Follow::Advanced(_)) => format!("{branch} a tout le travail de Zyvro."),
+            None | Some(zyvro_engine::git::Follow::UpToDate) | Some(zyvro_engine::git::Follow::Advanced(_)) => format!("{branch} a tout le travail d’Atlas Editor."),
             Some(zyvro_engine::git::Follow::Dirty(n)) => format!("{} attendent que ton dossier soit propre.", ui::plural(n as usize, "commit")),
-            Some(zyvro_engine::git::Follow::Diverged(_)) => format!("Tu as commité sur {branch} : Zyvro intègre ton travail d’abord."),
+            Some(zyvro_engine::git::Follow::Diverged(_)) => format!("Tu as commité sur {branch} : Atlas Editor intègre ton travail d’abord."),
             Some(zyvro_engine::git::Follow::Detached) => "Ton dossier n’est sur aucune de tes branches.".to_owned(),
             Some(zyvro_engine::git::Follow::Failed(e)) => format!("{branch} n’a pas pu suivre : {e}"),
         };
@@ -394,7 +394,7 @@ impl Workspace {
                 setting("Pousser et suivre la CI", Some(push_hint.into()), push),
                 info("Dépôt distant", remote),
                 info(
-                    "Branche de Zyvro",
+                    "Branche d’Atlas Editor",
                     div().flex().flex_col().gap(u(sp::S2)).child(plain(format!("Les tâches y sont fusionnées et vérifiées, hors de ton dossier ; {branch} la suit par avance rapide. {follow}"))).child(ui::path_text("zyvro/integration")),
                 ),
                 info(
@@ -502,13 +502,13 @@ impl Workspace {
                 info("Archives", plain(archived_text)),
                 info(
                     "Serveur MCP",
-                    div().flex().flex_col().gap(u(sp::S2)).child(ui::copy_path("copy-mcp", url)).child(plain("Un agent extérieur s’y branche pour travailler avec Zyvro.")),
+                    div().flex().flex_col().gap(u(sp::S2)).child(ui::copy_path("copy-mcp", url)).child(plain("Un agent extérieur s’y branche pour travailler avec Atlas Editor.")),
                 ),
             ]),
         )
     }
 
-    /// La version de Zyvro et ses mises à jour, depuis les releases GitHub.
+    /// La version d'Atlas Editor et ses mises à jour, depuis les releases GitHub.
     fn render_updates(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let state = crate::updater::state();
         let action = match &state {
@@ -521,7 +521,7 @@ impl Workspace {
             _ => ui::button("update-check", "Vérifier maintenant", ButtonKind::Secondary, None, true)
                 .on_click(cx.listener(|this, _, _, cx| {
                     crate::updater::check_now();
-                    this.notify("Vérification lancée", "Zyvro regarde la dernière release sur GitHub.", cx);
+                    this.notify("Vérification lancée", "Atlas Editor regarde la dernière release sur GitHub.", cx);
                 }))
                 .into_any_element(),
         };
@@ -530,7 +530,7 @@ impl Workspace {
             None,
             None,
             rows_card([
-                info("Version", plain(format!("Zyvro {} · releases de {}", crate::updater::CURRENT, crate::updater::REPO))),
+                info("Version", plain(format!("Atlas Editor {} · releases de {}", crate::updater::CURRENT, crate::updater::REPO))),
                 setting("État", Some(state.label().into()), action),
             ]),
         )
@@ -560,14 +560,14 @@ impl Workspace {
             "Désactivée (ZYVRO_REVIEW=off) : tu relis seul.".to_owned()
         };
         let permissions = if self.engine.read(|s| s.policy.autonomous) {
-            "Sessions autonomes : Zyvro répond seul à toutes leurs demandes (refus de ce qui publie, arrête des programmes ou touche au système ; le reste accordé), avec une trace dans « Maintenant »."
+            "Sessions autonomes : Atlas Editor répond seul à toutes leurs demandes (refus de ce qui publie, arrête des programmes ou touche au système ; le reste accordé), avec une trace dans « Maintenant »."
         } else {
             "Modifications de fichiers et commits acceptés dans le dossier de travail, plus les commandes autorisées ; le reste te revient dans le fil de l’intention."
         };
         let (manager_text, manager_command) = match self.engine.read(|s| s.policy.manager) {
-            Provider::Codex => ("Codex, en lecture seule ; ses outils Zyvro sont approuvés d’avance.".to_owned(), format!("{} exec", config.codex)),
+            Provider::Codex => ("Codex, en lecture seule ; ses outils Atlas Editor sont approuvés d’avance.".to_owned(), format!("{} exec", config.codex)),
             Provider::Claude => (
-                format!("Claude Code, modèle {}, en lecture seule (lire, chercher, Git en lecture) ; ses outils Zyvro sont approuvés d’avance.", config.manager_model),
+                format!("Claude Code, modèle {}, en lecture seule (lire, chercher, Git en lecture) ; ses outils Atlas Editor sont approuvés d’avance.", config.manager_model),
                 format!("{} -p --model {}", config.claude, config.manager_model),
             ),
         };

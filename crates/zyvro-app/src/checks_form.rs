@@ -51,7 +51,7 @@ fn field_help(gate: GateKind) -> &'static str {
         GateKind::Build => "Par exemple : cargo build, npm run build.",
         GateKind::Tests => "Par exemple : cargo test, npm test.",
         GateKind::Format => "Par exemple : cargo fmt --check, npm run lint.",
-        _ => "Sur la branche de Zyvro, après chaque fusion ; par exemple : cargo xtask gate --workspace.",
+        _ => "Sur la branche d’Atlas Editor, après chaque fusion ; par exemple : cargo xtask gate --workspace.",
     }
 }
 
@@ -106,7 +106,7 @@ impl Workspace {
         let input = json!({ "build": checks.build, "tests": checks.tests, "format": checks.format, "after_merge": checks.after_merge });
         match self.engine.call(&Actor::Human, tools::CHECKS_SET, input) {
             Ok(_) => {
-                // La proposition de Zyvro, si elle attendait encore, n'a plus lieu d'être.
+                // La proposition d'Atlas Editor, si elle attendait encore, n'a plus lieu d'être.
                 let proposals: Vec<_> =
                     self.engine.read(|s| s.open_decisions().filter(|d| d.actions.iter().any(|a| a.id == "use/checks")).map(|d| d.id).collect());
                 for id in proposals {
@@ -126,7 +126,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Remplit le formulaire avec ce que Zyvro devine dans le dépôt, sans enregistrer.
+    /// Remplit le formulaire avec ce qu'Atlas Editor devine dans le dépôt, sans enregistrer.
     fn propose_from_repo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let detected = detect_in(self.engine.root());
         let Some(form) = self.checks_form.as_ref() else { return };
@@ -187,7 +187,7 @@ impl Workspace {
                             .text_size(u(text::BASE))
                             .line_height(relative(leading::NORMAL))
                             .text_color(theme::text_secondary())
-                            .child("Zyvro les lance sur la branche de chaque tâche, avant toute relecture ; elles exécutent le code écrit par les sessions.")
+                            .child("Atlas Editor les lance sur la branche de chaque tâche, avant toute relecture ; elles exécutent le code écrit par les sessions.")
                             .child(ui::meta(
                                 "Dans une commande Rust, {packages} devient les crates que la tâche touche (-p a -p b), ou --workspace si la configuration change.",
                             )),

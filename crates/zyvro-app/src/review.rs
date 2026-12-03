@@ -1,5 +1,5 @@
 ﻿//! La revue d'une tâche : ce que la session a fait, ses changements, et la
-//! décision — approuver (Zyvro fusionne) ou demander des changements (la
+//! décision — approuver (Atlas Editor fusionne) ou demander des changements (la
 //! session reprend avec ton retour).
 //!
 //! Trois étages : l'en-tête, épinglé en haut ; le contenu qui défile
@@ -721,7 +721,7 @@ impl Workspace {
                     .py(u(sp::S6))
                     .text_size(u(text::SM))
                     .text_color(theme::text_secondary())
-                    .child("Fusionnée : sa branche a été supprimée, son travail est dans la branche de Zyvro.")
+                    .child("Fusionnée : sa branche a été supprimée, son travail est dans la branche d’Atlas Editor.")
                     .into_any_element(),
             ),
             Some(Err(e)) => items.push(diff_error(&e).into_any_element()),
@@ -1007,7 +1007,7 @@ fn labeled(title: &str, body: impl IntoElement) -> Div {
 
 fn summary(task: &Task) -> Div {
     // Le compte rendu de la session quand elle en a rendu un ; la dernière
-    // activité (souvent celle de Zyvro : vérifiée, fusionnée…) dit où en est la tâche.
+    // activité (souvent celle d'Atlas Editor : vérifiée, fusionnée…) dit où en est la tâche.
     let report = task.summary.clone().or_else(|| task.activity.clone());
     let status = task.activity.clone().filter(|a| task.summary.as_ref().is_some_and(|s| s != a));
     div()
@@ -1061,7 +1061,7 @@ fn choice_body(
     }));
     let why = match &task.choice_why {
         Some(why) => why.clone(),
-        None if task.model.is_none() && task.effort.is_none() => "Le plan n’a rien précisé : Zyvro prend le choix par défaut.".to_owned(),
+        None if task.model.is_none() && task.effort.is_none() => "Le plan n’a rien précisé : Atlas Editor prend le choix par défaut.".to_owned(),
         None => "Choisi par le manager.".to_owned(),
     };
     let mut notes = choice.adjustments();
@@ -1220,13 +1220,13 @@ fn checks_meta(run: Option<&CheckRun>, running: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// Les vérifications du projet lancées par Zyvro sur le dernier commit vérifié.
+/// Les vérifications du projet lancées par Atlas Editor sur le dernier commit vérifié.
 fn checks_body(run: Option<&CheckRun>, running: bool) -> Div {
     div()
         .flex()
         .flex_col()
         .gap(u(sp::S5))
-        .when(running, |c| c.child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).child("Zyvro lance les vérifications du projet sur sa branche.")))
+        .when(running, |c| c.child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).child("Atlas Editor lance les vérifications du projet sur sa branche.")))
         .when_some(run.filter(|r| r.dirty && !running), |c, _| {
             c.child(
                 div()
@@ -1397,7 +1397,7 @@ fn diff_error(raw: &str) -> Div {
     let why = if raw.contains("n’existe plus") {
         "Sa branche n’existe plus : il n’y a rien à comparer."
     } else {
-        "Git n’a pas pu comparer sa branche à celle de Zyvro."
+        "Git n’a pas pu comparer sa branche à celle d’Atlas Editor."
     };
     div()
         .flex()

@@ -274,7 +274,7 @@ pub fn registry() -> Vec<Command> {
         Command::new(
             "zyvro_quit",
             Window,
-            "Quitter Zyvro",
+            "Quitter Atlas Editor",
             "les agents s’arrêtent proprement",
             IconName::Close,
             &["Alt", "F4"],

@@ -218,7 +218,7 @@ fn limits_section(
             let text = match (&error, reading) {
                 (_, true) => "Lecture auprès de Codex…".to_owned(),
                 (Some(e), false) => format!("Lecture impossible : {e}"),
-                (None, false) => "Pas encore lue : Zyvro la lit au démarrage et après chaque lancement de Codex.".to_owned(),
+                (None, false) => "Pas encore lue : Atlas Editor la lit au démarrage et après chaque lancement de Codex.".to_owned(),
             };
             d.child(limit_placeholder(Provider::Codex, "Manager et relecture", &text))
         })
@@ -269,7 +269,7 @@ fn limit_card(limit: &UsageLimit, accepted: Option<bool>, seen: u64, now: u64, o
     let claude = limit.provider == Provider::Claude;
     let consequence = if limit.exhausted() {
         Some(if claude {
-            "Zyvro ne lance plus de session avant la réinitialisation.".to_owned()
+            "Atlas Editor ne lance plus de session avant la réinitialisation.".to_owned()
         } else {
             "Plus de manager ni de relecture avant la réinitialisation ; tu relis seul.".to_owned()
         })
@@ -277,10 +277,10 @@ fn limit_card(limit: &UsageLimit, accepted: Option<bool>, seen: u64, now: u64, o
         Some(match (accepted, claude) {
             (Some(true), true) => "Tu as choisi de continuer : les sessions partent jusqu’à la limite.".to_owned(),
             (Some(false), true) => "Tu as choisi d’attendre : aucune session avant la réinitialisation.".to_owned(),
-            (None, true) => format!("Au-delà de {QUOTA_ASK_PERCENT} %, Zyvro te demande avant de lancer une session."),
+            (None, true) => format!("Au-delà de {QUOTA_ASK_PERCENT} %, Atlas Editor te demande avant de lancer une session."),
             (Some(true), false) => "Tu as choisi de continuer : manager et relecture travaillent jusqu’à la limite.".to_owned(),
             (Some(false), false) => "Tu as choisi d’attendre : ni manager ni relecture avant la réinitialisation.".to_owned(),
-            (None, false) => format!("Au-delà de {QUOTA_ASK_PERCENT} %, Zyvro te demande avant de lancer le manager ou la relecture."),
+            (None, false) => format!("Au-delà de {QUOTA_ASK_PERCENT} %, Atlas Editor te demande avant de lancer le manager ou la relecture."),
         })
     } else if limit.percent >= QUOTA_WARN_PERCENT && claude {
         Some("Le manager en est informé : il découpe plus court.".to_owned())

@@ -93,7 +93,7 @@ fn brand_svg(name: &str) -> Option<&'static str> {
     })
 }
 
-const LOGO_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3EE5F8"/><stop offset=".55" stop-color="#2E7CFF"/><stop offset="1" stop-color="#8A33FF"/></linearGradient></defs><rect x=".25" y=".25" width="31.5" height="31.5" rx="8" fill="#14161C" stroke="#2A2F3A" stroke-width=".5"/><path d="M7.5 7.5H24.5V10.4L12.6 21.1H16V24H7.5V21.4L19.2 10.4H7.5Z" fill="#fff"/><circle cx="21.7" cy="21.3" r="3.4" fill="none" stroke="url(#g)" stroke-width="2.8"/></svg>"##;
+const LOGO_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3EE5F8"/><stop offset=".55" stop-color="#2E7CFF"/><stop offset="1" stop-color="#8A33FF"/></linearGradient></defs><rect x=".25" y=".25" width="31.5" height="31.5" rx="8" fill="#14161C" stroke="#2A2F3A" stroke-width=".5"/><path d="M6.8 24.5L13.6 7.5H18.4L25.2 24.5H21.4L16 11L10.6 24.5Z" fill="#fff"/><circle cx="16" cy="19.3" r="2.2" fill="none" stroke="url(#g)" stroke-width="1.9"/></svg>"##;
 
 pub struct Assets;
 

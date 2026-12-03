@@ -1,12 +1,12 @@
-//! Ce qui change d'un système à l'autre, hors de la fenêtre : où Zyvro garde
+//! Ce qui change d'un système à l'autre, hors de la fenêtre : où Atlas Editor garde
 //! ses réglages, l'environnement d'une app lancée depuis le Finder, le choix
 //! du premier projet, les notifications et les touches affichées.
 
 use std::path::PathBuf;
 
-/// Le dossier des réglages de Zyvro (liste des projets, instance) :
-/// `%APPDATA%\Zyvro` sous Windows, `~/Library/Application Support/Zyvro` sous
-/// macOS, `~/.config/Zyvro` ailleurs.
+/// Le dossier des réglages d'Atlas Editor (liste des projets, instance) :
+/// `%APPDATA%\Atlas Editor` sous Windows, `~/Library/Application Support/Atlas Editor` sous
+/// macOS, `~/.config/Atlas Editor` ailleurs.
 pub(crate) fn app_dir() -> Option<PathBuf> {
     let home = || std::env::var_os("HOME").map(PathBuf::from);
     let base = if cfg!(windows) {
@@ -16,12 +16,29 @@ pub(crate) fn app_dir() -> Option<PathBuf> {
     } else {
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| home().map(|h| h.join(".config")))
     }?;
-    Some(base.join("Zyvro"))
+    Some(base.join("Atlas Editor"))
+}
+
+/// Premier lancement sous le nom d'Atlas Editor : la liste des projets
+/// ouverts et la place de la fenêtre de Zyvro (l'ancien nom) sont reprises.
+pub(crate) fn adopt_old_settings() {
+    let Some(new) = app_dir() else { return };
+    let Some(old) = new.parent().map(|base| base.join("Zyvro")) else { return };
+    if !old.is_dir() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(&new);
+    for name in ["projects.json", "projects-dev.json"] {
+        let (from, to) = (old.join(name), new.join(name));
+        if from.is_file() && !to.exists() {
+            let _ = std::fs::copy(from, to);
+        }
+    }
 }
 
 /// Lancée depuis le Finder ou le Dock, une app macOS ne reçoit pas le PATH du
 /// terminal (seulement `/usr/bin:/bin:/usr/sbin:/sbin`) : ni `claude`, ni
-/// `codex`, ni `gh`, ni `cargo` ne seraient trouvés. Zyvro lit donc le PATH
+/// `codex`, ni `gh`, ni `cargo` ne seraient trouvés. Atlas Editor lit donc le PATH
 /// de ton shell de connexion, et ajoute les dossiers habituels (Homebrew,
 /// Cargo, npm) s'ils n'y sont pas. À appeler avant tout autre fil.
 pub(crate) fn adopt_login_environment() {
@@ -32,7 +49,7 @@ pub(crate) fn adopt_login_environment() {
         // -i et -l : les PATH ajoutés dans .zshrc comme dans .zprofile ; les
         // marques isolent la valeur de ce que le shell affiche en démarrant.
         let script = format!("printf '{MARK}%s{MARK}' \"$PATH\"");
-        // Au plus 4 s : un .zshrc qui attendrait quelque chose ne bloque pas Zyvro.
+        // Au plus 4 s : un .zshrc qui attendrait quelque chose ne bloque pas Atlas Editor.
         let read = (|| {
             use std::io::Read;
             let mut child = std::process::Command::new(&shell)
@@ -85,7 +102,7 @@ pub(crate) fn choose_project_folder() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         let out = std::process::Command::new("osascript")
-            .args(["-e", "POSIX path of (choose folder with prompt \"Choisis le dossier d’un projet à ouvrir dans Zyvro\")"])
+            .args(["-e", "POSIX path of (choose folder with prompt \"Choisis le dossier d’un projet à ouvrir dans Atlas Editor\")"])
             .output()
             .ok()?;
         let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
@@ -115,13 +132,13 @@ pub(crate) fn decode_url_path(path: &str) -> String {
     if text.len() > 1 { text.trim_end_matches('/').to_owned() } else { text }
 }
 
-/// Une notification du système, quand Zyvro n'a pas d'icône de zone de
+/// Une notification du système, quand Atlas Editor n'a pas d'icône de zone de
 /// notification pour la porter (macOS) : par le Centre de notifications.
 pub(crate) fn notify(title: &str, text: &str) {
     #[cfg(target_os = "macos")]
     {
         let quote = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = format!("display notification \"{}\" with title \"Zyvro\" subtitle \"{}\"", quote(text), quote(title));
+        let script = format!("display notification \"{}\" with title \"Atlas Editor\" subtitle \"{}\"", quote(text), quote(title));
         let _ = std::process::Command::new("osascript").args(["-e", &script]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
     }
     #[cfg(not(target_os = "macos"))]
@@ -171,7 +188,7 @@ mod tests {
             assert_eq!(key_label("Contrôle"), "Ctrl");
             assert_eq!(keys_in_text("Contrôle Tab"), "Ctrl Tab");
         }
-        assert!(app_dir().is_some_and(|d| d.ends_with("Zyvro")));
+        assert!(app_dir().is_some_and(|d| d.ends_with("Atlas Editor")));
         assert_eq!(decode_url_path("/Users/moi/Mes%20projets/AGE/"), "/Users/moi/Mes projets/AGE");
         assert_eq!(decode_url_path("/Users/moi/caf%C3%A9"), "/Users/moi/café");
         assert_eq!(decode_url_path("/x%2"), "/x%2");

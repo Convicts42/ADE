@@ -3,7 +3,7 @@
 #pragma code_page(65001)
 #include <winver.h>
 
-1 ICON "zyvro.ico"
+1 ICON "atlas-editor.ico"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION ZYVRO_MAJOR, ZYVRO_MINOR, ZYVRO_PATCH, 0
@@ -18,12 +18,12 @@ BEGIN
     BEGIN
         BLOCK "040C04B0"
         BEGIN
-            VALUE "CompanyName", "Zyvro"
-            VALUE "FileDescription", "Zyvro"
+            VALUE "CompanyName", "Atlas Editor"
+            VALUE "FileDescription", "Atlas Editor"
             VALUE "FileVersion", ZYVRO_VERSION
-            VALUE "InternalName", "zyvro"
-            VALUE "OriginalFilename", "zyvro.exe"
-            VALUE "ProductName", "Zyvro"
+            VALUE "InternalName", "atlas-editor"
+            VALUE "OriginalFilename", "atlas-editor.exe"
+            VALUE "ProductName", "Atlas Editor"
             VALUE "ProductVersion", ZYVRO_VERSION
         END
     END

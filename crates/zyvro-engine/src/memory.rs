@@ -1,7 +1,7 @@
 //! La mémoire de la machine, pour ne lancer une session de plus que si elle a
 //! de quoi travailler. Mesuré sur kage : une session Claude Code pèse 230 à
 //! 300 Mo, et les compilations qu'elle lance (rustc, éditeur de liens) jusqu'à
-//! 2 Go ; c'est ce pic qui fait souffrir la machine, pas Zyvro (15 Mo).
+//! 2 Go ; c'est ce pic qui fait souffrir la machine, pas Atlas Editor (15 Mo).
 
 /// Ce qu'une session de plus demande de mémoire libre pour démarrer : elle et
 /// ses compilations, plus de quoi laisser la machine respirer.

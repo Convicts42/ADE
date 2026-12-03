@@ -1,6 +1,6 @@
-//! Les vérifications du projet : build, tests et format, lancés par Zyvro
+//! Les vérifications du projet : build, tests et format, lancés par Atlas Editor
 //! lui-même sur la branche d'une tâche avant toute relecture. Une session peut
-//! dire « tests passés » ; Zyvro le constate, sur le commit qu'on relira.
+//! dire « tests passés » ; Atlas Editor le constate, sur le commit qu'on relira.
 //!
 //! Ces commandes exécutent du code écrit par les sessions : elles ne tournent
 //! qu'une fois acceptées par l'humain.
@@ -182,7 +182,7 @@ impl Checks {
         commands
     }
 
-    /// Cette barrière est tenue par Zyvro, pas déclarée par la session.
+    /// Cette barrière est tenue par Atlas Editor, pas déclarée par la session.
     pub fn owns(&self, gate: GateKind) -> bool {
         self.commands().iter().any(|(g, _)| *g == gate)
     }
@@ -272,7 +272,7 @@ impl CheckRun {
     /// Ce que la session reçoit pour corriger.
     pub fn feedback(&self) -> String {
         if self.dirty {
-            return "ton worktree a des modifications non commitées. Committe tout ce qui fait partie de la tâche (et retire le reste) : Zyvro ne vérifie et ne relit que ce qui est commité.".to_owned();
+            return "ton worktree a des modifications non commitées. Committe tout ce qui fait partie de la tâche (et retire le reste) : Atlas Editor ne vérifie et ne relit que ce qui est commité.".to_owned();
         }
         let mut text = format!("les vérifications du projet échouent sur ta branche (commit {}).", self.short_commit());
         for r in self.results.iter().filter(|r| matches!(r.status, CheckStatus::Failed | CheckStatus::TimedOut)) {

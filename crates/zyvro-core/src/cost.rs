@@ -19,7 +19,7 @@ use crate::text::local_day;
 
 /// Lancements gardés en détail en mémoire.
 pub const RECENT_RUNS: usize = 200;
-/// Au-delà, Zyvro demande avant de lancer d'autres sessions sur cet abonnement.
+/// Au-delà, Atlas Editor demande avant de lancer d'autres sessions sur cet abonnement.
 pub const QUOTA_ASK_PERCENT: u8 = 90;
 /// Au-delà, la jauge se colore et le manager est prévenu qu'il doit découper court.
 pub const QUOTA_WARN_PERCENT: u8 = 80;
@@ -56,7 +56,7 @@ pub enum RunRole {
 pub enum RunOutcome {
     Done,
     Failed,
-    /// Arrêté par Zyvro (fermeture, budget).
+    /// Arrêté par Atlas Editor (fermeture, budget).
     Stopped,
 }
 

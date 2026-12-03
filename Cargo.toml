@@ -7,6 +7,8 @@ version = "0.2.0"
 edition = "2024"
 rust-version = "1.89"
 publish = false
+license = "MIT"
+repository = "https://github.com/Convicts42/ADE"
 
 [workspace.dependencies]
 zyvro-core = { path = "crates/zyvro-core" }
@@ -21,7 +23,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 http = "1"
 # GPUI (le moteur d'interface de Zed, celui de la réécriture de Discord) et
 # gpui-base (comportements sans style) : rendu natif sur GPU, sans WebView.
-# Sans les fonctionnalités par défaut : Zyvro a son propre design system.
+# Sans les fonctionnalités par défaut : Atlas Editor a son propre design system.
 gpui-kit = { version = "0.11.0", default-features = false }
 
 [profile.release]

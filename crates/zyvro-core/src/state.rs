@@ -31,7 +31,7 @@ pub const ARCHIVE_AFTER_MS: u64 = 7 * DAY_MS;
 /// (jusqu'à 30 jours) : elle reste plus longtemps.
 const QUOTA_KEPT_MS: u64 = 45 * DAY_MS;
 
-/// Ce que Zyvro a fait seul, gardé pour le fil « Atelier ».
+/// Ce qu'Atlas Editor a fait seul, gardé pour le fil « Atelier ».
 pub const NOTICES_KEPT: usize = 50;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,16 +76,16 @@ pub struct ProjectState {
     pub check_runs: BTreeMap<TaskId, Vec<CheckRun>>,
     /// La dernière vérification de la branche principale après une fusion.
     pub main_check: Option<MainCheck>,
-    /// Le dernier push de Zyvro pour chaque intention, avec sa CI.
+    /// Le dernier push d'Atlas Editor pour chaque intention, avec sa CI.
     pub publications: BTreeMap<IntentId, Publication>,
     pub archived: Archived,
     /// Ce qui reste des intentions et des tâches archivées : l'histoire du projet.
     pub chapters: BTreeMap<IntentId, Chapter>,
     /// La carte du projet, si un agent l'a écrite.
     pub project_map: Option<ProjectMap>,
-    /// Ce que Zyvro fait seul, et jusqu'où.
+    /// Ce qu'Atlas Editor fait seul, et jusqu'où.
     pub policy: Policy,
-    /// Ce que Zyvro a fait seul, les plus récents à la fin.
+    /// Ce qu'Atlas Editor a fait seul, les plus récents à la fin.
     pub notices: VecDeque<Notice>,
     /// La feuille de route, dans l'ordre d'affichage (Maintenant, Ensuite,
     /// Plus tard). Elle ne quitte jamais la mémoire.

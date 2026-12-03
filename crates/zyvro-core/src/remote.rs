@@ -1,4 +1,4 @@
-//! Le dépôt distant : quand une intention est prête, Zyvro pousse la branche
+//! Le dépôt distant : quand une intention est prête, Atlas Editor pousse la branche
 //! du projet vers son amont (`origin/main`) et suit la CI que ce push
 //! déclenche. Son résultat va au manager pour le bilan, puis à l'humain dans
 //! la livraison : personne n'a à pousser ni à recopier l'adresse d'un run.
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::IntentId;
 
-/// Un push de Zyvro pour une intention, et ce que la CI en a dit.
+/// Un push d'Atlas Editor pour une intention, et ce que la CI en a dit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Publication {
     pub intent: IntentId,
@@ -33,7 +33,7 @@ pub enum CiVerdict {
     Failed,
     /// Aucun workflow n'a démarré pour ce commit.
     None,
-    /// Zyvro ne peut pas lire la CI (pas de GitHub CLI, pas connecté, dépôt hors GitHub).
+    /// Atlas Editor ne peut pas lire la CI (pas de GitHub CLI, pas connecté, dépôt hors GitHub).
     Unavailable,
     /// Toujours en cours après le délai d'attente.
     TimedOut,
@@ -146,7 +146,7 @@ impl Publication {
                 if let Some(log) = &self.ci.note {
                     text.push_str(&format!("\nFin du journal des jobs en échec :\n{log}"));
                 }
-                text.push_str("\nLa CI échoue sur ce que cette intention a livré : planifie la correction (zyvro_plan_commit) avant de conclure ; Zyvro repoussera et relancera la CI.");
+                text.push_str("\nLa CI échoue sur ce que cette intention a livré : planifie la correction (zyvro_plan_commit) avant de conclure ; Atlas Editor repoussera et relancera la CI.");
             }
             CiVerdict::Passed => text.push_str("\nCes runs sont la preuve à citer pour un critère qui demande la CI."),
             _ => {}

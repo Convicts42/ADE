@@ -1,6 +1,6 @@
-//! L'icône de Zyvro dans la zone de notification de Windows.
+//! L'icône d'Atlas Editor dans la zone de notification de Windows.
 //!
-//! Fermer la fenêtre ne quitte pas Zyvro : elle se cache, les agents
+//! Fermer la fenêtre ne quitte pas Atlas Editor : elle se cache, les agents
 //! continuent, et l'icône reste là — un clic rouvre la fenêtre, le menu
 //! permet de quitter. Les notifications passent par cette icône (une bulle,
 //! que Windows montre comme une notification) : aucune inscription
@@ -13,7 +13,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum TrayEvent {
-    /// Un clic sur l'icône, ou « Ouvrir Zyvro » dans son menu.
+    /// Un clic sur l'icône, ou « Ouvrir Atlas Editor » dans son menu.
     Open,
     /// Un clic sur la dernière notification.
     NotificationClicked,
@@ -93,7 +93,7 @@ mod imp {
 
     static TRAY: OnceLock<Tray> = OnceLock::new();
     static EVENTS: OnceLock<(Sender<TrayEvent>, Mutex<Receiver<TrayEvent>>)> = OnceLock::new();
-    /// La fenêtre de Zyvro.
+    /// La fenêtre d'Atlas Editor.
     static MAIN: AtomicIsize = AtomicIsize::new(0);
     static HIDDEN: AtomicBool = AtomicBool::new(false);
     static WAITING: AtomicBool = AtomicBool::new(false);
@@ -134,8 +134,8 @@ mod imp {
             if menu.is_null() {
                 return;
             }
-            let open = wide("Ouvrir Zyvro");
-            let quit = wide("Quitter Zyvro (les agents s’arrêtent)");
+            let open = wide("Ouvrir Atlas Editor");
+            let quit = wide("Quitter Atlas Editor (les agents s’arrêtent)");
             AppendMenuW(menu, MF_STRING, MENU_OPEN, open.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             AppendMenuW(menu, MF_STRING, MENU_QUIT, quit.as_ptr());
@@ -172,14 +172,15 @@ mod imp {
                     continue;
                 }
                 let mut color = blue;
-                // Le Z : deux barres et une diagonale.
-                let bar = (9..=22).contains(&x) && ((8..=10).contains(&y) || (21..=23).contains(&y));
-                let diagonal = (11..=20).contains(&y) && {
-                    let at = 22.0 - (fy - 10.5) * (13.0 / 11.0);
-                    (fx - at).abs() <= 1.6
-                };
-                if bar || diagonal {
-                    color = white;
+                // Le A : deux jambes de 3,8 de large qui se rejoignent en un sommet
+                // plat (le logo, sans l'orbe : trop petit ici pour se lire).
+                if (7.0..=25.0).contains(&fy) {
+                    let half_out = 2.4 + (fy - 7.0) * 0.4;
+                    let half_in = (fy - 11.0) * 0.4;
+                    let dx = (fx - 16.0).abs();
+                    if dx <= half_out && (fy < 11.0 || dx >= half_in) {
+                        color = white;
+                    }
                 }
                 pixels[(y * S + x) as usize] = color;
             }
@@ -230,7 +231,7 @@ mod imp {
     }
 
     /// Pose l'icône dans la zone de notification. Faux si Windows la refuse :
-    /// fermer la fenêtre quittera alors Zyvro, comme avant.
+    /// fermer la fenêtre quittera alors Atlas Editor, comme avant.
     pub fn install(tooltip: &str) -> bool {
         if TRAY.get().is_some() {
             return true;
@@ -242,7 +243,7 @@ mod imp {
             let class = wide("ZyvroTray");
             let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: instance, lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
             RegisterClassW(&wc);
-            let title = wide("Zyvro");
+            let title = wide("Atlas Editor");
             let hwnd = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), 0, 0, 0, 0, 0, HWND_MESSAGE, std::ptr::null_mut(), instance, std::ptr::null());
             if hwnd.is_null() {
                 return false;
@@ -263,7 +264,7 @@ mod imp {
         true
     }
 
-    /// Retire l'icône (à la fermeture de Zyvro), sans quoi elle resterait
+    /// Retire l'icône (à la fermeture d'Atlas Editor), sans quoi elle resterait
     /// affichée jusqu'au survol de la souris.
     pub fn remove() {
         if let Some(tray) = TRAY.get() {
@@ -332,7 +333,7 @@ mod imp {
         }
     }
 
-    /// La fenêtre est cachée : Zyvro tourne en arrière-plan.
+    /// La fenêtre est cachée : Atlas Editor tourne en arrière-plan.
     pub fn hidden() -> bool {
         HIDDEN.load(Ordering::Relaxed)
     }

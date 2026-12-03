@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use serde::Deserialize;
 use zyvro_core::remote::CiRun;
 
-/// Ce que Zyvro garde du journal des jobs en échec, au plus.
+/// Ce qu'Atlas Editor garde du journal des jobs en échec, au plus.
 const LOG_LINES: usize = 80;
 const LOG_CHARS: usize = 5_000;
 

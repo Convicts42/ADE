@@ -150,14 +150,14 @@ fn agent_on(agents: &[AgentInfo], task: TaskId) -> Option<&AgentInfo> {
 }
 
 /// Qui travaille sur la tâche en ce moment : la session (Claude), la relecture
-/// (Codex) ou Zyvro (vérifications, fusion). Les mêmes marques partout.
+/// (Codex) ou Atlas Editor (vérifications, fusion). Les mêmes marques partout.
 pub(crate) fn worker_mark(task: &Task, agent: Option<&AgentInfo>) -> Option<Div> {
     let checks = [GateKind::Build, GateKind::Tests, GateKind::Format].into_iter().any(|g| task.gates.get(g) == GateState::Running);
     match agent.map(|a| a.kind) {
         Some(AgentKind::Reviewer) => agent.map(|a| ui::identity_mark(Identity::of(a.provider), format!("{} · relecture", a.provider.label()))),
         Some(_) => Some(ui::identity_mark(Identity::Claude, "Claude · session")),
-        None if checks => Some(ui::identity_mark(Identity::Zyvro, "Zyvro · vérifications")),
-        None if task.gates.get(GateKind::Merge) == GateState::Running => Some(ui::identity_mark(Identity::Zyvro, "Zyvro · fusion")),
+        None if checks => Some(ui::identity_mark(Identity::Atlas, "Atlas Editor · vérifications")),
+        None if task.gates.get(GateKind::Merge) == GateState::Running => Some(ui::identity_mark(Identity::Atlas, "Atlas Editor · fusion")),
         None => None,
     }
 }
@@ -346,12 +346,12 @@ pub(crate) fn next_steps(s: &ProjectState, intent: IntentId, agents: &[AgentInfo
         let id = t.id.to_string();
         match effective_stage(t, agent_on(agents, t.id)) {
             Stage::Merged | Stage::Draft => {}
-            Stage::Approved => out.push(phrase(&[("Fusion de ", false), (&id, true), (" par Zyvro", false)])),
+            Stage::Approved => out.push(phrase(&[("Fusion de ", false), (&id, true), (" par Atlas Editor", false)])),
             Stage::Review => out.push(phrase(&[("Fusion de ", false), (&id, true), (" si la relecture passe", false)])),
             Stage::Verifying => out.push(phrase(&[("Relecture croisée de ", false), (&id, true), (&by_reviewer, false)])),
             Stage::Running => {
                 if !checks_text.is_empty() {
-                    out.push(phrase(&[("Vérifs de ", false), (&id, true), (&format!(" : {checks_text}, par Zyvro"), false)]));
+                    out.push(phrase(&[("Vérifs de ", false), (&id, true), (&format!(" : {checks_text}, par Atlas Editor"), false)]));
                 }
                 out.push(phrase(&[("Relecture croisée de ", false), (&id, true), (&by_reviewer, false)]));
             }

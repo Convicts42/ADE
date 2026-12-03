@@ -190,7 +190,7 @@ mod tests {
         };
         git(&["init", "-q"]);
         git(&["config", "user.email", "zyvro@example.invalid"]);
-        git(&["config", "user.name", "Zyvro"]);
+        git(&["config", "user.name", "Atlas Editor"]);
         std::fs::write(dir.join("a.txt"), "a").unwrap();
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "a"]);

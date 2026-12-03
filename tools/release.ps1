@@ -1,7 +1,7 @@
-﻿# Publie une version de Zyvro : change la version du workspace, commite,
+﻿# Publie une version d'Atlas Editor : change la version du workspace, commite,
 # pose le tag « v<version> » et pousse le tout. GitHub Actions construit alors
 # l'app pour Windows et macOS et publie la release (.github/workflows/release.yml) ;
-# les Zyvro installés s'y mettent à jour seuls.
+# les Atlas Editor installés s'y mettent à jour seuls.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\release.ps1 0.2.0
 #   powershell -ExecutionPolicy Bypass -File tools\release.ps1 0.2.0 -NoPush   (tout sauf pousser)
@@ -32,7 +32,7 @@ if ($LASTEXITCODE -ne 0) { throw "cargo check a échoué après le changement de
 
 git add Cargo.toml Cargo.lock
 git commit -q -m "Version $Version"
-git tag -a "v$Version" -m "Zyvro $Version"
+git tag -a "v$Version" -m "Atlas Editor $Version"
 Write-Host "Version $Version commitée et taguée (v$Version)."
 
 if ($NoPush) {

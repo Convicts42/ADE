@@ -133,7 +133,7 @@ impl Workspace {
                         .px(u(sp::S4))
                         .pt(u(sp::S3))
                         .pb(u(sp::S4))
-                        .child(ui::display("Zyvro", text::LG))
+                        .child(ui::display("Atlas Editor", text::LG))
                         .child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(format!("version {}", env!("CARGO_PKG_VERSION")))),
                 )
                 .children(items),

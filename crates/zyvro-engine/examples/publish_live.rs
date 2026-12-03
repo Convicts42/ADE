@@ -1,5 +1,5 @@
 //! Rejoue, sans agent, la fin d'une intention sur un dépôt jetable qui a un
-//! amont : une tâche fusionnée, puis Zyvro pousse seul vers origin/main et dit
+//! amont : une tâche fusionnée, puis Atlas Editor pousse seul vers origin/main et dit
 //! dans le fil ce qui est parti, avant le bilan du manager.
 //! `cargo run -p zyvro-engine --example publish_live -- <dossier vide>`
 
@@ -43,7 +43,7 @@ fn main() {
     engine.record(vec![EventKind::IntentRead { intent: IntentId(1), upto: 1 }]).unwrap();
     call(Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [{ "key": "a", "title": "Ajouter HELLO.md", "brief": "…", "role": "implementer", "budget": 200000 }] }));
     call(Actor::Human, tools::PLAN_LAUNCH, json!({ "intent": "I-1" }));
-    // La session a commité sur sa branche ; Zyvro a fusionné.
+    // La session a commité sur sa branche ; Atlas Editor a fusionné.
     run(&root, &["checkout", "-q", "-b", "zyvro/T-1"]);
     std::fs::write(root.join("HELLO.md"), "Bonjour\n").unwrap();
     run(&root, &["add", "."]);
@@ -64,7 +64,7 @@ fn main() {
     println!("poussé en {:.1} s : {}", started.elapsed().as_secs_f32(), publication.summary());
     let integration = run(&root, &["rev-parse", "zyvro/integration"]);
     let pushed = run(&remote, &["rev-parse", "refs/heads/main"]);
-    assert_eq!(pushed, integration, "l'amont a la branche de Zyvro");
+    assert_eq!(pushed, integration, "l'amont a la branche d’Atlas Editor");
     assert_eq!(publication.commit, pushed);
     for m in engine.read(|s| s.intents[&IntentId(1)].messages.clone()) {
         println!("[{:?}] {}", m.from, m.text);

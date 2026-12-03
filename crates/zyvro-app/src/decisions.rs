@@ -107,7 +107,7 @@ pub(crate) fn turn_rank(kind: DecisionKind) -> u8 {
 fn requested(d: &Decision) -> String {
     let verb = match d.kind {
         DecisionKind::Question => "posée",
-        // Zyvro les présente, mais c'est le travail du manager.
+        // Atlas Editor les présente, mais c'est le travail du manager.
         DecisionKind::Plan => return "proposé par le manager".to_owned(),
         DecisionKind::Delivery => return "prête à valider".to_owned(),
         _ => "demandée",
@@ -115,7 +115,7 @@ fn requested(d: &Decision) -> String {
     let who = match (&d.task, &d.requested_by) {
         (Some(task), _) => task.to_string(),
         (None, Actor::Manager) => "le manager".to_owned(),
-        (None, Actor::System) => "Zyvro".to_owned(),
+        (None, Actor::System) => "Atlas Editor".to_owned(),
         (None, Actor::Human) => "toi".to_owned(),
         (None, other) => other.label(),
     };
@@ -530,7 +530,7 @@ fn turn_frame(anchored: bool) -> Div {
 pub(crate) fn resolver(by: &zyvro_core::Actor) -> String {
     match by {
         zyvro_core::Actor::Human => "toi".to_owned(),
-        zyvro_core::Actor::System => "Zyvro".to_owned(),
+        zyvro_core::Actor::System => "Atlas Editor".to_owned(),
         other => other.label(),
     }
 }

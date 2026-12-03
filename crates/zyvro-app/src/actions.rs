@@ -71,7 +71,7 @@ pub const WORKSPACE: &str = "Workspace";
 const CHORDS: &str = "Workspace && !overlay";
 const PALETTE_INPUT: &str = "Palette > Input";
 /// Dans un shell, ces touches sont au shell (Ctrl+K efface la ligne, Échap
-/// annule…) : les raccourcis de Zyvro sur les mêmes touches s'y taisent.
+/// annule…) : les raccourcis d'Atlas Editor sur les mêmes touches s'y taisent.
 /// Sur Mac, les raccourcis de l'app sont sur ⌘ : seuls ceux qui ne le sont pas se taisent.
 const SHELL_KEYS: [&str; 12] = ["ctrl-k", "ctrl-n", "ctrl-o", "ctrl-j", "ctrl-f", "ctrl-,", "f2", "alt-up", "alt-down", "escape", "ctrl-tab", "ctrl-shift-tab"];
 const SHELL_KEYS_MAC: [&str; 6] = ["f2", "alt-up", "alt-down", "escape", "ctrl-tab", "ctrl-shift-tab"];

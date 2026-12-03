@@ -4,7 +4,7 @@
 //! fil : la décision la plus importante est ancrée au-dessus du champ (« Ton
 //! tour »), les autres se parcourent depuis elle.
 //!
-//! « Maintenant » montre ce qui ne relève d'aucune intention : ce que Zyvro a
+//! « Maintenant » montre ce qui ne relève d'aucune intention : ce qu'Atlas Editor a
 //! fait seul, les agents au travail.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -557,7 +557,7 @@ impl Workspace {
     fn revert_intent(&mut self, id: IntentId, cx: &mut Context<Self>) {
         self.confirm_revert = None;
         self.agents.revert_intent(id);
-        self.notify("Annulation des fusions", "Zyvro annule les fusions de cette intention dans la branche principale ; le résultat arrive dans le fil.", cx);
+        self.notify("Annulation des fusions", "Atlas Editor annule les fusions de cette intention dans la branche principale ; le résultat arrive dans le fil.", cx);
     }
 
     fn drop_intent(&mut self, id: IntentId, cx: &mut Context<Self>) {
@@ -2180,7 +2180,7 @@ fn noise_line(noise: &[&Decision], open: bool, cx: &mut Context<Workspace>) -> A
     let who = if by_you == n {
         format!("{what} par toi")
     } else if by_you == 0 {
-        format!("{what} par Zyvro")
+        format!("{what} par Atlas Editor")
     } else {
         format!("{what} · {by_you} par toi")
     };

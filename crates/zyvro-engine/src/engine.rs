@@ -19,7 +19,7 @@ use zyvro_core::{Actor, ProjectState};
 
 use crate::log::{EventLog, Replay};
 
-/// Dossier du projet où Zyvro range son journal.
+/// Dossier du projet où Atlas Editor range son journal.
 pub const DATA_DIR: &str = ".zyvro";
 const EVENTS_FILE: &str = "events.jsonl";
 const WAIT_DEFAULT: Duration = Duration::from_secs(120);
@@ -86,7 +86,7 @@ impl Engine {
         lock.try_lock().map_err(|e| match e {
             std::fs::TryLockError::WouldBlock => io::Error::new(
                 io::ErrorKind::ResourceBusy,
-                "ce projet est déjà ouvert par une autre instance de Zyvro",
+                "ce projet est déjà ouvert par une autre instance d’Atlas Editor",
             ),
             std::fs::TryLockError::Error(e) => e,
         })?;
@@ -144,7 +144,7 @@ impl Engine {
         Ok(outcome.output)
     }
 
-    /// Journalise ce que Zyvro constate lui-même, hors de tout outil : ce qu'un
+    /// Journalise ce qu'Atlas Editor constate lui-même, hors de tout outil : ce qu'un
     /// agent a consommé, la limite qu'un abonnement a rapportée.
     pub fn record(&self, kinds: Vec<EventKind>) -> io::Result<()> {
         if kinds.is_empty() {
@@ -247,7 +247,7 @@ impl Engine {
         cancelled: impl std::future::Future<Output = ()>,
     ) -> Result<Value, ToolError> {
         let Actor::Agent(agent) = actor else {
-            return Err(ToolError::Forbidden("réservé aux sessions lancées par Zyvro".into()));
+            return Err(ToolError::Forbidden("réservé aux sessions lancées par Atlas Editor".into()));
         };
         let request: PermissionRequest =
             serde_json::from_value(input).map_err(|e| ToolError::BadArguments(e.to_string()))?;
@@ -269,7 +269,7 @@ impl Engine {
             let _ = self.record(vec![EventKind::Notice { text: format!("{agent} : {verdict} « {what} » ({why}).") }]);
             return Ok(if refused {
                 let message = format!(
-                    "Zyvro refuse sans demander : cette action {why}. Pousser, ouvrir une PR, lancer la CI, c'est Zyvro qui le fait après la fusion ; arrêter des programmes ou toucher au système n'est jamais le travail d'une session. Fais autrement, ou dis-le dans ton compte rendu."
+                    "Atlas Editor refuse sans demander : cette action {why}. Pousser, ouvrir une PR, lancer la CI, c'est Atlas Editor qui le fait après la fusion ; arrêter des programmes ou toucher au système n'est jamais le travail d'une session. Fais autrement, ou dis-le dans ton compte rendu."
                 );
                 json!({ "behavior": "deny", "message": message })
             } else {
@@ -295,7 +295,7 @@ impl Engine {
         });
         let mut ask = request.ask(task);
         if let (Some(why), Some(facts)) = (risk, ask["facts"].as_array_mut()) {
-            facts.push(json!({ "label": "Pourquoi Zyvro te demande", "text": format!("cette action {why}") }));
+            facts.push(json!({ "label": "Pourquoi Atlas Editor te demande", "text": format!("cette action {why}") }));
         }
         let asked = self.call(actor, tools::ASK_HUMAN, ask)?;
         let id: DecisionId = asked["decision"]
@@ -341,7 +341,7 @@ impl Engine {
         }
     }
 
-    /// Clôt une demande restée sans réponse (refus de Zyvro, avec la raison).
+    /// Clôt une demande restée sans réponse (refus d'Atlas Editor, avec la raison).
     pub fn expire(&self, id: DecisionId, why: &str) {
         let open = self.read(|s| s.decisions.get(&id).is_some_and(|d| d.is_open()));
         if open {
@@ -577,11 +577,11 @@ EOF" } });
         engine.read(|s| assert!(s.decisions.is_empty(), "rien n'est demandé à l'humain"));
 
         // Le risqué aussi, sans rien demander : publier est refusé (c'est
-        // l'affaire de Zyvro), installer est accordé ; une trace pour chacun.
+        // l'affaire d'Atlas Editor), installer est accordé ; une trace pour chacun.
         let push = json!({ "tool_name": "Bash", "input": { "command": "git push origin main" } });
         let reply = rt.block_on(engine.permission_request(&agent, push, std::future::pending())).unwrap();
         assert_eq!(reply["behavior"], json!("deny"));
-        assert!(reply["message"].as_str().unwrap().contains("Zyvro refuse sans demander"));
+        assert!(reply["message"].as_str().unwrap().contains("Atlas Editor refuse sans demander"));
         let kill = json!({ "tool_name": "PowerShell", "input": { "command": "Stop-Process -Name zyvro" } });
         assert_eq!(rt.block_on(engine.permission_request(&agent, kill, std::future::pending())).unwrap()["behavior"], json!("deny"));
         let install = json!({ "tool_name": "Bash", "input": { "command": "pip install ruff" } });

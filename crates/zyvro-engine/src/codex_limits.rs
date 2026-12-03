@@ -26,7 +26,7 @@ pub async fn read(codex: &str, timeout: Duration) -> Result<Value, String> {
         return Err("Codex n’a pas ouvert ses entrées-sorties".into());
     };
     let requests = [
-        json!({ "id": 1, "method": "initialize", "params": { "clientInfo": { "name": "zyvro", "title": "Zyvro", "version": env!("CARGO_PKG_VERSION") } } }),
+        json!({ "id": 1, "method": "initialize", "params": { "clientInfo": { "name": "zyvro", "title": "Atlas Editor", "version": env!("CARGO_PKG_VERSION") } } }),
         json!({ "method": "initialized" }),
         json!({ "id": 2, "method": "account/rateLimits/read", "params": null }),
     ];

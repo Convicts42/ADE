@@ -1,4 +1,4 @@
-//! Zyvro : la passerelle humaine.
+//! Atlas Editor : la passerelle humaine.
 //!
 //! Interface native en GPUI (le moteur de rendu GPU de Zed, celui de la
 //! réécriture de Discord) : un seul processus, pas de WebView. Le moteur du
@@ -47,7 +47,7 @@ use gpui_kit::{App, Bounds, Hsla, TitlebarOptions, WindowBackgroundAppearance, W
 use crate::tray::TrayEvent;
 use crate::workspace::Workspace;
 
-/// La première fermeture de la fenêtre explique que Zyvro continue.
+/// La première fermeture de la fenêtre explique qu'Atlas Editor continue.
 static TOLD_BACKGROUND: AtomicBool = AtomicBool::new(false);
 
 fn main() {
@@ -69,12 +69,13 @@ fn main() {
         }
     }
     updater::clean_up();
-    // Zyvro tourne déjà : il ouvre ce dossier dans un onglet, celle-ci s'arrête.
+    platform::adopt_old_settings();
+    // Atlas Editor tourne déjà : il ouvre ce dossier dans un onglet, celle-ci s'arrête.
     if instance::hand_over(argument.clone()) {
         return;
     }
     let (mut roots, shown) = projects::at_launch(argument, projects::remembered());
-    // Premier lancement depuis le Finder : le dossier courant est « / », Zyvro
+    // Premier lancement depuis le Finder : le dossier courant est « / », Atlas Editor
     // demande quel projet ouvrir.
     if roots == [std::path::PathBuf::from(".")] && platform::launched_without_folder() {
         match platform::choose_project_folder() {
@@ -98,7 +99,7 @@ fn main() {
         }
     }
     if slots.is_empty() {
-        eprintln!("Zyvro ne peut ouvrir aucun projet : {}", refused.join(" ; "));
+        eprintln!("Atlas Editor ne peut ouvrir aucun projet : {}", refused.join(" ; "));
         std::process::exit(1);
     }
     for r in &refused {
@@ -110,7 +111,7 @@ fn main() {
     let name = if slots.len() > 1 { format!("{} projets", slots.len()) } else { slots[0].name.clone() };
 
     let application = gpui_kit::application().with_assets(assets::Assets);
-    // macOS : un dossier déposé sur l'icône du Dock (ou `open -a Zyvro dossier`)
+    // macOS : un dossier déposé sur l'icône du Dock (ou `open -a "Atlas Editor" dossier`)
     // s'ouvre dans un onglet ; un clic sur l'icône ramène la fenêtre cachée.
     application.on_open_urls(|urls| {
         for url in urls {
@@ -132,18 +133,18 @@ fn main() {
         theme::pick_fonts(&installed);
         apply_base_theme(cx);
         actions::bind_keys(cx);
-        // macOS : le menu de l'app (⌘Q), et les agents arrêtés quand Zyvro quitte
+        // macOS : le menu de l'app (⌘Q), et les agents arrêtés quand Atlas Editor quitte
         // (sous Windows, le job s'en charge).
         if cfg!(target_os = "macos") {
             cx.set_menus(vec![gpui_kit::Menu {
-                name: "Zyvro".into(),
-                items: vec![gpui_kit::MenuItem::action("Cacher Zyvro", actions::HideApp), gpui_kit::MenuItem::separator(), gpui_kit::MenuItem::action("Quitter Zyvro", actions::QuitApp)],
+                name: "Atlas Editor".into(),
+                items: vec![gpui_kit::MenuItem::action("Cacher Atlas Editor", actions::HideApp), gpui_kit::MenuItem::separator(), gpui_kit::MenuItem::action("Quitter Atlas Editor", actions::QuitApp)],
                 disabled: false,
             }]);
         }
         cx.on_app_quit(|_| async { zyvro_engine::job::stop_all() }).detach();
-        // L'icône de la zone de notification : sans elle, fermer la fenêtre quitte Zyvro.
-        let in_tray = tray::install(&format!("Zyvro · {name}"));
+        // L'icône de la zone de notification : sans elle, fermer la fenêtre quitte Atlas Editor.
+        let in_tray = tray::install(&format!("Atlas Editor · {name}"));
         if cfg!(debug_assertions) {
             println!("icône    {}", tray::handle().map_or_else(|| "refusée".to_owned(), |h| format!("{h:#x}")));
         }
@@ -151,14 +152,14 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(window_bounds(cx)),
             titlebar: Some(TitlebarOptions {
-                title: Some("Zyvro".into()),
+                title: Some("Atlas Editor".into()),
                 appears_transparent: true,
-                // macOS : les trois boutons de la fenêtre, centrés dans la barre de titre de Zyvro.
+                // macOS : les trois boutons de la fenêtre, centrés dans la barre de titre d'Atlas Editor.
                 traffic_light_position: cfg!(target_os = "macos").then(|| gpui_kit::point(px(15.), px(15.))),
             }),
             window_min_size: Some(size(px(960.), px(600.))),
             window_background: WindowBackgroundAppearance::Opaque,
-            app_id: Some("zyvro".into()),
+            app_id: Some("atlas-editor".into()),
             ..Default::default()
         };
 
@@ -174,19 +175,19 @@ fn main() {
                     tray::hide_main();
                     if !TOLD_BACKGROUND.swap(true, Ordering::Relaxed) {
                         tray::notify(
-                            "Zyvro continue en arrière-plan",
-                            "Les agents travaillent ; je te préviens quand une décision t’attend. Un clic sur l’icône rouvre Zyvro, le clic droit permet de quitter.",
+                            "Atlas Editor continue en arrière-plan",
+                            "Les agents travaillent ; je te préviens quand une décision t’attend. Un clic sur l’icône rouvre Atlas Editor, le clic droit permet de quitter.",
                         );
                     }
                     false
                 });
             } else if cfg!(target_os = "macos") {
-                // macOS : fermer la fenêtre cache Zyvro, comme ⌘H ; les agents
+                // macOS : fermer la fenêtre cache Atlas Editor, comme ⌘H ; les agents
                 // continuent, un clic sur l'icône du Dock la ramène. ⌘Q quitte.
                 window.on_window_should_close(cx, |_, cx| {
                     cx.hide();
                     if !TOLD_BACKGROUND.swap(true, Ordering::Relaxed) {
-                        platform::notify("Zyvro continue en arrière-plan", "Les agents travaillent. Un clic sur l’icône du Dock rouvre Zyvro, ⌘Q le quitte.");
+                        platform::notify("Atlas Editor continue en arrière-plan", "Les agents travaillent. Un clic sur l’icône du Dock rouvre Atlas Editor, ⌘Q le quitte.");
                     }
                     false
                 });
@@ -205,7 +206,7 @@ fn main() {
             window.focus(&focus, cx);
             workspace
         })
-        .expect("ouverture de la fenêtre Zyvro");
+        .expect("ouverture de la fenêtre Atlas Editor");
         cx.activate(true);
 
         // Les clics sur l'icône et les ouvertures confiées par une autre
@@ -282,7 +283,7 @@ fn window_bounds(cx: &App) -> WindowBounds {
 }
 
 /// Les comportements de gpui-base (champs de saisie…) lisent quelques tokens :
-/// on leur donne ceux de Zyvro.
+/// on leur donne ceux d'Atlas Editor.
 fn apply_base_theme(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.appearance = ThemeAppearance::Dark;

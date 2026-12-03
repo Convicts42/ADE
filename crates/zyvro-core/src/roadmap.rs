@@ -252,7 +252,7 @@ impl Phase {
     }
 }
 
-/// Ce que Zyvro (ou « Lancer » sur la feuille de route) écrit pour ouvrir
+/// Ce qu'Atlas Editor (ou « Lancer » sur la feuille de route) écrit pour ouvrir
 /// l'intention d'un jalon : son contrat complet. Le titre d'abord : l'intention
 /// en prend son nom.
 pub fn intent_text(m: &Milestone) -> String {

@@ -1,25 +1,26 @@
-//! Les mises à jour de Zyvro, depuis les releases GitHub de son dépôt.
+//! Les mises à jour d'Atlas Editor, depuis les releases GitHub de son dépôt.
 //!
-//! Toutes les 6 heures (et sur demande), Zyvro regarde la dernière release
-//! du dépôt avec le GitHub CLI déjà connecté (`gh`) : le dépôt est privé, et
-//! aucun jeton n'est rangé dans l'app. Une version plus récente est
+//! Toutes les 6 heures (et sur demande), Atlas Editor regarde la dernière release
+//! du dépôt avec le GitHub CLI s'il est connecté (`gh`, qui suffit aussi pour un
+//! dépôt privé), sinon avec `curl` et l'API publique de GitHub ; aucun jeton
+//! n'est rangé dans l'app. Une version plus récente est
 //! téléchargée et dépliée en arrière-plan, dans le dossier des réglages
-//! (`updates/<version>`). Elle s'installe quand tu quittes Zyvro, ou tout de
+//! (`updates/<version>`). Elle s'installe quand tu quittes Atlas Editor, ou tout de
 //! suite avec « Redémarrer » : les fichiers de l'app sont remplacés (l'ancien
 //! exécutable est seulement renommé, Windows ne laisse pas effacer un
-//! programme qui tourne), puis le nouveau Zyvro attend que l'ancien ait rendu
+//! programme qui tourne), puis le nouvel Atlas Editor attend que l'ancien ait rendu
 //! ses projets avant de les rouvrir.
 //!
 //! Seule une version installée se met à jour : sous Windows, `zyvro.exe` à
 //! côté de `zyvro-serve.exe` hors d'un dossier `target` ; sous macOS, dans un
-//! `Zyvro.app`. Les builds de développement ne bougent pas.
+//! `Atlas Editor.app`. Les builds de développement ne bougent pas.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
-/// Le dépôt des releases : celui de Zyvro, ou celui donné au build.
+/// Le dépôt des releases : celui d'Atlas Editor, ou celui donné au build.
 pub(crate) const REPO: &str = match option_env!("ZYVRO_UPDATE_REPO") {
     Some(repo) => repo,
     None => "Convicts42/ADE",
@@ -49,7 +50,7 @@ impl UpdateState {
             Self::Checking => "Vérification en cours…".to_owned(),
             Self::UpToDate => format!("À jour : {CURRENT} est la dernière version publiée."),
             Self::Downloading(v) => format!("Téléchargement de la version {v}…"),
-            Self::Ready(v) => format!("La version {v} est prête : elle s’installe quand tu quittes Zyvro, ou maintenant avec « Redémarrer »."),
+            Self::Ready(v) => format!("La version {v} est prête : elle s’installe quand tu quittes Atlas Editor, ou maintenant avec « Redémarrer »."),
             Self::Failed(why) => format!("La dernière vérification a échoué : {why}"),
         }
     }
@@ -58,15 +59,15 @@ impl UpdateState {
 /// Ce qui est installé, et donc à remplacer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Install {
-    /// Le dossier de `zyvro.exe` et `zyvro-serve.exe`.
+    /// Le dossier de `atlas-editor.exe` et `atlas-editor-serve.exe`.
     Windows(PathBuf),
-    /// Le paquet `Zyvro.app`.
+    /// Le paquet `Atlas Editor.app`.
     Mac(PathBuf),
 }
 
 struct Book {
     state: UpdateState,
-    /// Le dossier déplié de la version prête (celui des .exe, ou le `Zyvro.app`).
+    /// Le dossier déplié de la version prête (celui des .exe, ou le paquet `Atlas Editor.app`).
     staged: Option<(String, PathBuf)>,
     /// Une version vient d'être prête : à annoncer une fois.
     news: Option<String>,
@@ -108,11 +109,11 @@ fn install() -> Result<Install, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     if cfg!(target_os = "macos") {
         let bundle = exe.ancestors().nth(3).filter(|b| b.extension().is_some_and(|e| e == "app")).map(Path::to_path_buf);
-        return bundle.map(Install::Mac).ok_or_else(|| "Zyvro ne tourne pas depuis un Zyvro.app".to_owned());
+        return bundle.map(Install::Mac).ok_or_else(|| "Atlas Editor ne tourne pas depuis son paquet « Atlas Editor.app »".to_owned());
     }
     if cfg!(windows) {
         let dir = exe.parent().ok_or("dossier introuvable")?.to_path_buf();
-        if dir.components().any(|c| c.as_os_str().eq_ignore_ascii_case("target")) || !dir.join("zyvro-serve.exe").exists() {
+        if dir.components().any(|c| c.as_os_str().eq_ignore_ascii_case("target")) || !dir.join("atlas-editor-serve.exe").exists() {
             return Err("cet exécutable n’est pas une version installée".to_owned());
         }
         return Ok(Install::Windows(dir));
@@ -158,7 +159,7 @@ pub(crate) fn start() {
         }
     };
     let _ = std::thread::Builder::new().name("zyvro-mises-a-jour".into()).spawn(move || {
-        // Laisse Zyvro démarrer (projets, agents) avant d'aller sur le réseau.
+        // Laisse Atlas Editor démarrer (projets, agents) avant d'aller sur le réseau.
         std::thread::sleep(Duration::from_secs(20));
         loop {
             check(&install);
@@ -171,9 +172,10 @@ pub(crate) fn start() {
     });
 }
 
+/// Une release, telle que la rendent `gh` (camelCase) ou l'API de GitHub (snake_case).
 #[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Release {
+    #[serde(alias = "tagName")]
     tag_name: String,
     #[serde(default)]
     assets: Vec<Asset>,
@@ -182,6 +184,47 @@ struct Release {
 #[derive(serde::Deserialize)]
 struct Asset {
     name: String,
+    /// L'adresse de téléchargement (`url` chez gh, `browser_download_url` dans l'API).
+    #[serde(default, alias = "browser_download_url")]
+    url: Option<String>,
+}
+
+/// Par où lire et télécharger les releases : `gh` (connecté : marche aussi
+/// pour un dépôt privé), sinon `curl` et l'API publique de GitHub.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Gh,
+    Curl,
+}
+
+fn curl(args: &[&str]) -> Result<String, String> {
+    let mut cmd = Command::new("curl");
+    cmd.args(["-sSfL", "--retry", "2", "-H", "User-Agent: atlas-editor-updater"]).args(args).stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().map_err(|e| format!("ni gh ni curl ne sont disponibles ({e})"))?;
+    if out.status.success() { Ok(String::from_utf8_lossy(&out.stdout).into_owned()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()) }
+}
+
+/// La dernière release publiée (`None` : aucune), et par où elle a été lue.
+fn latest_release() -> Result<(Option<Release>, Source), UpdateState> {
+    let parse = |text: &str, source| serde_json::from_str::<Release>(text).map(|r| (Some(r), source)).map_err(|e| UpdateState::Failed(format!("réponse de GitHub illisible : {e}")));
+    match gh(&["release", "view", "--repo", REPO, "--json", "tagName,assets"]) {
+        Ok(text) => return parse(&text, Source::Gh),
+        Err(e) if e.contains("release not found") => return Ok((None, Source::Gh)),
+        // gh absent ou pas connecté : l'API publique, si le dépôt est public.
+        Err(e) if e.contains("not installed") || e.contains("pas installé") || e.contains("auth login") || e.contains("not logged") => {}
+        Err(e) => return Err(UpdateState::Failed(short(&e))),
+    }
+    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    match curl(&["-H", "Accept: application/vnd.github+json", &url]) {
+        Ok(text) => parse(&text, Source::Curl),
+        Err(e) if e.contains("404") => Ok((None, Source::Curl)),
+        Err(e) => Err(UpdateState::Off(format!("GitHub injoignable sans gh connecté ({})", short(&e)))),
+    }
 }
 
 fn check(install: &Install) {
@@ -189,16 +232,10 @@ fn check(install: &Install) {
         return;
     }
     set_state(UpdateState::Checking);
-    let found = gh(&["release", "view", "--repo", REPO, "--json", "tagName,assets"]);
-    let release: Release = match found {
-        Ok(text) => match serde_json::from_str(&text) {
-            Ok(r) => r,
-            Err(e) => return set_state(UpdateState::Failed(format!("réponse de gh illisible : {e}"))),
-        },
-        Err(e) if e.contains("release not found") => return set_state(UpdateState::UpToDate),
-        Err(e) if e.contains("not installed") || e.contains("pas installé") => return set_state(UpdateState::Off(e)),
-        Err(e) if e.contains("auth login") || e.contains("not logged") => return set_state(UpdateState::Off("le GitHub CLI n’est pas connecté (gh auth login)".to_owned())),
-        Err(e) => return set_state(UpdateState::Failed(short(&e))),
+    let (release, source) = match latest_release() {
+        Ok((Some(release), source)) => (release, source),
+        Ok((None, _)) => return set_state(UpdateState::UpToDate),
+        Err(state) => return set_state(state),
     };
     let version = release.tag_name.trim_start_matches('v').to_owned();
     if !newer(&version, CURRENT) {
@@ -208,7 +245,7 @@ fn check(install: &Install) {
         return set_state(UpdateState::Failed(format!("la release {} n’a pas d’archive « *{} »", release.tag_name, asset_suffix())));
     };
     set_state(UpdateState::Downloading(version.clone()));
-    match download(&release.tag_name, &asset.name, &version, install) {
+    match download(&release.tag_name, asset, source, &version, install) {
         Ok(staged) => {
             let mut b = book();
             b.staged = Some((version.clone(), staged));
@@ -229,13 +266,20 @@ fn updates_dir() -> Option<PathBuf> {
 }
 
 /// Télécharge l'archive et la déplie ; rend le dossier à installer.
-fn download(tag: &str, asset: &str, version: &str, install: &Install) -> Result<PathBuf, String> {
+fn download(tag: &str, asset: &Asset, source: Source, version: &str, install: &Install) -> Result<PathBuf, String> {
     let dir = updates_dir().ok_or("dossier des réglages introuvable")?.join(version);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let target = dir.display().to_string();
-    gh(&["release", "download", tag, "--repo", REPO, "--pattern", asset, "--dir", &target, "--clobber"])?;
-    let zip = dir.join(asset);
+    let zip = dir.join(&asset.name);
+    match (source, &asset.url) {
+        (Source::Curl, Some(url)) => {
+            curl(&["-o", &zip.display().to_string(), url])?;
+        }
+        _ => {
+            gh(&["release", "download", tag, "--repo", REPO, "--pattern", &asset.name, "--dir", &dir.display().to_string(), "--clobber"])?;
+        }
+    }
+    let asset = asset.name.as_str();
     let unpacked = dir.join("files");
     std::fs::create_dir_all(&unpacked).map_err(|e| e.to_string())?;
     let status = match install {
@@ -260,13 +304,13 @@ fn download(tag: &str, asset: &str, version: &str, install: &Install) -> Result<
     staged_files(&unpacked, install).ok_or_else(|| format!("l’archive {asset} ne contient pas ce qu’il faut"))
 }
 
-/// Dans l'archive dépliée : le dossier des .exe (Windows), ou le `Zyvro.app` (macOS).
+/// Dans l'archive dépliée : le dossier des .exe (Windows), ou le paquet `Atlas Editor.app` (macOS).
 fn staged_files(unpacked: &Path, install: &Install) -> Option<PathBuf> {
     let candidates = std::iter::once(unpacked.to_path_buf()).chain(std::fs::read_dir(unpacked).ok()?.flatten().map(|e| e.path()));
     let all: Vec<PathBuf> = candidates.collect();
     match install {
-        Install::Windows(_) => all.into_iter().find(|d| d.join("zyvro.exe").is_file() && d.join("zyvro-serve.exe").is_file()),
-        Install::Mac(_) => all.into_iter().find(|d| d.extension().is_some_and(|e| e == "app") && d.join("Contents").join("MacOS").join("zyvro").is_file()),
+        Install::Windows(_) => all.into_iter().find(|d| d.join("atlas-editor.exe").is_file() && d.join("atlas-editor-serve.exe").is_file()),
+        Install::Mac(_) => all.into_iter().find(|d| d.extension().is_some_and(|e| e == "app") && d.join("Contents").join("MacOS").join("atlas-editor").is_file()),
     }
 }
 
@@ -312,7 +356,7 @@ fn swap(install: &Install, staged: &Path) -> Result<PathBuf, String> {
     match install {
         Install::Windows(dir) => {
             let mut done: Vec<(PathBuf, PathBuf)> = Vec::new();
-            for name in ["zyvro.exe", "zyvro-serve.exe"] {
+            for name in ["atlas-editor.exe", "atlas-editor-serve.exe"] {
                 let target = dir.join(name);
                 let old = dir.join(format!("{name}.old"));
                 let _ = std::fs::remove_file(&old);
@@ -336,10 +380,10 @@ fn swap(install: &Install, staged: &Path) -> Result<PathBuf, String> {
                 }
                 done.push((target, old));
             }
-            Ok(dir.join("zyvro.exe"))
+            Ok(dir.join("atlas-editor.exe"))
         }
         Install::Mac(bundle) => {
-            let old = bundle.with_file_name("Zyvro.old.app");
+            let old = bundle.with_file_name("Atlas Editor.old.app");
             let _ = std::fs::remove_dir_all(&old);
             std::fs::rename(bundle, &old).map_err(|e| format!("{} n’a pas pu être remplacé : {e}", bundle.display()))?;
             let moved = std::fs::rename(staged, bundle).or_else(|_| {
@@ -351,7 +395,7 @@ fn swap(install: &Install, staged: &Path) -> Result<PathBuf, String> {
                 let _ = std::fs::rename(&old, bundle);
                 return Err(format!("la nouvelle version n’a pas pu être mise en place : {e}"));
             }
-            Ok(bundle.join("Contents").join("MacOS").join("zyvro"))
+            Ok(bundle.join("Contents").join("MacOS").join("atlas-editor"))
         }
     }
 }
@@ -369,7 +413,7 @@ pub(crate) fn clean_up() {
                 }
             }
             Install::Mac(bundle) => {
-                let _ = std::fs::remove_dir_all(bundle.with_file_name("Zyvro.old.app"));
+                let _ = std::fs::remove_dir_all(bundle.with_file_name("Atlas Editor.old.app"));
             }
         }
     }
@@ -387,6 +431,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn releases_read_from_gh_and_from_the_api_alike() {
+        let gh: Release = serde_json::from_str(r#"{"tagName":"v0.3.0","assets":[{"name":"AtlasEditor-0.3.0-windows-x64.zip","url":"https://github.com/o/r/releases/download/v0.3.0/a.zip"}]}"#).unwrap();
+        let api: Release = serde_json::from_str(r#"{"tag_name":"v0.3.0","assets":[{"name":"AtlasEditor-0.3.0-windows-x64.zip","browser_download_url":"https://github.com/o/r/releases/download/v0.3.0/a.zip","size":1}]}"#).unwrap();
+        for r in [gh, api] {
+            assert_eq!(r.tag_name, "v0.3.0");
+            assert_eq!(r.assets[0].url.as_deref(), Some("https://github.com/o/r/releases/download/v0.3.0/a.zip"));
+        }
+    }
+
+    #[test]
     fn only_a_newer_release_is_taken() {
         assert!(newer("v0.2.0", "0.1.0"));
         assert!(newer("0.1.10", "0.1.9"), "numérique, pas alphabétique");
@@ -401,24 +455,24 @@ mod tests {
     fn a_windows_install_is_swapped_and_can_be_relaunched() {
         let root = std::env::temp_dir().join(format!("zyvro-maj-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let (dir, unpacked) = (root.join("Programs").join("Zyvro"), root.join("files"));
-        let staged = unpacked.join("Zyvro-0.2.0-windows-x64");
+        let (dir, unpacked) = (root.join("Programs").join("Atlas Editor"), root.join("files"));
+        let staged = unpacked.join("Atlas Editor-0.2.0-windows-x64");
         for d in [&dir, &staged] {
             std::fs::create_dir_all(d).unwrap();
         }
-        for name in ["zyvro.exe", "zyvro-serve.exe"] {
+        for name in ["atlas-editor.exe", "atlas-editor-serve.exe"] {
             std::fs::write(dir.join(name), "ancienne").unwrap();
             std::fs::write(staged.join(name), "nouvelle").unwrap();
         }
         let install = Install::Windows(dir.clone());
         assert_eq!(staged_files(&unpacked, &install), Some(staged.clone()), "le dossier dans l'archive");
         let exe = swap(&install, &staged).unwrap();
-        assert_eq!(exe, dir.join("zyvro.exe"));
-        assert_eq!(std::fs::read_to_string(dir.join("zyvro.exe")).unwrap(), "nouvelle");
-        assert_eq!(std::fs::read_to_string(dir.join("zyvro-serve.exe")).unwrap(), "nouvelle");
-        assert_eq!(std::fs::read_to_string(dir.join("zyvro.exe.old")).unwrap(), "ancienne", "l'ancien est renommé, pas effacé");
+        assert_eq!(exe, dir.join("atlas-editor.exe"));
+        assert_eq!(std::fs::read_to_string(dir.join("atlas-editor.exe")).unwrap(), "nouvelle");
+        assert_eq!(std::fs::read_to_string(dir.join("atlas-editor-serve.exe")).unwrap(), "nouvelle");
+        assert_eq!(std::fs::read_to_string(dir.join("atlas-editor.exe.old")).unwrap(), "ancienne", "l'ancien est renommé, pas effacé");
         // Une archive incomplète n'est pas prise.
-        std::fs::remove_file(staged.join("zyvro-serve.exe")).unwrap();
+        std::fs::remove_file(staged.join("atlas-editor-serve.exe")).unwrap();
         assert_eq!(staged_files(&unpacked, &install), None);
         let _ = std::fs::remove_dir_all(&root);
     }

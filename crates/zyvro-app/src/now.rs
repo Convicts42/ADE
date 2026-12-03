@@ -1,7 +1,7 @@
 //! « Maintenant » : le tableau de bord de l'atelier. Ce qui t'attend dans
 //! tout le projet (« Ton tour »), qui travaille sur quoi (« À l'établi »), la
 //! dernière heure en pistes, ce qui attend son tour, la consommation, le
-//! projet sur la durée, et ce que Zyvro a fait seul (regroupé).
+//! projet sur la durée, et ce qu'Atlas Editor a fait seul (regroupé).
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, ElementId, FontWeight, Rgba, SharedString, div, relative};
@@ -44,7 +44,7 @@ const CELL_MIN_W: f32 = 220.;
 /// Filets de la frise : lignes de grille et trait « maintenant ».
 const HAIRLINE: f32 = 1.;
 const NOW_LINE: f32 = 2.;
-/// Groupes montrés dans « Ce que Zyvro a fait seul ».
+/// Groupes montrés dans « Ce qu'Atlas Editor a fait seul ».
 const DONE_SHOWN: usize = 10;
 /// Événements lus pour les former.
 const DONE_READ: usize = 80;
@@ -90,7 +90,7 @@ fn provider_name(who: Identity) -> &'static str {
     match who {
         Identity::Claude => "Claude",
         Identity::Gpt => "Codex",
-        Identity::Zyvro => "Zyvro",
+        Identity::Atlas => "Atlas Editor",
     }
 }
 
@@ -176,7 +176,7 @@ pub(crate) fn tracks(s: &ProjectState, agents: &[AgentInfo], now: u64) -> Vec<Tr
     out.extend(pack(manager, "Manager", Identity::Gpt, start, now));
     out.extend(pack(sessions, "Session", Identity::Claude, start, now));
     out.extend(pack(reviewers, "Relecture", Identity::Gpt, start, now));
-    out.extend(pack(checks, "Vérifications", Identity::Zyvro, start, now));
+    out.extend(pack(checks, "Vérifications", Identity::Atlas, start, now));
     out
 }
 
@@ -220,7 +220,7 @@ struct Turn {
     at: u64,
 }
 
-/// Ce que Zyvro a fait seul (ou ce qu'on lui a répondu), avant regroupement.
+/// Ce qu'Atlas Editor a fait seul (ou ce qu'on lui a répondu), avant regroupement.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Done {
     pub(crate) at: u64,
@@ -260,7 +260,7 @@ fn shape(t: &str) -> String {
 }
 
 /// Ce que des textes semblables disent en commun : leur début, coupé avant
-/// la partie qui change (« main a suivi la branche de Zyvro »).
+/// la partie qui change (« main a suivi la branche d'Atlas Editor »).
 fn common_text(texts: &[String]) -> String {
     let first = texts.first().cloned().unwrap_or_default();
     if texts.iter().all(|t| *t == first) {
@@ -474,21 +474,21 @@ impl Workspace {
         .into_any_element()
     }
 
-    /// Ta branche suit celle de Zyvro quand ton dossier est propre.
+    /// Ta branche suit celle d'Atlas Editor quand ton dossier est propre.
     fn branch_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let branch = self.snapshot.branch.clone().unwrap_or_else(|| "Ta branche".to_owned());
         let (text_main, tone, button) = match self.agents.main_follow() {
-            None | Some(git::Follow::UpToDate) | Some(git::Follow::Advanced(_)) => (format!("{branch} a tout le travail de Zyvro."), Some(Tone::Success), false),
+            None | Some(git::Follow::UpToDate) | Some(git::Follow::Advanced(_)) => (format!("{branch} a tout le travail d’Atlas Editor."), Some(Tone::Success), false),
             Some(git::Follow::Dirty(n)) => (
-                format!("{} de Zyvro attendent : ton dossier a des modifications non commitées. {branch} suivra dès qu’il sera propre.", ui::plural(n as usize, "commit")),
+                format!("{} d’Atlas Editor attendent : ton dossier a des modifications non commitées. {branch} suivra dès qu’il sera propre.", ui::plural(n as usize, "commit")),
                 Some(Tone::Attention),
                 true,
             ),
-            Some(git::Follow::Diverged(_)) => (format!("Tu as commité sur {branch} : Zyvro intègre ton travail à sa branche, puis {branch} la suit."), None, true),
+            Some(git::Follow::Diverged(_)) => (format!("Tu as commité sur {branch} : Atlas Editor intègre ton travail à sa branche, puis {branch} la suit."), None, true),
             Some(git::Follow::Detached) => {
-                ("Ton dossier n’est sur aucune de tes branches : la branche de Zyvro attend que tu reviennes sur la tienne.".to_owned(), Some(Tone::Attention), false)
+                ("Ton dossier n’est sur aucune de tes branches : la branche d’Atlas Editor attend que tu reviennes sur la tienne.".to_owned(), Some(Tone::Attention), false)
             }
-            Some(git::Follow::Failed(e)) => (format!("{branch} n’a pas pu suivre la branche de Zyvro : {e}"), Some(Tone::Danger), true),
+            Some(git::Follow::Failed(e)) => (format!("{branch} n’a pas pu suivre la branche d’Atlas Editor : {e}"), Some(Tone::Danger), true),
         };
         let card = ui::card()
             .flex()
@@ -505,12 +505,12 @@ impl Workspace {
                     .flex_1()
                     .min_w_0()
                     .child(div().text_size(u(text::BASE)).line_height(relative(leading::NORMAL)).child(text_main))
-                    .child(ui::meta("Zyvro fusionne et vérifie sur sa branche zyvro/integration, dans son propre dossier ; la tienne suit quand ton dossier est propre.")),
+                    .child(ui::meta("Atlas Editor fusionne et vérifie sur sa branche zyvro/integration, dans son propre dossier ; la tienne suit quand ton dossier est propre.")),
             )
             .when(button, |c| {
                 c.child(ui::button("follow-now", "Suivre maintenant", ButtonKind::Secondary, None, true).on_click(cx.listener(|this, _, _, cx| {
                     this.agents.follow_now();
-                    this.notify("Branche du projet", "Zyvro essaie de la faire suivre maintenant.", cx);
+                    this.notify("Branche du projet", "Atlas Editor essaie de la faire suivre maintenant.", cx);
                 })))
             });
         section("Ta branche", None, None, card).into_any_element()
@@ -524,7 +524,7 @@ struct Data {
     tracks: Vec<Track>,
     live: Vec<(AgentInfo, Option<IntentId>, String)>,
     queued: Vec<Queued>,
-    /// La prochaine étape que Zyvro ouvrira seul (réglage « Enchaîner la feuille de route »).
+    /// La prochaine étape qu'Atlas Editor ouvrira seul (réglage « Enchaîner la feuille de route »).
     next_step: Option<(zyvro_core::ids::MilestoneId, String)>,
     limits: Vec<zyvro_core::cost::UsageLimit>,
     today: Totals,
@@ -835,7 +835,7 @@ fn queue_section(queued: Vec<Queued>, next_step: Option<(zyvro_core::ids::Milest
             .id("queue-next-step")
             .cursor_pointer()
             .on_click(cx.listener(|this, _, w, cx| this.run(crate::actions::go(zyvro_core::Destination::Roadmap), w, cx)))
-            .child(quiet(IconName::Flag, format!("Ensuite, de la feuille de route : le jalon {id} · {title}. Zyvro ouvrira son intention quand plus rien ne sera en cours.")))
+            .child(quiet(IconName::Flag, format!("Ensuite, de la feuille de route : le jalon {id} · {title}. Atlas Editor ouvrira son intention quand plus rien ne sera en cours.")))
     });
     let body = div().flex().flex_col().gap(u(sp::S4)).child(body).children(next);
     section("File d’attente", None, (n > 0).then(|| SharedString::from(ui::plural(n, "tâche"))), body).into_any_element()
@@ -959,12 +959,12 @@ fn long_run(delivered: usize, knowledge: usize, map: Option<(u32, usize)>, total
     .into_any_element()
 }
 
-/// « Ce que Zyvro a fait seul » : les événements semblables qui se suivent
-/// tiennent en une ligne (« main a suivi la branche de Zyvro · 8 fois depuis 14 h »).
+/// « Ce qu'Atlas Editor a fait seul » : les événements semblables qui se suivent
+/// tiennent en une ligne (« main a suivi la branche d'Atlas Editor · 8 fois depuis 14 h »).
 fn done_section(groups: Vec<DoneGroup>, now: u64, offset: i32) -> AnyElement {
     let more = groups.len().saturating_sub(DONE_SHOWN);
     let body = if groups.is_empty() {
-        quiet(IconName::Sparkle, "Rien pour l’instant : ce que Zyvro décide seul (vérifications adoptées, pause d’un abonnement, branche suivie…) s’inscrit ici.")
+        quiet(IconName::Sparkle, "Rien pour l’instant : ce qu’Atlas Editor décide seul (vérifications adoptées, pause d’un abonnement, branche suivie…) s’inscrit ici.")
             .into_any_element()
     } else {
         ui::card()
@@ -975,7 +975,7 @@ fn done_section(groups: Vec<DoneGroup>, now: u64, offset: i32) -> AnyElement {
             .when(more > 0, |d| d.child(div().px(u(sp::S5)).py(u(sp::S4)).child(ui::meta(format!("Et {more} plus {}.", ui::plural_word(more, "ancien"))))))
             .into_any_element()
     };
-    section("Ce que Zyvro a fait seul", None, None, body).into_any_element()
+    section("Ce qu’Atlas Editor a fait seul", None, None, body).into_any_element()
 }
 
 fn done_row(i: usize, g: DoneGroup, now: u64, offset: i32) -> AnyElement {
@@ -1059,14 +1059,14 @@ mod tests {
     #[test]
     fn similar_events_in_a_row_fold_into_one_line() {
         let groups = group_done(vec![
-            notice(50, "main a suivi la branche de Zyvro : 2 commits de plus."),
-            notice(40, "main a suivi la branche de Zyvro : 12 commits de plus."),
-            notice(30, "main a suivi la branche de Zyvro : 2 commits de plus."),
+            notice(50, "main a suivi la branche d’Atlas Editor : 2 commits de plus."),
+            notice(40, "main a suivi la branche d’Atlas Editor : 12 commits de plus."),
+            notice(30, "main a suivi la branche d’Atlas Editor : 2 commits de plus."),
             notice(20, "Claude à 96 % (semaine) : pause."),
-            notice(10, "main a suivi la branche de Zyvro : 3 commits de plus."),
+            notice(10, "main a suivi la branche d’Atlas Editor : 3 commits de plus."),
         ]);
         assert_eq!(groups.len(), 3, "seuls les événements qui se suivent se regroupent");
-        assert_eq!(groups[0].text, "main a suivi la branche de Zyvro");
+        assert_eq!(groups[0].text, "main a suivi la branche d’Atlas Editor");
         assert_eq!((groups[0].items.len(), groups[0].latest, groups[0].oldest), (3, 50, 30));
         assert_eq!(groups[1].text, "Claude à 96 % (semaine) : pause.");
         assert_eq!(groups[2].items.len(), 1);

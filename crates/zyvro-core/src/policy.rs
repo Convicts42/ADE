@@ -1,4 +1,4 @@
-//! Les réglages du projet : ce que Zyvro fait seul, et jusqu'où. Ils
+//! Les réglages du projet : ce qu'Atlas Editor fait seul, et jusqu'où. Ils
 //! remplacent les questions de plomberie ; l'humain les change une fois, dans
 //! les Réglages, au lieu de répondre à chaque fois.
 
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::cost::Provider;
 use crate::models::{Effort, ModelTier};
 
-/// Usage d'un abonnement à partir duquel Zyvro ne lance plus d'agent, par défaut.
+/// Usage d'un abonnement à partir duquel Atlas Editor ne lance plus d'agent, par défaut.
 pub const DEFAULT_PAUSE_AT: u8 = 95;
 /// En dessous, un réglage d'usage n'a pas de sens : il bloquerait tout.
 const MIN_PAUSE_AT: u8 = 50;
@@ -20,18 +20,18 @@ pub struct Policy {
     /// approuve fusionne seule ; sinon elle attend ton approbation.
     #[serde(default = "yes")]
     pub auto_merge: bool,
-    /// Usage d'un abonnement (en %) à partir duquel Zyvro ne lance plus
+    /// Usage d'un abonnement (en %) à partir duquel Atlas Editor ne lance plus
     /// d'agent sur cet abonnement, jusqu'à sa réinitialisation.
     #[serde(default = "pause_at")]
     pub pause_at: u8,
     /// Débuts de commandes que les sessions lancent sans demander (« cargo clippy »).
     #[serde(default)]
     pub allowed_commands: Vec<String>,
-    /// Sessions Claude Code en même temps, au plus ; Zyvro en lance moins si la
+    /// Sessions Claude Code en même temps, au plus ; Atlas Editor en lance moins si la
     /// mémoire libre ne suffit pas.
     #[serde(default = "max_sessions")]
     pub max_sessions: u8,
-    /// Les sessions travaillent sans demander : Zyvro leur accorde tout ce qui
+    /// Les sessions travaillent sans demander : Atlas Editor leur accorde tout ce qui
     /// reste dans leur emplacement de travail, et ne te pose que les actions à
     /// risque (publier, installer sur la machine, toucher hors de leur dossier).
     #[serde(default = "yes")]
@@ -40,12 +40,12 @@ pub struct Policy {
     /// manager partent seuls. Tu valides toujours le résultat à la livraison.
     #[serde(default = "yes")]
     pub chain_plans: bool,
-    /// Quand aucune intention n'est en cours, Zyvro ouvre seul celle de la
+    /// Quand aucune intention n'est en cours, Atlas Editor ouvre seul celle de la
     /// prochaine étape « Maintenant » de la feuille de route jamais commencée.
     /// Tu lances toujours son premier plan.
     #[serde(default)]
     pub chain_roadmap: bool,
-    /// Quand une intention est prête, Zyvro pousse la branche du projet vers
+    /// Quand une intention est prête, Atlas Editor pousse la branche du projet vers
     /// son amont (origin/main) et suit la CI ; son résultat entre dans le bilan
     /// et la livraison. Sans amont configuré, rien ne part.
     #[serde(default = "yes")]
@@ -153,7 +153,7 @@ pub fn allowable_prefix(command: &str) -> Option<String> {
 }
 
 /// Pourquoi une demande de permission d'une session doit passer par
-/// l'humain même quand les sessions sont autonomes ; `None` : Zyvro l'accorde.
+/// l'humain même quand les sessions sont autonomes ; `None` : Atlas Editor l'accorde.
 /// `inside` : les dossiers où la session peut tout faire (ses emplacements de
 /// travail, le dossier temporaire), déjà passés par [`normalize_host_path`].
 pub fn permission_risk(tool: &str, input: &serde_json::Value, inside: &[String]) -> Option<&'static str> {
@@ -169,11 +169,11 @@ pub fn permission_risk(tool: &str, input: &serde_json::Value, inside: &[String])
     }
 }
 
-/// Sessions autonomes : Zyvro répond seul à toute demande à risque, sans te
+/// Sessions autonomes : Atlas Editor répond seul à toute demande à risque, sans te
 /// la poser (sur AGE, l'humain répondait « Pour la session » sans lire). Il
 /// refuse ce qu'une session n'a jamais à faire : publier (pousser, PR, CI :
-/// c'est l'affaire de Zyvro), exécuter un script téléchargé, arrêter des
-/// programmes (ton Zyvro en est un), toucher au système ou à la configuration
+/// c'est l'affaire d'Atlas Editor), exécuter un script téléchargé, arrêter des
+/// programmes (ton Atlas Editor en est un), toucher au système ou à la configuration
 /// Git. Le reste (installer, écrire hors de l'emplacement) est accordé.
 pub fn refused_without_asking(why: &str) -> bool {
     why.starts_with("publie") || why.starts_with("exécute") || why.starts_with("arrête") || why.starts_with("touche au système") || why.starts_with("change la configuration Git")
@@ -382,7 +382,7 @@ mod tests {
         assert_eq!(old.max_sessions, DEFAULT_MAX_SESSIONS);
         assert!(old.autonomous, "autonomes par défaut");
         assert!(old.chain_plans, "les plans suivants partent seuls par défaut");
-        assert!(old.publish, "Zyvro pousse et suit la CI par défaut");
+        assert!(old.publish, "Atlas Editor pousse et suit la CI par défaut");
         assert_eq!(policy.allowed_commands, vec!["cargo clippy".to_owned()]);
         assert_eq!(policy.allowing("rg").allowed_commands.len(), 2);
     }

@@ -68,7 +68,7 @@ const TITLE_MIN_WORDS: usize = 3;
 
 impl Intent {
     /// L'humain a écrit dans le fil depuis la dernière lecture du manager ; ou
-    /// Zyvro vient de l'ouvrir pour une étape de la feuille de route.
+    /// Atlas Editor vient de l'ouvrir pour une étape de la feuille de route.
     pub fn awaits_manager(&self) -> bool {
         self.status != IntentStatus::Dropped && self.messages.iter().enumerate().skip(self.manager_read).any(|(i, m)| Self::asks(i, m))
     }
@@ -517,7 +517,7 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     /// Le compte rendu complet de la session, son dernier message (un audit,
-    /// une analyse, le détail de ce qu'elle a fait) : relevé par Zyvro.
+    /// une analyse, le détail de ce qu'elle a fait) : relevé par Atlas Editor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
     /// Ce que la tâche modifie, selon le plan : dossiers ou fichiers du dépôt.
