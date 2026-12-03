@@ -302,6 +302,9 @@ pub(crate) fn group_done(events: Vec<Done>) -> Vec<DoneGroup> {
 }
 
 /// « 14:05 » en heure locale.
+/// Lignes montrées par sorte dans le résumé d'une absence.
+const AWAY_ROWS: usize = 6;
+
 fn clock(ms: u64, offset: i32) -> String {
     let local = ms as i64 + i64::from(offset) * 60_000;
     let minutes = local.rem_euclid(86_400_000) / 60_000;
@@ -433,6 +436,9 @@ impl Workspace {
         .on_click(cx.listener(|this, _, w, cx| this.run(Action::ToggleAgents, w, cx)));
 
         let mut page: Vec<AnyElement> = Vec::new();
+        if let Some(away) = self.away.clone().filter(|a| a.root == self.engine.root()) {
+            page.push(self.away_section(&away, offset, cx));
+        }
         page.push(self.turn_section(data.turns, &data.here, now, cx));
         page.push(bench_section(data.live, now, offset, cx));
         page.push(if data.tracks.is_empty() {
@@ -447,6 +453,76 @@ impl Workspace {
         page.push(done_section(data.done, now, offset));
 
         Page::new(div().flex().flex_col().gap(u(sp::S11)).children(page)).summary(summary).action(toggle)
+    }
+
+    /// « Pendant ton absence » : ce qui s'est passé depuis que tu as quitté ce
+    /// projet des yeux ; un clic mène au fil, « Vu » le referme.
+    fn away_section(&self, away: &crate::workspace::Away, offset: i32, cx: &mut Context<Self>) -> AnyElement {
+        let rates = self.agents.rates();
+        let r = self.engine.read(|s| zyvro_core::report::report(s, away.since, away.until, &rates));
+        let intent_of_task = |t: TaskId| self.engine.read(|s| s.tasks.get(&t).map(|t| t.intent));
+        let intent_of_decision = |d: DecisionId| self.engine.read(|s| s.decisions.get(&d).and_then(|d| s.intent_of(d)));
+        // (icône, teinte, texte, intention où mener)
+        let mut rows: Vec<(IconName, Option<Tone>, String, Option<IntentId>)> = Vec::new();
+        rows.extend(r.delivered.iter().map(|(i, t)| (IconName::Check, Some(Tone::Success), format!("Livrée, à valider : {t}"), Some(*i))));
+        rows.extend(r.reached.iter().map(|(m, t)| (IconName::Flag, Some(Tone::Success), format!("Jalon atteint : {m} · {t}"), None)));
+        let merged = r.merged.len();
+        rows.extend(r.merged.iter().take(AWAY_ROWS).map(|(t, title, i)| (IconName::Merge, None, format!("{t} fusionnée : {title}"), Some(*i))));
+        if merged > AWAY_ROWS {
+            rows.push((IconName::Merge, None, format!("Et {} autres tâches fusionnées.", merged - AWAY_ROWS), None));
+        }
+        rows.extend(r.pushed.iter().map(|(i, text)| (IconName::Branch, None, format!("{i} : {text}"), Some(*i))));
+        rows.extend(r.stopped.iter().map(|(d, kind, title)| {
+            let (icon, tone) = ui::decision_style(*kind);
+            let task = self.engine.read(|s| s.decisions.get(d).and_then(|d| d.task));
+            (icon, Some(tone), title.clone(), intent_of_decision(*d).or_else(|| task.and_then(intent_of_task)))
+        }));
+        if r.runs > 0 {
+            let costly = r.costliest.iter().map(|(_, t, share)| format!("{t} ({})", zyvro_core::quota::format_percent(share.claude))).collect::<Vec<_>>().join(", ");
+            let text = format!(
+                "{} {} : {}{}",
+                r.runs,
+                if r.runs > 1 { "lancements d’agents" } else { "lancement d’agent" },
+                r.spent.label(&rates),
+                if costly.is_empty() { String::new() } else { format!(". Surtout {costly}") }
+            );
+            rows.push((IconName::Coins, None, text, None));
+        }
+        if r.waiting > 0 {
+            rows.push((IconName::Inbox, Some(Tone::Attention), format!("{} {} : « Ton tour », juste dessous.", ui::plural(r.waiting, "décision"), if r.waiting > 1 { "t’attendent" } else { "t’attend" }), None));
+        }
+        if !r.notices.is_empty() {
+            rows.push((IconName::Sparkle, None, format!("{} {} : « Ce qu’Atlas Editor a fait seul », plus bas.", r.notices.len(), if r.notices.len() > 1 { "choses faites seul" } else { "chose faite seul" }), None));
+        }
+        let list = div().flex().flex_col().children(rows.into_iter().enumerate().map(|(n, (icon, tone, text, intent))| {
+            let color: Rgba = tone.map_or(theme::text_tertiary(), Tone::text);
+            div()
+                .id(ElementId::Name(format!("away-{n}").into()))
+                .flex()
+                .items_start()
+                .gap(u(sp::S5))
+                .px(u(sp::S5))
+                .py(u(sp::S4))
+                .rounded(u(radius::MD))
+                .text_size(u(text::SM))
+                .line_height(relative(leading::NORMAL))
+                .when_some(intent, |d, id| {
+                    d.cursor_pointer().hover(|s| s.bg(theme::bg_hover())).on_click(cx.listener(move |this, _, w, cx| this.select_intent(id, w, cx)))
+                })
+                .child(div().flex().flex_none().items_center().h(u(text::SM * leading::NORMAL)).child(ui::icon(icon, 14., color)))
+                .child(div().flex_1().min_w_0().text_color(theme::text_secondary()).child(text))
+                .into_any_element()
+        }));
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(u(sp::S5))
+            .px(u(sp::S5))
+            .pb(u(sp::S3))
+            .child(div().flex_1().min_w_0().text_size(u(text::MD)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text_primary()).child(r.headline()))
+            .child(ui::button("away-seen", "Vu", ButtonKind::Secondary, None, true).on_click(cx.listener(|this, _, _, cx| this.dismiss_away(cx))));
+        let aside = format!("de {} à {}", clock(away.since, offset), clock(away.until, offset));
+        section("Pendant ton absence", Some(Tone::Accent), Some(aside.into()), ui::card().flex().flex_col().p(u(sp::S5)).child(head).child(list)).into_any_element()
     }
 
     /// « Ton tour » : les décisions ouvertes de tout le projet. Celles d'un

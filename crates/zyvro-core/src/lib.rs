@@ -23,6 +23,7 @@ pub mod models;
 pub mod policy;
 pub mod quota;
 pub mod remote;
+pub mod report;
 pub mod review;
 pub mod roadmap;
 pub mod state;

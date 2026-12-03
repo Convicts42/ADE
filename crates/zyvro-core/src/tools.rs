@@ -48,6 +48,7 @@ pub const KNOWLEDGE_RECORD: &str = "zyvro_knowledge_record";
 pub const KNOWLEDGE_SEARCH: &str = "zyvro_knowledge_search";
 pub const PROJECT_STATUS: &str = "zyvro_project_status";
 pub const COSTS: &str = "zyvro_costs";
+pub const REPORT: &str = "zyvro_report";
 pub const REVIEW_SUBMIT: &str = "zyvro_review_submit";
 pub const CHECKS_SET: &str = "zyvro_checks_set";
 pub const PROJECT_MAP: &str = "zyvro_project_map";
@@ -164,6 +165,14 @@ pub struct PolicySet {
     /// Plafond donné à chaque nouvelle intention, en % de la semaine Claude (0 : sans plafond).
     #[serde(default)]
     pub intent_cap: Option<u8>,
+}
+
+/// Ce qui s'est passé sur une période.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct ReportInput {
+    /// Les dernières heures à couvrir (12 par défaut, 168 au plus).
+    #[serde(default)]
+    pub hours: Option<u64>,
 }
 
 /// Le plafond d'une intention.
@@ -828,6 +837,13 @@ pub fn catalog() -> Vec<ToolSpec> {
             schema: schema::<Costs>,
         },
         ToolSpec {
+            name: REPORT,
+            title: "Ce qui s’est passé",
+            description: "Le rapport des dernières heures (12 par défaut) : intentions livrées, jalons atteints, tâches fusionnées, pushes et CI, arrêts (échecs, plafonds, chien de garde), décisions en attente, ce qu’Atlas Editor a fait seul et ce que ça a coûté en part des limites.",
+            read_only: true,
+            schema: schema::<ReportInput>,
+        },
+        ToolSpec {
             name: PROJECT_STATUS,
             title: "État du projet",
             description: "Résumé chiffré : intentions ouvertes, tâches par étape, décisions en attente, entrées de savoir.",
@@ -918,6 +934,7 @@ pub fn execute(state: &ProjectState, actor: &Actor, tool: &str, input: Value, no
         KNOWLEDGE_RETIRE => knowledge_retire(state, actor, args(input)?, now),
         PROJECT_STATUS => Ok(project_status(state)),
         COSTS => Ok(costs(state, args(input)?, now)),
+        REPORT => Ok(report_read(state, args(input)?, now)),
         REVIEW_SUBMIT => review_submit(state, actor, args(input)?, now),
         CHECKS_SET => checks_set(actor, args(input)?),
         PROJECT_MAP => Ok(project_map_read(state)),
@@ -2029,6 +2046,26 @@ fn review_submit(state: &ProjectState, actor: &Actor, input: ReviewSubmit, now: 
         ],
         output: json!({ "task": id, "recorded": true }),
     })
+}
+
+fn report_read(state: &ProjectState, input: ReportInput, now: u64) -> Outcome {
+    let hours = input.hours.unwrap_or(12).clamp(1, 168);
+    let rates = crate::budget::Rates::of(&state.costs);
+    let r = crate::report::report(state, now.saturating_sub(hours * 3_600_000), now, &rates);
+    Outcome::read(json!({
+        "hours": hours,
+        "headline": r.headline(),
+        "delivered": r.delivered.iter().map(|(i, t)| json!({ "intent": i, "title": t })).collect::<Vec<_>>(),
+        "milestones_reached": r.reached.iter().map(|(m, t)| json!({ "milestone": m, "title": t })).collect::<Vec<_>>(),
+        "merged": r.merged.iter().map(|(t, title, i)| json!({ "task": t, "title": title, "intent": i })).collect::<Vec<_>>(),
+        "pushed": r.pushed.iter().map(|(i, text)| json!({ "intent": i, "text": text })).collect::<Vec<_>>(),
+        "stopped": r.stopped.iter().map(|(d, k, t)| json!({ "decision": d, "kind": k, "title": t })).collect::<Vec<_>>(),
+        "waiting_decisions": r.waiting,
+        "notices": r.notices.iter().map(|(_, t)| t).collect::<Vec<_>>(),
+        "agent_runs": r.runs,
+        "spent": r.spent.label(&rates),
+        "costliest": r.costliest.iter().map(|(i, t, share)| json!({ "intent": i, "title": t, "spent": share.label(&rates) })).collect::<Vec<_>>(),
+    }))
 }
 
 fn costs(state: &ProjectState, input: Costs, now: u64) -> Outcome {

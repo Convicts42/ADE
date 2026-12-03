@@ -213,8 +213,16 @@ fn main() {
         // instance, relevés quatre fois par seconde.
         {
             cx.spawn(async move |cx| {
+                let mut ticks: u32 = 0;
                 loop {
                     cx.background_executor().timer(Duration::from_millis(250)).await;
+                    // Chaque seconde : es-tu devant ce projet ? (le résumé de ton absence en dépend)
+                    ticks = ticks.wrapping_add(1);
+                    if ticks.is_multiple_of(4) {
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            workspace.update(cx, |ws, cx| ws.note_presence(window, cx));
+                        });
+                    }
                     // Une mise à jour vient d'être téléchargée : on l'annonce une fois.
                     if let Some(version) = updater::take_news() {
                         let _ = window_handle.update(cx, |_, _, cx| {

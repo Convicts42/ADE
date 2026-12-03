@@ -64,6 +64,10 @@ pub(crate) struct Remembered {
     /// La fenêtre de la dernière fois : position, taille, agrandie ou non.
     #[serde(default)]
     pub(crate) window: Option<WindowState>,
+    /// La dernière fois que tu as eu chaque projet sous les yeux (ms Unix) :
+    /// au retour, ce qui s'est passé depuis t'est résumé.
+    #[serde(default)]
+    pub(crate) seen: std::collections::BTreeMap<PathBuf, u64>,
 }
 
 /// La place de la fenêtre (px logiques) ; `maximized` : agrandie, les
@@ -121,6 +125,15 @@ pub(crate) fn remember_window(window: WindowState) {
     let mut data = remembered();
     if window.plausible() && data.window != Some(window) {
         data.window = Some(window);
+        write(&data);
+    }
+}
+
+/// Retient quand tu as vu chaque projet, sans toucher au reste.
+pub(crate) fn remember_seen(seen: &std::collections::BTreeMap<PathBuf, u64>) {
+    let mut data = remembered();
+    if &data.seen != seen {
+        data.seen = seen.clone();
         write(&data);
     }
 }

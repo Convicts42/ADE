@@ -132,6 +132,37 @@ pub(crate) fn decode_url_path(path: &str) -> String {
     if text.len() > 1 { text.trim_end_matches('/').to_owned() } else { text }
 }
 
+/// Depuis combien de temps (ms) personne n'a touché ni au clavier ni à la
+/// souris, sur toute la session ; `None` si le système ne le dit pas.
+pub(crate) fn idle_ms() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::GetTickCount;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        // SAFETY : une structure locale, initialisée avec sa taille.
+        if unsafe { GetLastInputInfo(&mut info) } == 0 {
+            return None;
+        }
+        // SAFETY : sans argument.
+        let now = unsafe { GetTickCount() };
+        Some(u64::from(now.wrapping_sub(info.dwTime)))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        unsafe extern "C" {
+            fn CGEventSourceSecondsSinceLastEventType(source: i32, event_type: u32) -> f64;
+        }
+        // kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType.
+        // SAFETY : une fonction pure de CoreGraphics, sans pointeur.
+        let secs = unsafe { CGEventSourceSecondsSinceLastEventType(0, u32::MAX) };
+        (secs.is_finite() && secs >= 0.0).then(|| (secs * 1000.0) as u64)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    None
+}
+
 /// Une notification du système, quand Atlas Editor n'a pas d'icône de zone de
 /// notification pour la porter (macOS) : par le Centre de notifications.
 pub(crate) fn notify(title: &str, text: &str) {

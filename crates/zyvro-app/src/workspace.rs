@@ -20,6 +20,7 @@ use zyvro_core::ids::{DecisionId, IntentId};
 use zyvro_core::model::{Activity, Human, Project, Usage};
 use zyvro_core::tools;
 use zyvro_core::{Action, Actor, Destination, IconName, ShellSnapshot, Zoom};
+use zyvro_engine::engine::now_ms;
 use zyvro_engine::{Engine, McpServer, Orchestrator, git_branch};
 
 use crate::actions::{self as act, go};
@@ -248,7 +249,26 @@ pub struct Workspace {
     pub(crate) shells_h: f32,
     /// Un shell a le clavier : les lettres lui reviennent.
     shell_focused: bool,
+    /// La dernière fois que tu as eu chaque projet sous les yeux (ms Unix).
+    seen: std::collections::BTreeMap<PathBuf, u64>,
+    /// Quand `seen` a été écrit sur le disque pour la dernière fois.
+    seen_saved_at: u64,
+    /// Tu reviens : ce qui s'est passé dans ce projet pendant ton absence, montré en tête de « Maintenant ».
+    pub(crate) away: Option<Away>,
 }
+
+/// Une absence : le projet, et de quand à quand.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Away {
+    pub(crate) root: PathBuf,
+    pub(crate) since: u64,
+    pub(crate) until: u64,
+}
+
+/// Sans clavier ni souris depuis tant, tu n'es plus devant l'écran.
+const IDLE_AWAY_MS: u64 = 5 * 60_000;
+/// `seen` va sur le disque au plus une fois par minute.
+const SEEN_SAVE_MS: u64 = 60_000;
 
 impl Workspace {
     /// `slots` : les projets ouverts, chacun avec ses parties ; `active` : celui qu'on montre.
@@ -330,6 +350,9 @@ impl Workspace {
             shells_open: false,
             shells_h: widths::SHELLS,
             shell_focused: false,
+            seen: crate::projects::remembered().seen,
+            seen_saved_at: 0,
+            away: None,
         };
         ws.snapshot = ws.build_snapshot();
         ws.view = ws.default_view();
@@ -1106,8 +1129,43 @@ impl Workspace {
     }
 
     /// Un message éphémère qui dit que c'est fait.
+    /// Tu as ce projet sous les yeux (fenêtre au premier plan, clavier ou
+    /// souris touchés il y a peu) : c'est noté. Si tu reviens après une
+    /// absence et que des choses se sont passées, « Maintenant » s'ouvre avec
+    /// leur résumé. Appelé chaque seconde.
+    pub(crate) fn note_presence(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let present = window.is_window_active() && !crate::tray::hidden() && crate::platform::idle_ms().is_none_or(|idle| idle < IDLE_AWAY_MS);
+        if !present {
+            return;
+        }
+        let now = now_ms();
+        let root = self.engine.root().to_path_buf();
+        if let Some(last) = self.seen.get(&root).copied()
+            && now.saturating_sub(last) >= zyvro_core::report::AWAY_MS
+        {
+            let rates = self.agents.rates();
+            let empty = self.engine.read(|s| zyvro_core::report::report(s, last, now, &rates).is_empty());
+            if !empty {
+                self.away = Some(Away { root: root.clone(), since: last, until: now });
+                self.set_view(View::Screen(Destination::Atelier), window, cx);
+            }
+        }
+        self.seen.insert(root, now);
+        if now.saturating_sub(self.seen_saved_at) >= SEEN_SAVE_MS {
+            self.seen_saved_at = now;
+            crate::projects::remember_seen(&self.seen);
+        }
+    }
+
+    /// « Vu » : le résumé de l'absence se referme.
+    pub(crate) fn dismiss_away(&mut self, cx: &mut Context<Self>) {
+        self.away = None;
+        cx.notify();
+    }
+
     /// Arrête les agents de tous les projets et quitte.
     fn shut_down(&mut self, cx: &mut Context<Self>) {
+        crate::projects::remember_seen(&self.seen);
         self.agents.stop_all();
         for opened in self.slots.iter().filter_map(|s| s.held.as_ref()) {
             opened.agents.stop_all();
