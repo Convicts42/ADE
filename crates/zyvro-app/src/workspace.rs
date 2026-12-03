@@ -202,6 +202,8 @@ pub struct Workspace {
     pub(crate) review: Option<Review>,
     /// Le formulaire des vérifications, tant que les Réglages sont ouverts.
     pub(crate) checks_form: Option<crate::checks_form::ChecksForm>,
+    /// L'onglet ouvert des Réglages, gardé d'une visite à l'autre.
+    pub(crate) settings_tab: crate::screens::SettingsTab,
     /// L'écran Savoir : recherche, ajout, correction, retrait.
     pub(crate) knowledge_view: Option<crate::knowledge_view::KnowledgeView>,
     /// L'écran Feuille de route : son éditeur et ce qui est déplié.
@@ -304,6 +306,7 @@ impl Workspace {
             show_noise: false,
             review: None,
             checks_form: None,
+            settings_tab: Default::default(),
             knowledge_view: None,
             roadmap_view: None,
             toast_seq: 0,

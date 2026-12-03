@@ -87,19 +87,70 @@ fn keys(keys: &'static [&'static str]) -> Div {
     }))
 }
 
+/// Les onglets des Réglages : une famille de réglages chacun, plutôt qu'une
+/// longue page où il faut tout parcourir.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SettingsTab {
+    #[default]
+    Agents,
+    Autonomy,
+    Git,
+    Appearance,
+    Project,
+}
+
+impl SettingsTab {
+    const ALL: [Self; 5] = [Self::Agents, Self::Autonomy, Self::Git, Self::Appearance, Self::Project];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Agents => "Agents",
+            Self::Autonomy => "Autonomie",
+            Self::Git => "Git et vérifications",
+            Self::Appearance => "Apparence",
+            Self::Project => "Projet",
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Agents => "settings-tab-agents",
+            Self::Autonomy => "settings-tab-autonomy",
+            Self::Git => "settings-tab-git",
+            Self::Appearance => "settings-tab-appearance",
+            Self::Project => "settings-tab-project",
+        }
+    }
+
+    fn summary(self) -> &'static str {
+        match self {
+            Self::Agents => "Qui manage, qui relit, avec quels modèles, combien en même temps et jusqu’où dans tes abonnements.",
+            Self::Autonomy => "Ce que Zyvro et ses sessions font sans te demander : permissions, plans, feuille de route, fusions.",
+            Self::Git => "Le dépôt distant et la CI, les vérifications du projet, la branche de Zyvro et ses emplacements de travail.",
+            Self::Appearance => "Le zoom, les animations et tous les raccourcis clavier.",
+            Self::Project => "Où vit le projet, son journal, et comment les agents sont lancés.",
+        }
+    }
+}
+
 impl Workspace {
     pub(crate) fn render_settings(&mut self, cx: &mut Context<Self>) -> Page {
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap(u(sp::S11))
-            .child(self.render_policy(cx))
-            .child(self.render_checks_form(cx))
-            .child(self.render_appearance(cx))
-            .child(shortcuts())
-            .child(self.render_project_info())
-            .child(self.render_agents_info(cx));
-        Page::new(body).summary("Ce que Zyvro fait seul, les vérifications du projet, l’apparence et les raccourcis.")
+        let current = self.settings_tab;
+        let tabs = div().flex().items_end().gap(u(sp::S9)).border_b_1().border_color(theme::edge_light()).children(SettingsTab::ALL.map(|tab| {
+            ui::tab(tab.id(), tab.label(), current == tab, None).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings_tab = tab;
+                cx.notify();
+            }))
+        }));
+        let body = div().flex().flex_col().gap(u(sp::S11));
+        let body = match current {
+            SettingsTab::Agents => body.child(self.render_policy(SettingsTab::Agents, cx)),
+            SettingsTab::Autonomy => body.child(self.render_policy(SettingsTab::Autonomy, cx)),
+            SettingsTab::Git => body.child(self.render_policy(SettingsTab::Git, cx)).child(self.render_checks_form(cx)),
+            SettingsTab::Appearance => body.child(self.render_appearance(cx)).child(shortcuts()),
+            SettingsTab::Project => body.child(self.render_project_info()).child(self.render_agents_info()),
+        };
+        Page::new(div().flex().flex_col().gap(u(sp::S9)).child(tabs).child(body)).summary(current.summary())
     }
 
     fn set_policy(&mut self, input: Value, cx: &mut Context<Self>) {
@@ -109,8 +160,9 @@ impl Workspace {
         }
     }
 
-    /// Ce que Zyvro fait seul, et jusqu'où : à la place des questions de routine.
-    fn render_policy(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Ce que Zyvro fait seul, et jusqu'où : à la place des questions de
+    /// routine ; la part de l'onglet ouvert.
+    fn render_policy(&mut self, tab: SettingsTab, cx: &mut Context<Self>) -> AnyElement {
         let policy: Policy = self.engine.read(|s| s.policy.clone());
         let removing = self.checks_form.as_ref().and_then(|f| f.removing.clone());
         let (autonomous, auto_merge) = (policy.autonomous, policy.auto_merge);
@@ -222,35 +274,138 @@ impl Workspace {
             div().flex().flex_col().items_end().gap(u(sp::S4)).max_w(u(CHIPS_MAX_W)).child(chips).children(confirm).into_any_element()
         };
 
+        match tab {
+            SettingsTab::Agents => {
+                let paused = self.agents.paused();
+                let launches = ui::switch("agents-running", !paused)
+                    .tooltip(ui::tooltip(if paused { "Suspendus" } else { "Actifs" }))
+                    .on_click(cx.listener(|this, _, w, cx| this.run(Action::ToggleAgents, w, cx)));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(u(sp::S11))
+                    .child(section(
+                        "Rôles",
+                        None,
+                        None,
+                        rows_card([
+                            setting("Manager", Some(manager_hint.into()), manager),
+                            setting("Relecture", Some(reviewer_hint.into()), reviewer),
+                            setting(
+                                "Modèle des sessions, au plus",
+                                Some("Le manager choisit pour chaque tâche (Haiku pour le mécanique, Sonnet pour le courant, Opus pour le difficile) ; jamais au-dessus de ce plafond.".into()),
+                                max_model,
+                            ),
+                            setting(
+                                "Effort, au plus",
+                                Some("Pour toutes les sessions, le manager et la relecture. Une tâche qui revient repart avec un cran de plus, jusqu’à ce plafond.".into()),
+                                max_effort,
+                            ),
+                        ]),
+                    ))
+                    .child(section(
+                        "Charge",
+                        None,
+                        None,
+                        rows_card([
+                            setting("Lancements", Some("Suspendus : ceux qui travaillent finissent, aucun autre ne part.".into()), launches),
+                            setting("Sessions en même temps", Some(sessions_hint.into()), sessions),
+                            setting("Mettre les agents en pause", Some("Quand un abonnement atteint ce seuil, jusqu’à sa réinitialisation.".into()), pause),
+                        ]),
+                    ))
+                    .into_any_element()
+            }
+            SettingsTab::Autonomy => div()
+                .flex()
+                .flex_col()
+                .gap(u(sp::S11))
+                .child(section(
+                    "Sessions",
+                    None,
+                    None,
+                    rows_card([
+                        setting("Sessions autonomes", Some("Seules les actions à risque te reviennent : publier, installer, sortir de leur dossier.".into()), free),
+                        setting("Commandes autorisées", Some("Lancées sans te demander ; « Toujours dans ce projet » en ajoute une.".into()), allowed),
+                    ]),
+                ))
+                .child(section(
+                    "Enchaînements",
+                    None,
+                    None,
+                    rows_card([
+                        setting("Enchaîner les plans", Some("Tu lances le premier plan d’une intention ; les suivants du manager partent seuls. Tu valides le résultat à la livraison.".into()), chain),
+                        setting(
+                            "Enchaîner la feuille de route",
+                            Some("Quand rien n’est en cours, Zyvro ouvre l’intention du prochain jalon « Maintenant » jamais commencé et dont les dépendances sont atteintes. Tu lances toujours son plan.".into()),
+                            roadmap,
+                        ),
+                        setting("Fusionner les tâches vertes", Some("Vérifications passées et relecture croisée approuvée ; sinon tu relis chaque tâche.".into()), merge),
+                    ]),
+                ))
+                .into_any_element(),
+            _ => self.render_git_settings(push.into_any_element(), push_hint).into_any_element(),
+        }
+    }
+
+    /// Le dépôt distant, la branche de Zyvro, ses emplacements et la
+    /// vérification après fusion (le formulaire des vérifications suit).
+    fn render_git_settings(&mut self, push: AnyElement, push_hint: String) -> impl IntoElement + use<> {
+        let remote = match self.agents.upstream() {
+            Some(up) => div().flex().flex_col().gap(u(sp::S2)).child(plain(format!("{}/{}", up.remote, up.branch))).child(ui::copy_path("copy-remote", up.url)),
+            None => plain("Aucun : ta branche ne suit pas de dépôt distant."),
+        };
+        let branch = self.snapshot.branch.clone().unwrap_or_else(|| "Ta branche".to_owned());
+        let follow = match self.agents.main_follow() {
+            None | Some(zyvro_engine::git::Follow::UpToDate) | Some(zyvro_engine::git::Follow::Advanced(_)) => format!("{branch} a tout le travail de Zyvro."),
+            Some(zyvro_engine::git::Follow::Dirty(n)) => format!("{} attendent que ton dossier soit propre.", ui::plural(n as usize, "commit")),
+            Some(zyvro_engine::git::Follow::Diverged(_)) => format!("Tu as commité sur {branch} : Zyvro intègre ton travail d’abord."),
+            Some(zyvro_engine::git::Follow::Detached) => "Ton dossier n’est sur aucune de tes branches.".to_owned(),
+            Some(zyvro_engine::git::Follow::Failed(e)) => format!("{branch} n’a pas pu suivre : {e}"),
+        };
+        let after_merge = self.engine.read(|s| match &s.main_check {
+            None => plain("Pas encore lancée.").into_any_element(),
+            Some(m) => {
+                let r = &m.run.results[0];
+                let verdict = if m.reverted_by.is_some() { format!("{}, fusion annulée", r.status.label()) } else { r.status.label().to_owned() };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(u(sp::S2))
+                    .child(plain(format!(
+                        "{} après la fusion de {} dans {}, en {}.",
+                        ui::capitalize(&verdict),
+                        m.task,
+                        m.into,
+                        zyvro_core::text::format_duration(r.duration_ms)
+                    )))
+                    .child(ui::copy_path("copy-after-merge", r.command.clone()))
+                    .into_any_element()
+            }
+        });
         section(
-            "Ce que Zyvro fait seul",
+            "Dépôt",
             None,
             None,
             rows_card([
-                setting("Manager", Some(manager_hint.into()), manager),
-                setting("Relecture", Some(reviewer_hint.into()), reviewer),
-                setting(
-                    "Modèle des sessions, au plus",
-                    Some("Le manager choisit pour chaque tâche (Haiku pour le mécanique, Sonnet pour le courant, Opus pour le difficile) ; jamais au-dessus de ce plafond.".into()),
-                    max_model,
-                ),
-                setting(
-                    "Effort, au plus",
-                    Some("Pour toutes les sessions, le manager et la relecture. Une tâche qui revient repart avec un cran de plus, jusqu’à ce plafond.".into()),
-                    max_effort,
-                ),
-                setting("Sessions autonomes", Some("Seules les actions à risque te reviennent : publier, installer, sortir de leur dossier.".into()), free),
-                setting("Enchaîner les plans", Some("Tu lances le premier plan d’une intention ; les suivants du manager partent seuls. Tu valides le résultat à la livraison.".into()), chain),
-                setting(
-                    "Enchaîner la feuille de route",
-                    Some("Quand rien n’est en cours, Zyvro ouvre l’intention du prochain jalon « Maintenant » jamais commencé et dont les dépendances sont atteintes. Tu lances toujours son plan.".into()),
-                    roadmap,
-                ),
-                setting("Fusionner les tâches vertes", Some("Vérifications passées et relecture croisée approuvée ; sinon tu relis chaque tâche.".into()), merge),
                 setting("Pousser et suivre la CI", Some(push_hint.into()), push),
-                setting("Sessions en même temps", Some(sessions_hint.into()), sessions),
-                setting("Mettre les agents en pause", Some("Quand un abonnement atteint ce seuil, jusqu’à sa réinitialisation.".into()), pause),
-                setting("Commandes autorisées", Some("Lancées sans te demander ; « Toujours dans ce projet » en ajoute une.".into()), allowed),
+                info("Dépôt distant", remote),
+                info(
+                    "Branche de Zyvro",
+                    div().flex().flex_col().gap(u(sp::S2)).child(plain(format!("Les tâches y sont fusionnées et vérifiées, hors de ton dossier ; {branch} la suit par avance rapide. {follow}"))).child(ui::path_text("zyvro/integration")),
+                ),
+                info(
+                    "Emplacements",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(u(sp::S2))
+                        .child(plain(format!(
+                            "{} de travail gardés d’une tâche à l’autre avec leurs builds : seul ce qui change est recompilé (ZYVRO_SLOTS).",
+                            ui::plural(self.agents.slots(), "dossier")
+                        )))
+                        .child(ui::path_text(format!(".zyvro{SEP}worktrees{SEP}slot-1…"))),
+                ),
+                info("Dernière vérification après fusion", after_merge),
             ]),
         )
     }
@@ -295,7 +450,7 @@ impl Workspace {
             cx.refresh_windows();
         }));
         section(
-            "Apparence",
+            "Affichage",
             None,
             None,
             rows_card([
@@ -350,12 +505,8 @@ impl Workspace {
     }
 
     /// Comment les agents sont lancés.
-    fn render_agents_info(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_agents_info(&mut self) -> impl IntoElement + use<> {
         let config = self.agents.config();
-        let paused = self.agents.paused();
-        let launches = ui::switch("agents-running", !paused)
-            .tooltip(ui::tooltip(if paused { "Suspendus" } else { "Actifs" }))
-            .on_click(cx.listener(|this, _, w, cx| this.run(Action::ToggleAgents, w, cx)));
         let sessions = if self.agents.sessions_possible() {
             let imposed = if config.max_sessions.is_some() { " (imposé par ZYVRO_MAX_SESSIONS)" } else { "" };
             let free = zyvro_engine::memory::available_mb().map_or_else(String::new, |mb| format!(" ; {} de mémoire libre", zyvro_engine::memory::format_mb(mb)));
@@ -381,26 +532,6 @@ impl Workspace {
         } else {
             "Modifications de fichiers et commits acceptés dans le dossier de travail, plus les commandes autorisées ; le reste te revient dans le fil de l’intention."
         };
-        let after_merge = self.engine.read(|s| match &s.main_check {
-            None => plain("Pas encore lancée.").into_any_element(),
-            Some(m) => {
-                let r = &m.run.results[0];
-                let verdict = if m.reverted_by.is_some() { format!("{}, fusion annulée", r.status.label()) } else { r.status.label().to_owned() };
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(u(sp::S2))
-                    .child(plain(format!(
-                        "{} après la fusion de {} dans {}, en {}.",
-                        ui::capitalize(&verdict),
-                        m.task,
-                        m.into,
-                        zyvro_core::text::format_duration(r.duration_ms)
-                    )))
-                    .child(ui::copy_path("copy-after-merge", r.command.clone()))
-                    .into_any_element()
-            }
-        });
         let (manager_text, manager_command) = match self.engine.read(|s| s.policy.manager) {
             Provider::Codex => ("Codex, en lecture seule ; ses outils Zyvro sont approuvés d’avance.".to_owned(), format!("{} exec", config.codex)),
             Provider::Claude => (
@@ -410,7 +541,6 @@ impl Workspace {
         };
         let env = "ZYVRO_MAX_SESSIONS, ZYVRO_SLOTS, ZYVRO_SESSION_MODEL, ZYVRO_MANAGER_MODEL, ZYVRO_REVIEWER_MODEL, ZYVRO_AGENTS=off, ZYVRO_REVIEW=off, ZYVRO_CHECK_TIMEOUT, ZYVRO_CODEX, ZYVRO_CLAUDE";
         let rows: Vec<AnyElement> = vec![
-            setting("Lancements", Some("Suspendus : ceux qui travaillent finissent, aucun autre ne part.".into()), launches),
             info(
                 "Manager",
                 div()
@@ -421,28 +551,15 @@ impl Workspace {
                     .child(ui::copy_path("copy-manager", manager_command)),
             ),
             info("Sessions", sessions),
-            info(
-                "Emplacements",
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(u(sp::S2))
-                    .child(plain(format!(
-                        "{} de travail gardés d’une tâche à l’autre avec leurs builds : seul ce qui change est recompilé (ZYVRO_SLOTS).",
-                        ui::plural(self.agents.slots(), "dossier")
-                    )))
-                    .child(ui::path_text(format!(".zyvro{SEP}worktrees{SEP}slot-1…"))),
-            ),
             info("Relecture", plain(review)),
             info("Permissions", plain(permissions)),
             info("Vérifications", plain(format!("{} au plus par commande, une tâche à la fois.", ui::plural((config.check_timeout.as_secs() / 60) as usize, "minute")))),
-            info("Après fusion", after_merge),
             info(
                 "Variables d’environnement",
                 div().flex().flex_col().gap(u(sp::S2)).child(ui::copy_path("copy-env", env)).child(plain("Lues au démarrage ; ZYVRO_CHECK_TIMEOUT est en minutes.")),
             ),
         ];
-        section("Agents", None, None, rows_card(rows))
+        section("Comment les agents sont lancés", None, None, rows_card(rows))
     }
 }
 

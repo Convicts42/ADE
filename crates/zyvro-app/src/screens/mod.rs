@@ -10,6 +10,8 @@ mod knowledge;
 mod roadmap;
 mod settings;
 
+pub(crate) use settings::SettingsTab;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, FontWeight, Rgba, SharedString, div, relative};
 use zyvro_core::Destination;

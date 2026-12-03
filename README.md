@@ -490,7 +490,7 @@ En build de debug, `zyvro` affiche au démarrage l'URL MCP et des jetons (manage
 pour brancher un agent à la main ; `zyvro-serve` fait de même sans interface, et avec `--agents`
 fait aussi tourner l'orchestrateur (manager, sessions, relectures, fusions).
 
-Les **réglages du projet** sont dans son journal (`zyvro_policy_set`) : fusion automatique des
+Les **réglages du projet** sont dans son journal (`zyvro_policy_set`), rangés en onglets dans l'écran (Agents, Autonomie, Git et vérifications, Apparence, Projet) : fusion automatique des
 tâches vertes (oui par défaut), seuil d'usage où Zyvro arrête de lancer des agents sur un
 abonnement (95 %), commandes que les sessions lancent sans demander, enchaînement des plans (oui)
 et de la feuille de route (non), push et suivi de la CI quand une intention est prête (oui).
