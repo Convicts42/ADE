@@ -7500,7 +7500,7 @@ dependencies = [
 
 [[package]]
 name = "zyvro"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "alacritty_terminal",
  "async-channel",
@@ -7516,7 +7516,7 @@ dependencies = [
 
 [[package]]
 name = "zyvro-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "schemars",
  "serde",
@@ -7525,7 +7525,7 @@ dependencies = [
 
 [[package]]
 name = "zyvro-engine"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "axum",
  "http",
