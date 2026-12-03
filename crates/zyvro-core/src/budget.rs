@@ -187,10 +187,10 @@ pub fn estimate(state: &ProjectState, tasks: &[&Task], rates: &Rates) -> Share {
         Provider::Claude => claude += units,
         Provider::Codex => codex += units,
     };
-    add(policy.reviewer, REVIEW_TOKENS * tasks.len() as u64);
-    // Un manager Claude tourne sur Opus.
-    let manager = MANAGER_RUN_TOKENS * MANAGER_RUNS;
-    add(policy.manager, if policy.manager == Provider::Claude { (manager as f64 * ModelTier::Opus.weight()) as u64 } else { manager });
+    // Un manager ou un relecteur Claude tourne sur Opus (ZYVRO_MANAGER_MODEL, ZYVRO_REVIEWER_MODEL).
+    let on = |provider: Provider, tokens: u64| if provider == Provider::Claude { (tokens as f64 * ModelTier::Opus.weight()) as u64 } else { tokens };
+    add(policy.reviewer, on(policy.reviewer, REVIEW_TOKENS * tasks.len() as u64));
+    add(policy.manager, on(policy.manager, MANAGER_RUN_TOKENS * MANAGER_RUNS));
     Share::new(claude, codex, rates)
 }
 
