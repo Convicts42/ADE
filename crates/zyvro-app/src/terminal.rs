@@ -184,6 +184,12 @@ impl Shells {
         self.list.iter().any(|s| s.project == self.project)
     }
 
+    /// Le panneau a quelque chose à montrer au projet affiché : un shell, ou
+    /// l'échec du dernier lancement.
+    pub fn has_content(&self) -> bool {
+        self.has_shells() || self.error.is_some()
+    }
+
     /// Les shells, tous projets confondus (pour la barre d'état).
     pub fn count(&self) -> usize {
         self.list.len()
@@ -231,6 +237,9 @@ impl Shells {
         self.list.retain(|s| s.id != id);
         if self.active.get(&self.project) == Some(&id) {
             self.active.remove(&self.project);
+        }
+        if !self.has_content() {
+            cx.emit(ShellsEmptied);
         }
         cx.notify();
     }
@@ -705,6 +714,12 @@ impl Shells {
             .into_any_element()
     }
 }
+
+/// Le dernier shell du projet affiché vient d'être fermé : la fenêtre replie
+/// le panneau (elle ne se redessine pas à chaque sortie d'un shell).
+pub struct ShellsEmptied;
+
+impl gpui_kit::EventEmitter<ShellsEmptied> for Shells {}
 
 impl Render for Shells {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

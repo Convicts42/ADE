@@ -266,6 +266,8 @@ impl Workspace {
         let saved = crate::projects::remembered().widths;
         let root = engine.root().to_path_buf();
         let shells = cx.new(|cx| crate::terminal::Shells::new(root, cx));
+        // Le dernier shell fermé : la fenêtre se redessine et replie le panneau.
+        cx.subscribe(&shells, |_, _, _: &crate::terminal::ShellsEmptied, cx| cx.notify()).detach();
         let mut ws = Self {
             focus: cx.focus_handle(),
             view: View::NewIntent,
@@ -1346,6 +1348,15 @@ impl Render for Workspace {
         // Pendant qu'on écrit un retour, « g » puis « n » sont des lettres, pas
         // un raccourci : « page » ne doit pas ouvrir « Maintenant ».
         self.ensure_composer(window, cx);
+        // Le dernier shell du projet fermé (ou un projet sans shell affiché) :
+        // le panneau se replie au lieu de garder sa place vide, et le clavier
+        // revient à la fenêtre.
+        if self.shells_open && !self.shells.read(cx).has_content() {
+            self.shells_open = false;
+            if self.shells.read(cx).focus.contains_focused(window, cx) {
+                window.focus(&self.focus, cx);
+            }
+        }
         self.shell_focused = self.shells_open && self.shells.read(cx).focus.contains_focused(window, cx);
         let typing = self.typing();
         let key_context = if self.has_overlay() || typing { "Workspace overlay" } else { act::WORKSPACE };
