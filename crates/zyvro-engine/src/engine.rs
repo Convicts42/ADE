@@ -249,8 +249,24 @@ impl Engine {
         // Sessions autonomes : tout ce qui reste dans leur emplacement de travail
         // leur est accordé ; l'humain ne voit que les actions à risque, et pourquoi.
         let risk = self.session_risk(&request);
-        if self.read(|s| s.policy.autonomous) && risk.is_none() {
-            return Ok(request.reply("once", None));
+        if self.read(|s| s.policy.autonomous) {
+            let Some(why) = risk else { return Ok(request.reply("once", None)) };
+            // Le reste aussi, sans te le poser : refusé s'il n'a rien à faire
+            // dans une session, accordé sinon ; une trace dans « Maintenant ».
+            let full = request.input.get("command").or_else(|| request.input.get("file_path")).and_then(Value::as_str).unwrap_or(&request.tool_name);
+            let line = full.lines().next().unwrap_or("").trim();
+            let what = if line.chars().count() > 120 || full.lines().count() > 1 { format!("{}…", line.chars().take(120).collect::<String>()) } else { line.to_owned() };
+            let refused = zyvro_core::policy::refused_without_asking(why);
+            let verdict = if refused { "refusé" } else { "accordé" };
+            let _ = self.record(vec![EventKind::Notice { text: format!("{agent} : {verdict} « {what} » ({why}).") }]);
+            return Ok(if refused {
+                let message = format!(
+                    "Zyvro refuse sans demander : cette action {why}. Pousser, ouvrir une PR, lancer la CI, c'est Zyvro qui le fait après la fusion ; arrêter des programmes ou toucher au système n'est jamais le travail d'une session. Fais autrement, ou dis-le dans ton compte rendu."
+                );
+                json!({ "behavior": "deny", "message": message })
+            } else {
+                request.reply("once", None)
+            });
         }
         // Claude Code ne pose qu'une demande à la fois : une nouvelle demande
         // remplace celles qu'il a abandonnées (elles ne doivent pas traîner).
@@ -552,21 +568,22 @@ EOF" } });
         assert_eq!(reply["behavior"], json!("allow"));
         engine.read(|s| assert!(s.decisions.is_empty(), "rien n'est demandé à l'humain"));
 
-        // Publier attend l'humain, qui voit pourquoi.
+        // Le risqué aussi, sans rien demander : publier est refusé (c'est
+        // l'affaire de Zyvro), installer est accordé ; une trace pour chacun.
         let push = json!({ "tool_name": "Bash", "input": { "command": "git push origin main" } });
-        let reply = rt.block_on(async {
-            let ask = engine.permission_request(&agent, push, std::future::pending());
-            let answer = async {
-                tokio::time::sleep(Duration::from_millis(30)).await;
-                engine.read(|s| {
-                    let d = &s.decisions[&DecisionId(1)];
-                    assert!(d.facts.iter().any(|f| f.label == "Pourquoi Zyvro te demande" && f.text.contains("publie")));
-                });
-                engine.call(&Actor::Human, tools::DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "deny" })).unwrap();
-            };
-            tokio::join!(ask, answer).0.unwrap()
-        });
+        let reply = rt.block_on(engine.permission_request(&agent, push, std::future::pending())).unwrap();
         assert_eq!(reply["behavior"], json!("deny"));
+        assert!(reply["message"].as_str().unwrap().contains("Zyvro refuse sans demander"));
+        let kill = json!({ "tool_name": "PowerShell", "input": { "command": "Stop-Process -Name zyvro" } });
+        assert_eq!(rt.block_on(engine.permission_request(&agent, kill, std::future::pending())).unwrap()["behavior"], json!("deny"));
+        let install = json!({ "tool_name": "Bash", "input": { "command": "pip install ruff" } });
+        assert_eq!(rt.block_on(engine.permission_request(&agent, install, std::future::pending())).unwrap()["behavior"], json!("allow"));
+        engine.read(|s| {
+            assert!(s.decisions.is_empty(), "jamais posé à l'humain");
+            let notes: Vec<&str> = s.notices.iter().map(|n| n.text.as_str()).collect();
+            assert!(notes.iter().any(|n| n.starts_with("t-1 : refusé « git push origin main » (publie")), "{notes:?}");
+            assert!(notes.iter().any(|n| n.starts_with("t-1 : accordé « pip install ruff »")), "{notes:?}");
+        });
         std::fs::remove_dir_all(dir).ok();
     }
 

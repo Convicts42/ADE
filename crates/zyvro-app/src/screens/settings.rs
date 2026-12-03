@@ -324,8 +324,12 @@ impl Workspace {
                     None,
                     None,
                     rows_card([
-                        setting("Sessions autonomes", Some("Seules les actions à risque te reviennent : publier, installer, sortir de leur dossier.".into()), free),
-                        setting("Commandes autorisées", Some("Lancées sans te demander ; « Toujours dans ce projet » en ajoute une.".into()), allowed),
+                        setting(
+                            "Sessions autonomes",
+                            Some("Zyvro répond seul à leurs demandes, sans jamais te les poser : il refuse ce qui publie (pousser, PR, CI : c’est lui qui le fait), arrête des programmes ou touche au système, accorde le reste. Chaque réponse laisse une trace dans « Maintenant ». Coupé : chaque demande te revient.".into()),
+                            free,
+                        ),
+                        setting("Commandes autorisées", Some("Sans sessions autonomes : lancées sans te demander ; « Toujours dans ce projet » en ajoute une.".into()), allowed),
                     ]),
                 ))
                 .child(section(
@@ -528,7 +532,7 @@ impl Workspace {
             "Désactivée (ZYVRO_REVIEW=off) : tu relis seul.".to_owned()
         };
         let permissions = if self.engine.read(|s| s.policy.autonomous) {
-            "Sessions autonomes : seules les actions à risque te reviennent, dans le fil de l’intention."
+            "Sessions autonomes : Zyvro répond seul à toutes leurs demandes (refus de ce qui publie, arrête des programmes ou touche au système ; le reste accordé), avec une trace dans « Maintenant »."
         } else {
             "Modifications de fichiers et commits acceptés dans le dossier de travail, plus les commandes autorisées ; le reste te revient dans le fil de l’intention."
         };

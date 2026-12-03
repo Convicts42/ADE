@@ -169,6 +169,16 @@ pub fn permission_risk(tool: &str, input: &serde_json::Value, inside: &[String])
     }
 }
 
+/// Sessions autonomes : Zyvro répond seul à toute demande à risque, sans te
+/// la poser (sur AGE, l'humain répondait « Pour la session » sans lire). Il
+/// refuse ce qu'une session n'a jamais à faire : publier (pousser, PR, CI :
+/// c'est l'affaire de Zyvro), exécuter un script téléchargé, arrêter des
+/// programmes (ton Zyvro en est un), toucher au système ou à la configuration
+/// Git. Le reste (installer, écrire hors de l'emplacement) est accordé.
+pub fn refused_without_asking(why: &str) -> bool {
+    why.starts_with("publie") || why.starts_with("exécute") || why.starts_with("arrête") || why.starts_with("touche au système") || why.starts_with("change la configuration Git")
+}
+
 /// Un chemin de Windows, de Git Bash ou d'un shell, sous une forme comparable :
 /// barres obliques, minuscules, `/d/x` devenu `d:/x`, sans `/` final.
 pub fn normalize_host_path(path: &str) -> String {

@@ -265,9 +265,14 @@ projet (T) » ajoute le début de la commande (« cargo clippy », « npm run »
 aucune session ne le demande (refusé pour une commande qui en enchaîne plusieurs). Une nouvelle
 demande d'une session remplace celles qu'elle a abandonnées.
 
-Sessions autonomes (par défaut), seules les actions à risque te reviennent : publier (`git push`,
-ouvrir ou fusionner une PR, lancer un workflow), installer sur la machine, arrêter des programmes,
-changer un remote ou la configuration Git, écrire hors de l'emplacement. Lire le dépôt distant
+Sessions autonomes (par défaut), Zyvro répond seul à toutes leurs demandes et ne t'en pose aucune
+(sur AGE, l'humain répondait « Pour la session » sans lire) : il refuse ce qu'une session n'a
+jamais à faire — publier (`git push`, ouvrir ou fusionner une PR, lancer un workflow : c'est Zyvro
+qui pousse et suit la CI), exécuter un script téléchargé, arrêter des programmes (ton Zyvro en est
+un), toucher au système ou changer un remote ou la configuration Git — et la session reçoit
+pourquoi ; il accorde le reste (installer, écrire hors de l'emplacement). Chaque réponse laisse une
+trace dans « Maintenant » (« t-3 : refusé « git push » (publie hors de la machine) »). Réglage
+coupé, chaque demande te revient comme avant. Lire le dépôt distant
 (`git remote -v`, `gh repo view`, `gh run list`) n'est pas publier. Un chemin d'emplacement se
 reconnaît sous toutes ses formes : Windows, Git Bash (`/d/…`), WSL (`/mnt/d/…`), `$env:TEMP` ; les
 options de `cmd` (`//c`, `/E:ON`) et les caractères échappés (`\$x`, `\r`) ne sont pas des
