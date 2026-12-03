@@ -265,7 +265,7 @@ impl Phase {
 /// l'intention d'un jalon : son contrat complet. Le titre d'abord : l'intention
 /// en prend son nom.
 pub fn intent_text(m: &Milestone) -> String {
-    let mut text = format!("{}\n\nJalon {} de la feuille de route, à livrer en entier.", m.title, m.id);
+    let mut text = format!("{}\n\nJalon {}{LAUNCH_MARK}", m.title, m.id);
     if !m.goal.is_empty() {
         text.push_str(&format!("\n\nObjectif : {}", m.goal));
     }
@@ -279,6 +279,15 @@ pub fn intent_text(m: &Milestone) -> String {
         }
     }
     text
+}
+
+/// Ce qui suit l'identifiant du jalon dans [`intent_text`].
+const LAUNCH_MARK: &str = " de la feuille de route, à livrer en entier.";
+
+/// Un texte écrit par [`intent_text`] : il vient de la feuille de route, même
+/// signé de l'humain (« Lancer » le faisait avant qu'Atlas Editor le signe).
+pub fn is_launch_text(text: &str) -> bool {
+    text.lines().nth(2).is_some_and(|l| l.starts_with("Jalon ") && l.trim_end().ends_with(LAUNCH_MARK))
 }
 
 /// Une étape encore ouverte dont le titre dit la même chose.
@@ -355,6 +364,17 @@ mod tests {
 
     fn ids(r: &[Milestone]) -> Vec<u32> {
         r.iter().map(|m| m.id.0).collect()
+    }
+
+    #[test]
+    fn a_launch_text_is_recognized_and_a_human_one_is_not() {
+        let mut m = item(3, Horizon::Now, "VFS de production");
+        assert!(is_launch_text(&intent_text(&m)));
+        m.goal = "Monter les archives".into();
+        assert!(is_launch_text(&intent_text(&m)));
+        assert!(is_launch_text(&intent_text(&m).replace('\n', "\r\n")));
+        assert!(!is_launch_text("Occupe-toi du jalon R-3 de la feuille de route, à livrer en entier."));
+        assert!(!is_launch_text("Monte les archives"));
     }
 
     #[test]

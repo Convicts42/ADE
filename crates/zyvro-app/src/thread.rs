@@ -1050,6 +1050,10 @@ impl Workspace {
             }
         }
         let bilan = intent.messages.iter().rev().find(|m| m.from == Actor::Manager).map(|m| m.text.clone());
+        // Le contrat d'un jalon lancé ouvre le fil au nom de la feuille de route, pas au tien.
+        let from_roadmap = |m: &Message| {
+            m.at == intent.created_at && intent.milestone.is_some() && (m.from == Actor::System || zyvro_core::roadmap::is_launch_text(&m.text))
+        };
 
         let mut rows = Rows::default();
         let mut hosts = Hosts::default();
@@ -1066,13 +1070,13 @@ impl Workspace {
             }
             self.flush_noise(&mut noise, &mut rows, now, cx);
             match item {
-                Item::Message(m) if matches!(m.from, Actor::Human | Actor::Manager) => {
+                Item::Message(m) if matches!(m.from, Actor::Human | Actor::Manager) || from_roadmap(m) => {
                     let found = query.as_deref().map_or(0, |q| markdown::count_matches(&m.text, q));
                     let at = rows.next();
                     let local = (current >= targets.len() && current < targets.len() + found).then(|| current - targets.len());
                     targets.extend(std::iter::repeat_n(at, found));
                     let opts = markdown::Options { query: query.clone().filter(|_| found > 0), current: local, root: Some(root.clone()) };
-                    rows.block(self.message_row(id, m, &initials, opts, now, cx));
+                    rows.block(self.message_row(id, m, from_roadmap(m), &initials, opts, now, cx));
                 }
                 Item::Message(m) => rows.event(event_line(event_icon(IconName::Cube, theme::text_tertiary()), markdown::plain_text(&m.text))),
                 // Ce qui t'attend se tranche sur la carte « Ton tour » ; plan et livraison gardent leur carte.
@@ -1725,9 +1729,11 @@ impl Workspace {
     }
 
     /// Un message : toi (médaillon, bulle, heure) ou le manager (sa marque, son
-    /// texte en pleine largeur). « Copier » apparaît au survol.
-    fn message_row(&self, intent: IntentId, m: &Message, initials: &str, opts: markdown::Options, now: u64, cx: &mut Context<Self>) -> AnyElement {
-        let human = m.from == Actor::Human;
+    /// texte en pleine largeur), ou le contrat d'un jalon lancé, au nom de la
+    /// feuille de route (`roadmap`). « Copier » apparaît au survol.
+    #[allow(clippy::too_many_arguments)]
+    fn message_row(&self, intent: IntentId, m: &Message, roadmap: bool, initials: &str, opts: markdown::Options, now: u64, cx: &mut Context<Self>) -> AnyElement {
+        let human = m.from == Actor::Human && !roadmap;
         let key = (intent, m.at);
         let copy_key = SharedString::from(format!("msg-{intent}-{}", m.at));
         let group = copy_key.clone();
@@ -1789,7 +1795,18 @@ impl Workspace {
         let body =
             div().pl(u(AUTHOR + AUTHOR_GAP)).max_w(u(78. * 7.5)).text_size(u(text::BASE))
                                 .line_height(relative(leading::RELAXED)).child(body).children(fold);
-        if human {
+        if roadmap {
+            // La feuille de route : le drapeau des jalons, son contrat sans cadre.
+            div()
+                .flex()
+                .flex_col()
+                .gap(u(sp::S3))
+                .px(u(MSG_PAD))
+                .group(group)
+                .child(head(ui::tile(IconName::Flag, AUTHOR, 12., Some(Tone::Accent)).into_any_element(), "Feuille de route", Some("Jalon lancé")))
+                .child(body.text_color(theme::text_primary()))
+                .into_any_element()
+        } else if human {
             // Toi : ton message est encadré (`.ui-msg--human`).
             div()
                 .flex()

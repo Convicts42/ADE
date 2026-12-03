@@ -287,11 +287,15 @@ impl Workspace {
     }
 
     /// Ouvre l'intention d'un jalon, avec tout son contrat, et va dans son fil :
-    /// le manager la planifie jusqu'à ses critères de sortie.
+    /// le manager la planifie jusqu'à ses critères de sortie. Le contrat est signé
+    /// d'Atlas Editor, comme quand le pilote lance le jalon : ce n'est pas ton message.
     pub(crate) fn launch_milestone(&mut self, id: MilestoneId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.engine.read(|s| s.milestone(id).map(rm::intent_text)) else { return };
-        let out = self.roadmap_call(tools::INTENT_SUBMIT, json!({ "text": text, "milestone": id }), None, cx);
-        if let Some(intent) = out.and_then(|o| o["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok())) {
+        let out = match self.engine.call(&Actor::System, tools::INTENT_SUBMIT, json!({ "text": text, "milestone": id })) {
+            Ok(out) => out,
+            Err(e) => return self.notify_error("Feuille de route", &e.to_string(), cx),
+        };
+        if let Some(intent) = out["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok()) {
             self.select_intent(intent, window, cx);
         }
     }
