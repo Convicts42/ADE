@@ -71,6 +71,27 @@ pub fn next(state: &ProjectState) -> Option<&Milestone> {
     rm::in_horizon(&state.roadmap, Horizon::Now).find(|m| m.status == MilestoneStatus::Active && m.intents.is_empty() && waiting_deps(state, m).is_empty())
 }
 
+/// Le pilote a de quoi faire : une intention est en cours, ou un jalon de
+/// « Maintenant » est prêt à partir.
+pub fn has_work(state: &ProjectState) -> bool {
+    let busy = state.intents.values().any(|i| matches!(i.status, IntentStatus::Open | IntentStatus::Proposed | IntentStatus::Planned));
+    busy || next(state).is_some()
+}
+
+/// Pourquoi le pilote n'a rien à faire, en une phrase qui dit quoi faire.
+pub fn idle_reason(state: &ProjectState) -> String {
+    let open: Vec<&Milestone> = state.roadmap.iter().filter(|m| m.status == MilestoneStatus::Active).collect();
+    let now: Vec<&&Milestone> = open.iter().filter(|m| m.horizon == Horizon::Now).collect();
+    if let Some(m) = now.iter().find(|m| m.intents.is_empty()) {
+        let deps: Vec<String> = waiting_deps(state, m).iter().map(ToString::to_string).collect();
+        return format!("{} « {} » attend {} : atteins-les d’abord", m.id, m.title, deps.join(", "));
+    }
+    match open.iter().find(|m| m.horizon != Horizon::Now && m.intents.is_empty()) {
+        Some(m) => format!("aucun jalon de « Maintenant » n’est prêt ; {} « {} » est en « {} » : monte-le en « Maintenant »", m.id, m.title, m.horizon.label()),
+        None => "aucun jalon de « Maintenant » n’est prêt ; ajoute-en un à la feuille de route".to_owned(),
+    }
+}
+
 /// Pourquoi le pilote doit s'arrêter maintenant, s'il le doit.
 pub fn stop_reason(state: &ProjectState, now: u64, rates: &Rates) -> Option<String> {
     let pilot = state.autopilot?;
@@ -123,6 +144,19 @@ mod tests {
             closed: None,
             revisions: 0,
         }
+    }
+
+    #[test]
+    fn a_pilot_with_nothing_in_now_says_what_to_move() {
+        let mut s = ProjectState::default();
+        let mut later = milestone(11, Vec::new());
+        later.title = "Réaliser les plugins dynamiques".into();
+        later.horizon = Horizon::Later;
+        s.apply(&Event { seq: 1, at: 1, actor: Actor::Human, tool: None, kind: EventKind::MilestoneAdded { milestone: later } });
+        assert!(!has_work(&s));
+        assert_eq!(idle_reason(&s), "aucun jalon de « Maintenant » n’est prêt ; R-11 « Réaliser les plugins dynamiques » est en « Plus tard » : monte-le en « Maintenant »");
+        let refused = crate::tools::execute(&s, &Actor::Human, crate::tools::AUTOPILOT, serde_json::json!({ "action": "start", "budget": 25 }), 2);
+        assert!(refused.is_err());
     }
 
     #[test]

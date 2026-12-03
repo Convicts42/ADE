@@ -2083,6 +2083,7 @@ fn autopilot(state: &ProjectState, actor: &Actor, input: AutopilotInput, now: u6
             let budget = input.budget.ok_or_else(|| ToolError::BadArguments("donne un budget (budget, en % de la semaine Claude)".into()))?;
             require((1..=50).contains(&budget), "un budget de 1 à 50 % de la semaine")?;
             require(input.until.is_none_or(|u| u > now), "l’heure d’arrêt est déjà passée")?;
+            require(crate::autopilot::has_work(state), format!("le pilote n’aurait rien à faire : {}", crate::autopilot::idle_reason(state)))?;
             Ok(Outcome { events: vec![EventKind::AutopilotStarted { budget, until: input.until }], output: json!({ "autopilot": "started", "budget": budget, "until": input.until }) })
         }
         "stop" => {

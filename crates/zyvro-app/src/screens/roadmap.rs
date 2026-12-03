@@ -291,6 +291,7 @@ impl Workspace {
             return Some(frame(Tone::Accent).child(head).child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).line_height(relative(leading::NORMAL)).child(text)).into_any_element());
         }
         let (budget, stop) = form?;
+        let idle = self.engine.read(|s| (!zyvro_core::autopilot::has_work(s)).then(|| zyvro_core::autopilot::idle_reason(s)));
         let budgets = ui::segmented(BUDGET_CHOICES.map(|b| {
             ui::segment(SharedString::from(format!("rm-pilot-budget-{b}")), format!("{b} %"), budget == b).on_click(cx.listener(move |this, _, _, cx| this.set_pilot_form(Some((b, stop)), cx)))
         }));
@@ -313,13 +314,31 @@ impl Workspace {
                 )
                 .child(line("Consommer au plus", budgets))
                 .child(line("S’arrêter à", stops))
+                .when_some(idle.clone(), |d, why| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(u(sp::S4))
+                            .px(u(sp::S5))
+                            .py(u(sp::S4))
+                            .rounded(u(radius::MD))
+                            .bg(Tone::Drift.subtle())
+                            .text_size(u(text::SM))
+                            .text_color(Tone::Drift.text())
+                            .child(ui::icon(IconName::Alert, 14., Tone::Drift.solid()))
+                            .child(div().flex_1().min_w_0().child(format!("Rien à mener pour l’instant : {why}."))),
+                    )
+                })
                 .child(
                     div()
                         .flex()
                         .justify_end()
                         .gap(u(sp::S4))
                         .child(ui::button("rm-pilot-cancel", "Annuler", ButtonKind::Ghost, None, true).on_click(cx.listener(|this, _, _, cx| this.set_pilot_form(None, cx))))
-                        .child(ui::button("rm-pilot-go", "Lancer le pilote", ButtonKind::Primary, None, true).on_click(cx.listener(move |this, _, _, cx| this.start_autopilot(budget, stop, cx)))),
+                        .when(idle.is_none(), |d| {
+                            d.child(ui::button("rm-pilot-go", "Lancer le pilote", ButtonKind::Primary, None, true).on_click(cx.listener(move |this, _, _, cx| this.start_autopilot(budget, stop, cx))))
+                        }),
                 )
                 .into_any_element(),
         )
