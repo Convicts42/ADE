@@ -759,9 +759,14 @@ impl Workspace {
         }
         match diff {
             _ if task.untouched() => {
-                let why = match self.agents.start_blocker() {
-                    Some(b) if task.stage == Stage::Ready => format!("Elle est prête, mais {}", b.long),
+                let blocker = self.agents.start_blocker();
+                let why = match blocker {
                     _ if task.stage == Stage::Draft => "Elle est proposée : elle démarrera quand tu lanceras le plan.".to_owned(),
+                    Some(b) if task.stage == Stage::Ready && self.engine.read(|s| crate::sidebar::idle_ready(s, &task)) => format!("Elle est prête, mais {}", b.long),
+                    _ if task.stage == Stage::Ready => {
+                        let short = blocker.as_ref().map(|b| b.short.clone());
+                        format!("{}.", self.engine.read(|s| crate::now::ready_wait(s, &task, short.as_deref())))
+                    }
                     _ => "Elle démarrera dès qu’une session et un dossier de travail seront libres.".to_owned(),
                 };
                 items.push(

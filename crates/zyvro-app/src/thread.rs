@@ -19,7 +19,7 @@ use zyvro_core::roadmap::MilestoneStatus;
 use zyvro_core::ids::{DecisionId, IntentId, TaskId};
 use zyvro_core::text::format_moment;
 use zyvro_core::tools;
-use zyvro_core::work::{Flag, Intent, IntentStatus, Lane, Message, Stage, Task};
+use zyvro_core::work::{Flag, GateKind, GateState, Intent, IntentStatus, Lane, Message, Stage, Task};
 use zyvro_core::{Actor, IconName};
 use zyvro_engine::engine::{local_offset_minutes, now_ms};
 use zyvro_engine::{AgentInfo, AgentKind};
@@ -229,6 +229,8 @@ struct PlanRow {
     held: bool,
     /// Le modèle et l'effort de sa session.
     choice: zyvro_core::models::Choice,
+    /// Ses vérifications attendent que celles d'une autre tâche finissent.
+    checks_queued: bool,
 }
 
 /// Ce qui se suit dans un fil.
@@ -250,7 +252,7 @@ impl Item {
 }
 
 /// Le fil tel qu'il se lit : messages, décisions et plans, du plus ancien au plus récent.
-fn thread_items(s: &zyvro_core::ProjectState, intent: &Intent) -> Vec<Item> {
+fn thread_items(s: &zyvro_core::ProjectState, intent: &Intent, checks_now: Option<TaskId>) -> Vec<Item> {
     let mut items: Vec<Item> = intent.messages.iter().cloned().map(Item::Message).collect();
     items.extend(s.decisions.values().filter(|d| s.intent_of(d) == Some(intent.id)).map(|d| Item::Decision(Box::new(d.clone()))));
     let mut plans: BTreeMap<u64, Vec<PlanRow>> = BTreeMap::new();
@@ -258,7 +260,10 @@ fn thread_items(s: &zyvro_core::ProjectState, intent: &Intent) -> Vec<Item> {
         let waits_for = s.overlap_blocker(task).filter(|_| task.stage == Stage::Ready && !s.in_flight(task));
         let dropped = intent.status == IntentStatus::Dropped;
         let held = crate::sidebar::idle_ready(s, task);
-        plans.entry(task.created_at).or_default().push(PlanRow { task: task.clone(), flag: s.effective_flag(task), waits_for, dropped, held, choice: zyvro_core::models::for_session(s, task) });
+        let checking = [GateKind::Build, GateKind::Tests, GateKind::Format].iter().any(|g| task.gates.get(*g) == GateState::Running);
+        let checks_queued = checking && checks_now != Some(task.id);
+        let choice = zyvro_core::models::for_session(s, task);
+        plans.entry(task.created_at).or_default().push(PlanRow { task: task.clone(), flag: s.effective_flag(task), waits_for, dropped, held, choice, checks_queued });
     }
     items.extend(plans.into_iter().map(|(at, tasks)| Item::Plan(at, tasks)));
     items.sort_by_key(Item::at);
@@ -1024,9 +1029,10 @@ impl Workspace {
             return empty_state(IconName::Clock, None, "Lecture du journal…", "Cette intention a quitté la mémoire : son fil se relit depuis le journal du projet.").into_any_element();
         }
         let archived = archived.unwrap_or(false);
+        let checks_now = self.agents.checks_now();
         let data = self.read(|s| {
             let intent = s.intents.get(&id)?.clone();
-            let items = thread_items(s, &intent);
+            let items = thread_items(s, &intent, checks_now);
             // Tout ce que l'intention a coûté (manager et relectures compris), comme dans l'histoire.
             let mut totals = s.costs.intents.get(&intent.id).copied().unwrap_or_default();
             if let Some(c) = s.chapters.get(&intent.id) {
@@ -1184,6 +1190,10 @@ impl Workspace {
                     }))
                     .into_any_element()
             });
+            // Écrit pendant son tour : il le lira au suivant, et le dit.
+            if intent.messages.iter().skip(intent.manager_read).any(|m| m.from == Actor::Human) {
+                rows.event(event_line(event_icon(IconName::Clock, theme::text_tertiary()), "Ton dernier message lui arrivera à la fin de ce tour.".to_owned()));
+            }
             rows.block(manager_working(m, now, stop));
         } else if intent.awaits_manager() {
             let missing = self.agents.missing_cli(self.agents.manager_provider());
@@ -1194,11 +1204,11 @@ impl Workspace {
                 }
                 _ => {
                     let why = if !self.agents.config().enabled {
-                        "les agents sont désactivés (ZYVRO_AGENTS=off)"
+                        "les agents sont désactivés (ZYVRO_AGENTS=off)".to_owned()
                     } else if self.agents.paused() {
-                        "les agents sont suspendus"
+                        "les agents sont suspendus".to_owned()
                     } else {
-                        "il répond dès qu’il est libre"
+                        self.agents.manager_wait(id).unwrap_or_else(|| "il répond dès qu’il est libre".to_owned())
                     };
                     rows.event(event_line(event_icon(IconName::Clock, theme::text_tertiary()), format!("En attente du manager : {why}")));
                 }
@@ -1379,6 +1389,27 @@ impl Workspace {
         }
         if let Some(chip) = self.budget_chip(intent, archived, cx) {
             meta.push(chip);
+        }
+        // Le travail part vers le dépôt distant, puis sa CI : où en est-on, et le lien.
+        if self.agents.publishing().contains(&id) {
+            meta.push(ui::state_pill("Publication et CI en cours", Some(Tone::Running), PillLead::Dot).into_any_element());
+        } else if let Some(p) = self.read(|s| s.publications.get(&id).cloned()) {
+            let (label, tone) = match (&p.error, p.ci.verdict) {
+                (Some(_), _) => ("Push refusé".to_owned(), Some(Tone::Danger)),
+                (None, zyvro_core::remote::CiVerdict::Passed) => ("CI réussie".to_owned(), Some(Tone::Success)),
+                (None, zyvro_core::remote::CiVerdict::Failed) => ("CI en échec".to_owned(), Some(Tone::Danger)),
+                (None, _) => (format!("Poussée sur {}/{}", p.remote, p.branch), None),
+            };
+            let tip = p.error.clone().unwrap_or_else(|| p.ci.summary());
+            let url = p.ci.runs.iter().find(|r| !r.passed()).or(p.ci.runs.first()).map(|r| r.url.clone()).filter(|u| !u.is_empty());
+            let pill = div().id("thread-ci").child(ui::state_pill(label, tone, PillLead::Dot)).tooltip(ui::tooltip(match &url {
+                Some(_) => format!("{tip} · clic : ouvrir la CI"),
+                None => tip,
+            }));
+            meta.push(match url {
+                Some(url) => pill.cursor_pointer().on_click(move |_, _, cx| cx.open_url(&url)).into_any_element(),
+                None => pill.into_any_element(),
+            });
         }
         let mut facts: Vec<String> = Vec::new();
         if stats.total > 0 {
@@ -2496,9 +2527,14 @@ fn task_state(row: &PlanRow, session: Option<&AgentInfo>) -> (String, Option<Ton
         (Stage::Verifying, _) => ("Vérifications".to_owned(), Some(Tone::Running), PillLead::Dot),
         (Stage::Review, _) => match session {
             Some(s) if s.kind == AgentKind::Reviewer => (format!("Relecture · {}", s.provider.label()), Some(Tone::Review), PillLead::Icon(IconName::Eye)),
+            _ if row.checks_queued => ("Vérifs en file".to_owned(), None, PillLead::Icon(IconName::Clock)),
+            _ if [GateKind::Build, GateKind::Tests, GateKind::Format].iter().any(|g| task.gates.get(*g) == GateState::Running) => {
+                ("Vérifications".to_owned(), Some(Tone::Running), PillLead::Dot)
+            }
             _ => ("Relecture".to_owned(), Some(Tone::Review), PillLead::Icon(IconName::Eye)),
         },
-        (Stage::Approved, _) => ("Fusion en cours".to_owned(), Some(Tone::Review), PillLead::Icon(IconName::Merge)),
+        (Stage::Approved, _) if task.gates.get(GateKind::Merge) == GateState::Running => ("Fusion en cours".to_owned(), Some(Tone::Review), PillLead::Icon(IconName::Merge)),
+        (Stage::Approved, _) => ("À fusionner".to_owned(), Some(Tone::Review), PillLead::Icon(IconName::Clock)),
         (Stage::Merged, _) => ("Fusionnée".to_owned(), Some(Tone::Success), PillLead::Icon(IconName::Merge)),
     }
 }

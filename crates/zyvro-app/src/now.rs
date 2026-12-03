@@ -194,19 +194,34 @@ fn queue(s: &ProjectState, blocker: Option<&str>) -> Vec<Queued> {
         if s.intents.get(&t.intent).is_some_and(|i| i.status == IntentStatus::Dropped) {
             continue;
         }
-        let deps: Vec<String> = t.depends_on.iter().filter(|d| !s.task_done(**d)).map(ToString::to_string).collect();
-        let why = if !deps.is_empty() {
-            format!("Après {}", deps.join(", "))
-        } else if let Some((other, path)) = s.overlap_blocker(t).filter(|_| !s.in_flight(t)) {
-            format!("Après {other} (même zone : {path})")
-        } else if let Some(b) = blocker {
-            format!("En pause : {b}")
-        } else {
-            "Part dès qu’une session est libre".to_owned()
-        };
+        let why = ready_wait(s, t, blocker);
         out.push(Queued { task: t.id, intent: t.intent, title: t.title.clone(), why });
     }
     out
+}
+
+/// Pourquoi une tâche prête n'est pas encore partie, en une phrase ; `blocker` :
+/// ce qui retient toutes les tâches (pause, limite, outil manquant).
+pub(crate) fn ready_wait(s: &ProjectState, t: &zyvro_core::work::Task, blocker: Option<&str>) -> String {
+    use zyvro_core::work::Flag;
+    let deps: Vec<String> = t.depends_on.iter().filter(|d| !s.task_done(**d)).map(ToString::to_string).collect();
+    match s.effective_flag(t) {
+        Some(Flag::Failed) => return "En échec : « Relancer » ou « Clore », dans sa revue".to_owned(),
+        Some(Flag::Interrupted) => return "Arrêtée : « Relancer » ou « Clore », dans sa revue".to_owned(),
+        Some(Flag::Waiting) => return "T’attend : une décision est ouverte pour elle".to_owned(),
+        _ => {}
+    }
+    if !deps.is_empty() {
+        format!("Après {} (pas encore {})", deps.join(", "), ui::plural_word(deps.len(), "fusionnée"))
+    } else if let Some((other, path)) = s.overlap_blocker(t).filter(|_| !s.in_flight(t)) {
+        format!("Après {other} (même zone : {path})")
+    } else if zyvro_core::budget::reached(s, t.intent) {
+        "Plafond de son intention atteint : relève-le dans son fil".to_owned()
+    } else if let Some(b) = blocker {
+        format!("En pause : {b}")
+    } else {
+        "Part dès qu’une session est libre".to_owned()
+    }
 }
 
 /// Une décision ouverte dans le fil d'une intention : une ligne qui y mène.
@@ -1122,6 +1137,26 @@ fn done_row(i: usize, g: DoneGroup, now: u64, offset: i32) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ready_task_says_why_it_waits() {
+        use zyvro_core::ids::TaskId;
+        use zyvro_core::work::{Flag, Intent, Task};
+        let mut s = ProjectState::default();
+        let intent = IntentId(1);
+        s.intents.insert(intent, Intent::new_for_tests(intent));
+        let mut a = Task::new_for_tests(TaskId(1), intent);
+        let mut b = Task::new_for_tests(TaskId(2), intent);
+        b.depends_on = vec![TaskId(1)];
+        s.tasks.insert(a.id, a.clone());
+        s.tasks.insert(b.id, b.clone());
+        assert_eq!(ready_wait(&s, &a, None), "Part dès qu’une session est libre");
+        assert_eq!(ready_wait(&s, &a, Some("Claude à 96 %")), "En pause : Claude à 96 %");
+        assert!(ready_wait(&s, &b, None).starts_with("Après T-1"));
+        a.flag = Some(Flag::Interrupted);
+        s.tasks.insert(a.id, a.clone());
+        assert!(ready_wait(&s, &a, Some("Claude à 96 %")).starts_with("Arrêtée"), "son propre état passe avant la pause commune");
+    }
 
     fn span(start: u64, end: u64, label: &str) -> Span {
         Span { start, end, label: label.into(), detail: String::new(), failed: false, live: false }

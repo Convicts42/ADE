@@ -72,7 +72,7 @@ fn kind_word(kind: DecisionKind) -> &'static str {
         DecisionKind::Review => "Revue",
         DecisionKind::Merge => "Fusion",
         DecisionKind::Budget => "Budget dépassé",
-        DecisionKind::Fail => "Échec répété",
+        DecisionKind::Fail => "Échec",
         DecisionKind::Quota => "Usage Claude",
         DecisionKind::Plan => "Plan à lancer",
         DecisionKind::Delivery => "Livraison",
@@ -144,6 +144,17 @@ fn risk_of(text: &str) -> (&'static str, Tone) {
 }
 
 /// Les faits qui ne se lisent pas déjà ailleurs sur la carte.
+/// L'ordre des faits sur une carte : ce qui fait décider d'abord.
+fn fact_rank(label: &str) -> u8 {
+    match label {
+        "Relecture" => 0,
+        "Vérifications" => 1,
+        "Changements" => 2,
+        "Journal" => 9,
+        _ => 5,
+    }
+}
+
 fn shown_fact(label: &str) -> bool {
     !matches!(label, "Pourquoi" | "Risque" | "Tâches" | "Budget") && !label.starts_with("T-")
 }
@@ -276,8 +287,26 @@ impl Workspace {
         if let Some(w) = why {
             details.push(line("Pourquoi".to_owned(), w).into_any_element());
         }
-        for f in d.facts.iter().filter(|f| shown_fact(&f.label)).take(FACTS_SHOWN) {
-            details.push(line(f.label.clone(), f.text.clone()).into_any_element());
+        // Ce qui fait décider passe d'abord (verdict du relecteur, vérifications), puis le reste.
+        let mut facts: Vec<&zyvro_core::decision::Fact> = d.facts.iter().filter(|f| shown_fact(&f.label)).collect();
+        facts.sort_by_key(|f| fact_rank(&f.label));
+        for f in facts.into_iter().take(FACTS_SHOWN) {
+            if f.label == "Journal" {
+                // Le journal d'un agent : un clic le montre dans son dossier.
+                let path = std::path::PathBuf::from(&f.text);
+                let name = path.file_name().map_or_else(|| f.text.clone(), |n| n.to_string_lossy().into_owned());
+                details.push(
+                    line(f.label.clone(), name)
+                        .id(SharedString::from(format!("{id}-journal")))
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.8))
+                        .tooltip(ui::tooltip(format!("{} · clic : le montrer dans son dossier", f.text)))
+                        .on_click(move |_, _, cx| cx.reveal_path(&path))
+                        .into_any_element(),
+                );
+            } else {
+                details.push(line(f.label.clone(), f.text.clone()).into_any_element());
+            }
         }
         if let Some(b) = body {
             details.push(

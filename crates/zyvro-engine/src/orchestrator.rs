@@ -210,6 +210,8 @@ struct Book {
     manager_halted: HashSet<IntentId>,
     /// Les outils introuvables au démarrage (Claude Code, Codex), et pourquoi.
     missing_cli: BTreeMap<Provider, String>,
+    /// La tâche dont les vérifications tournent en ce moment (les autres attendent leur tour).
+    checks_now: Option<TaskId>,
     /// Le réglage « agents suspendus », relu à chaque tour : `paused()` ne lit
     /// jamais le moteur (l'interface l'appelle parfois en pleine lecture du moteur).
     policy_paused: bool,
@@ -394,6 +396,31 @@ impl Orchestrator {
 
     pub fn paused(&self) -> bool {
         self.inner.paused()
+    }
+
+    /// Pourquoi le manager n'a pas encore répondu dans ce fil, s'il y a autre
+    /// chose que « il arrive ». À appeler hors d'une lecture du moteur.
+    pub fn manager_wait(&self, intent: IntentId) -> Option<String> {
+        let busy_on = self.inner.book().manager.as_ref().map(|m| m.info.target.clone());
+        if let Some(other) = busy_on.filter(|t| *t != intent.to_string()) {
+            return Some(format!("il répond d’abord sur {other}"));
+        }
+        let provider = self.inner.manager_provider();
+        let now = now_ms();
+        self.inner.engine.read(|s| {
+            let i = s.intents.get(&intent)?;
+            if awaits_other_answers(s, i) {
+                return Some("il attend tes réponses à ses autres questions".to_owned());
+            }
+            (quota_gate(s, provider, now).0 == QuotaGate::Hold)
+                .then(|| format!("{} est en pause (limite atteinte ou seuil de tes réglages) ; il répondra à sa réinitialisation", provider.label()))
+        })
+    }
+
+    /// La tâche dont les vérifications tournent en ce moment ; celles des
+    /// autres tâches en vérification attendent leur tour.
+    pub fn checks_now(&self) -> Option<TaskId> {
+        self.inner.book().checks_now
     }
 
     /// L'outil de ce fournisseur manque au démarrage : pourquoi, et comment l'installer.
@@ -2095,6 +2122,7 @@ impl Inner {
     /// worktree de la tâche, puis met ses barrières à jour.
     async fn run_checks(self: Arc<Self>, task: Task, checks: Checks) {
         let _turn = self.checking.lock().await;
+        self.book().checks_now = Some(task.id);
         let root = self.engine.root().to_path_buf();
         let head = {
             let root = root.clone();
@@ -2145,7 +2173,13 @@ impl Inner {
             let _ = self.engine.record(vec![EventKind::ChecksRan { task: task.id, run }]);
         }
         self.system(tools::TASK_UPDATE, json!({ "task": task.id, "gates": gates }));
-        self.book().checking.remove(&task.id);
+        {
+            let mut book = self.book();
+            book.checking.remove(&task.id);
+            if book.checks_now == Some(task.id) {
+                book.checks_now = None;
+            }
+        }
         self.engine.poke();
     }
 
