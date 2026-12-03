@@ -162,6 +162,16 @@ impl ProjectState {
                     i.named_by = Some(event.actor.clone());
                 }
             }
+            EventKind::IntentBudgetSet { intent, cap } => {
+                if let Some(i) = self.intents.get_mut(intent) {
+                    i.budget = Some(crate::budget::IntentBudget { cap: *cap, reached_at: None });
+                }
+            }
+            EventKind::IntentBudgetReached { intent, .. } => {
+                if let Some(b) = self.intents.get_mut(intent).and_then(|i| i.budget.as_mut()) {
+                    b.reached_at = Some(event.at);
+                }
+            }
             EventKind::PolicyChanged { policy } => self.policy = policy.clone(),
             EventKind::Notice { text } => {
                 self.notices.push_back(Notice { at: event.at, text: text.clone() });

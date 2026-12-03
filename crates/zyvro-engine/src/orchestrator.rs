@@ -22,7 +22,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
+use zyvro_core::budget::{self, Rates, Standing};
 use zyvro_core::checks::{CheckResult, CheckRun, CheckStatus, Checks, MAX_CHECK_ROUNDS, MainCheck, Scope};
+use zyvro_core::quota::{Rate, format_percent};
 use zyvro_core::cost::{Provider, Run, RunOutcome, RunRole, Tokens, UsageLimit, format_tokens};
 use zyvro_core::decision::{Decision, DecisionKind};
 use zyvro_core::diff::{DiffStats, parse_unified};
@@ -192,6 +194,12 @@ struct Book {
     upstream_read: bool,
     /// Intentions dont Atlas Editor pousse le travail ou attend la CI.
     publishing: HashSet<IntentId>,
+    /// Intentions prévenues à 80 % de leur plafond (avec ce plafond).
+    budget_warned: HashSet<(IntentId, u8)>,
+    /// Intentions dont les sessions ont été arrêtées au-delà du plafond.
+    budget_stopped: HashSet<(IntentId, u8)>,
+    /// Ce qu'une session reprise doit savoir de son interruption.
+    resume_note: BTreeMap<TaskId, &'static str>,
 }
 
 struct Inner {
@@ -337,6 +345,18 @@ impl Orchestrator {
     pub fn codex_limits_status(&self) -> (bool, Option<String>, Option<u64>) {
         let book = self.inner.book();
         (book.codex_reading, book.codex_error.clone(), book.codex_read_at)
+    }
+
+    /// Ce que vaut un point de limite de chaque abonnement, mesuré par ce projet
+    /// ou un autre ouvert ici.
+    pub fn rates(&self) -> Rates {
+        self.inner.rates()
+    }
+
+    /// Ce que les agents en cours ont consommé pour chaque intention, en unités
+    /// Claude et Codex, pas encore journalisé.
+    pub fn live_units(&self) -> BTreeMap<IntentId, (u64, u64)> {
+        self.inner.live_units()
     }
 
     pub fn agents(&self) -> Vec<AgentInfo> {
@@ -672,6 +692,109 @@ impl Inner {
         let _ = self.engine.record(fresh);
     }
 
+    /// Ce que vaut un point de limite : la meilleure mesure de ce projet et des
+    /// autres ouverts ici (l'abonnement est le même).
+    fn rates(&self) -> Rates {
+        let own = self.engine.read(|s| Rates::of(&s.costs));
+        let Ok(mut shared) = SHARED_RATES.lock() else { return own };
+        let mut best = |rate: Rate| {
+            let known = shared.get(&rate.provider).copied();
+            let best = known.map_or(rate, |k| rate.best(k));
+            if best.measured {
+                shared.insert(rate.provider, best);
+            }
+            best
+        };
+        Rates { claude: best(own.claude), codex: best(own.codex) }
+    }
+
+    /// Consommation des agents en cours, par intention (unités Claude, Codex).
+    fn live_units(&self) -> BTreeMap<IntentId, (u64, u64)> {
+        let agents: Vec<AgentInfo> = {
+            let book = self.book();
+            book.manager.iter().chain(book.sessions.values()).chain(book.reviewers.values()).map(|r| r.info.clone()).collect()
+        };
+        let mut out: BTreeMap<IntentId, (u64, u64)> = BTreeMap::new();
+        for a in agents {
+            let intent = match a.target.parse::<IntentId>() {
+                Ok(i) => Some(i),
+                Err(_) => a.target.parse::<TaskId>().ok().and_then(|t| self.engine.read(|s| s.tasks.get(&t).map(|t| t.intent))),
+            };
+            let Some(intent) = intent else { continue };
+            let units = zyvro_core::quota::units(a.provider, a.choice.as_deref(), a.tokens);
+            let entry = out.entry(intent).or_default();
+            match a.provider {
+                Provider::Claude => entry.0 += units,
+                Provider::Codex => entry.1 += units,
+            }
+        }
+        out
+    }
+
+    /// Fait respecter le plafond des intentions : prévient à 80 %, ne lance
+    /// plus rien pour elles au plafond et demande à l'humain, arrête leurs
+    /// sessions au-delà de 115 %.
+    fn enforce_budgets(&self) {
+        let rates = self.rates();
+        let live = self.live_units();
+        let standings = self.engine.read(|s| budget_standings(s, &live, &rates));
+        // Un plafond relevé autrement (fil, outil) rend la question sans objet.
+        let stale: Vec<DecisionId> = self.engine.read(|s| {
+            s.open_decisions()
+                .filter(|d| d.requested_by == Actor::System && d.kind == DecisionKind::Budget)
+                .filter(|d| d.intent.is_some_and(|i| !budget::reached(s, i)))
+                .map(|d| d.id)
+                .collect()
+        });
+        for id in stale {
+            self.engine.expire(id, "Le plafond a été relevé.");
+        }
+        for (intent, st, reached) in standings {
+            if !reached && st.used >= 1.0 {
+                let _ = self.engine.record(vec![EventKind::IntentBudgetReached { intent, percent: st.spent.claude }]);
+                let ask = self.engine.read(|s| s.intents.get(&intent).map(|i| budget_ask(s, i, &st, &rates)));
+                if let Some(ask) = ask {
+                    self.system(tools::ASK_HUMAN, ask);
+                }
+                self.notice(format!(
+                    "{intent} a atteint son plafond ({}) : Atlas Editor ne lance plus de session pour elle ; les agents en cours finissent leur tour. À toi de le relever, de livrer ce qui est fait ou d’abandonner.",
+                    budget::cap_label(st.cap)
+                ));
+            } else if !reached && st.used >= budget::WARN_SHARE && self.book().budget_warned.insert((intent, st.cap)) {
+                self.notice(format!(
+                    "{intent} a consommé {} de la semaine Claude, {} % de son plafond ({}).",
+                    format_percent(st.spent.claude),
+                    (st.used * 100.0).round(),
+                    budget::cap_label(st.cap)
+                ));
+            }
+            if reached && st.used >= budget::STOP_SHARE {
+                let tasks: HashSet<TaskId> = self.engine.read(|s| s.tasks.values().filter(|t| t.intent == intent).map(|t| t.id).collect());
+                let mut stopped = Vec::new();
+                {
+                    let mut book = self.book();
+                    for (task, running) in book.sessions.iter_mut().filter(|(t, _)| tasks.contains(t)) {
+                        if let Some(stop) = running.stop.take() {
+                            let _ = stop.send(());
+                            stopped.push(*task);
+                        }
+                    }
+                    for task in &stopped {
+                        book.resume_note.insert(*task, BUDGET_RESUME);
+                    }
+                }
+                if !stopped.is_empty() && self.book().budget_stopped.insert((intent, st.cap)) {
+                    let list: Vec<String> = stopped.iter().map(ToString::to_string).collect();
+                    self.notice(format!(
+                        "{intent} dépasse son plafond de plus de 15 % ({}) : sessions arrêtées ({}). Elles reprendront leur conversation si tu relèves le plafond.",
+                        format_percent(st.spent.claude),
+                        list.join(", ")
+                    ));
+                }
+            }
+        }
+    }
+
     /// Peut-on lancer une session Claude Code de plus ? Non quand une limite
     /// de l'abonnement atteint le seuil des réglages, ou est épuisée.
     fn claude_allows_sessions(&self) -> bool {
@@ -995,6 +1118,15 @@ impl Inner {
             self.start_merge(task);
         }
 
+        // Un réveil régulier : les budgets se suivent pendant que les agents
+        // travaillent, sans attendre un événement du journal.
+        let engine = self.engine.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(WATCH_EVERY).await;
+                engine.poke();
+            }
+        });
         let mut changes = self.engine.changes();
         loop {
             self.tick();
@@ -1053,6 +1185,7 @@ impl Inner {
 
     fn tick(self: &Arc<Self>) {
         self.apply_system_answers();
+        self.enforce_budgets();
         if self.git() {
             self.maybe_adopt_checks();
         }
@@ -1134,6 +1267,30 @@ impl Inner {
                     }
                     "launch" => {
                         self.system(tools::PLAN_LAUNCH, json!({ "intent": intent }));
+                    }
+                    // Plafond atteint : relevé de moitié, les sessions reprennent.
+                    "more" => {
+                        let cap = self.engine.read(|s| budget::cap(s, intent));
+                        let raised = (u16::from(cap) * 3).div_ceil(2).min(u16::from(budget::MAX_CAP)) as u8;
+                        self.system(tools::INTENT_BUDGET, json!({ "intent": intent, "cap": raised.max(cap) }));
+                        self.notice(format!("{intent} : plafond relevé à {} à ta demande, les sessions reprennent.", budget::cap_label(raised.max(cap))));
+                    }
+                    // Plafond atteint : ce qui reste est laissé, l'intention se livre avec ce qui est fait.
+                    "deliver" => {
+                        let open: Vec<TaskId> = self.engine.read(|s| {
+                            s.tasks.values().filter(|t| t.intent == intent && t.closed.is_none() && t.stage < Stage::Review).map(|t| t.id).collect()
+                        });
+                        {
+                            let mut book = self.book();
+                            for task in &open {
+                                if let Some(stop) = book.sessions.get_mut(task).and_then(|r| r.stop.take()) {
+                                    let _ = stop.send(());
+                                }
+                            }
+                        }
+                        for task in open {
+                            self.system(tools::TASK_UPDATE, json!({ "task": task, "close": "Laissée : plafond de l’intention atteint, livrée avec ce qui est fait" }));
+                        }
                     }
                     "accept" => {
                         self.system(tools::INTENT_UPDATE, json!({ "intent": intent, "status": "done" }));
@@ -1292,14 +1449,15 @@ impl Inner {
     /// abandonné sont closes.
     fn maybe_propose_plans(&self) {
         let busy = self.book().manager.as_ref().map(|m| m.info.target.clone());
-        let (asks, stale) = self.engine.read(|s| plan_proposals(s, busy.as_deref()));
+        let rates = self.rates();
+        let (asks, stale) = self.engine.read(|s| plan_proposals(s, busy.as_deref(), &rates));
         for (id, why) in stale {
             self.engine.expire(id, why);
         }
         for ask in asks {
             // Tu as déjà lancé un plan de cette intention : la suite part seule
             // (la décision reste dans le fil, répondue par le réglage).
-            let chained = ask["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok()).filter(|i| self.engine.read(|s| chains(s, *i)));
+            let chained = ask["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok()).filter(|i| self.engine.read(|s| chains(s, *i) && !budget::reached(s, *i)));
             let asked = self.system(tools::ASK_HUMAN, ask);
             if let Some(intent) = chained {
                 self.answer_now(
@@ -2054,7 +2212,20 @@ impl Inner {
             stop: Some(stop_tx),
         });
         self.engine.poke();
-        let note = match (task_note, self.limits_note()) {
+        let rates = self.rates();
+        let budget_line = self.engine.read(|s| {
+            let st = budget::standing(s, intent.id, (0, 0), &rates)?;
+            Some(format!(
+                "Budget de cette intention : {} consommé sur un plafond de {} fixé par l’humain. Au plafond, plus aucune session ne part pour elle : propose des tâches à la mesure de ce qui reste, l’essentiel d’abord.",
+                format_percent(st.spent.claude),
+                budget::cap_label(st.cap)
+            ))
+        });
+        let limits = match (self.limits_note(), budget_line) {
+            (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
+            (a, b) => a.or(b),
+        };
+        let note = match (task_note, limits) {
             (Some(a), Some(b)) => Some(format!("{a}
 
 {b}")),
@@ -2470,9 +2641,10 @@ impl Inner {
             (Some(_), None) if self.book().interrupted.remove(&task.id) => {
                 "Atlas Editor a été fermé pendant ta session : reprends la tâche là où tu l’avais laissée (ton emplacement de travail est intact). Termine, vérifie, committe, puis rends compte.".to_owned()
             }
-            (Some(_), None) => {
-                "Reprends la tâche là où tu l’avais laissée : le budget a été relevé. Termine, vérifie, puis rends compte.".to_owned()
-            }
+            (Some(_), None) => match self.book().resume_note.remove(&task.id) {
+                Some(note) => note.to_owned(),
+                None => "Reprends la tâche là où tu l’avais laissée : le budget a été relevé. Termine, vérifie, puis rends compte.".to_owned(),
+            },
             (None, None) => session_prompt(&task, serves.as_deref()),
         };
         let lane = task.lane;
@@ -2572,6 +2744,7 @@ impl Inner {
             );
         } else if outcome.failed && self.claude_exhausted() {
             // Pas un échec de la tâche : la limite de l'abonnement est atteinte.
+            self.book().resume_note.insert(task.id, LIMIT_RESUME);
             self.system(
                 tools::TASK_UPDATE,
                 json!({ "task": task.id, "stage": "ready", "release_agent": true, "activity": "Limite Claude atteinte : reprise après sa réinitialisation" }),
@@ -2975,6 +3148,7 @@ fn startable(s: &ProjectState, t: &Task) -> bool {
         && t.agent.is_none()
         && s.effective_flag(t).is_none()
         && s.intents.get(&t.intent).is_none_or(|i| i.status != IntentStatus::Dropped)
+        && !budget::reached(s, t.intent)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -3021,7 +3195,13 @@ fn plan_ids(tasks: &[&Task]) -> String {
 /// Les demandes qu'Atlas Editor poserait sur cet état : plans à lancer et
 /// livraisons à valider. Pour les démonstrations (exemple `ui_demo`) et les tests.
 pub fn pending_asks(s: &ProjectState) -> Vec<Value> {
-    let (mut asks, _) = plan_proposals(s, None);
+    let rates = Rates::of(&s.costs);
+    let (mut asks, _) = plan_proposals(s, None, &rates);
+    for (intent, st, reached) in budget_standings(s, &BTreeMap::new(), &rates) {
+        if reached && let Some(i) = s.intents.get(&intent) {
+            asks.push(budget_ask(s, i, &st, &rates));
+        }
+    }
     let (ready, _) = deliveries(s, None);
     asks.extend(ready.iter().filter_map(|id| s.intents.get(id)).map(|i| delivery_ask(s, i)));
     asks
@@ -3035,7 +3215,7 @@ fn chains(s: &ProjectState, intent: IntentId) -> bool {
         && s.intents.get(&intent).is_some_and(|i| i.tasks.iter().filter_map(|t| s.tasks.get(t)).any(|t| t.stage != Stage::Draft || t.closed.is_some()))
 }
 
-fn plan_proposals(s: &ProjectState, busy: Option<&str>) -> (Vec<Value>, Vec<(DecisionId, &'static str)>) {
+fn plan_proposals(s: &ProjectState, busy: Option<&str>, rates: &Rates) -> (Vec<Value>, Vec<(DecisionId, &'static str)>) {
     let open: Vec<&Decision> = s.open_decisions().filter(|d| d.kind == DecisionKind::Plan).collect();
     let shown = |d: &Decision| d.facts.iter().find(|f| f.label == PLAN_TASKS).map(|f| f.text.clone()).unwrap_or_default();
     let mut stale = Vec::new();
@@ -3082,6 +3262,7 @@ fn plan_proposals(s: &ProjectState, busy: Option<&str>) -> (Vec<Value>, Vec<(Dec
             })
             .collect();
         facts.push(json!({ "label": "Budget", "text": budget.join(" + ") }));
+        facts.extend(estimate_facts(s, intent, &drafts, rates));
         let n = drafts.len();
         asks.push(json!({
             "kind": "plan",
@@ -3899,6 +4080,79 @@ fn main_is_broken(s: &ProjectState) -> bool {
     })
 }
 
+/// Ce que vaut un point de limite, d'après le projet qui l'a le mieux mesuré.
+static SHARED_RATES: Mutex<BTreeMap<Provider, Rate>> = Mutex::new(BTreeMap::new());
+
+/// Le réveil des budgets (et du chien de garde).
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+const BUDGET_RESUME: &str = "Ta session a été arrêtée parce que l’intention avait dépassé son plafond ; l’humain l’a relevé. Reprends la tâche là où tu l’avais laissée, au plus court : termine, vérifie, committe, puis rends compte.";
+const LIMIT_RESUME: &str = "Ta session s’est arrêtée sur la limite de l’abonnement Claude ; elle est réinitialisée. Reprends la tâche là où tu l’avais laissée : termine, vérifie, committe, puis rends compte.";
+
+/// Où en est chaque intention plafonnée encore ouverte : sa situation, et si
+/// son plafond est déjà atteint.
+fn budget_standings(s: &ProjectState, live: &BTreeMap<IntentId, (u64, u64)>, rates: &Rates) -> Vec<(IntentId, Standing, bool)> {
+    s.intents
+        .values()
+        .filter(|i| !i.status.is_closed())
+        .filter_map(|i| {
+            let st = budget::standing(s, i.id, live.get(&i.id).copied().unwrap_or_default(), rates)?;
+            Some((i.id, st, budget::reached(s, i.id)))
+        })
+        .collect()
+}
+
+/// La décision « plafond atteint », avec le point fait par Atlas Editor (sans
+/// appeler le manager : ce serait consommer encore).
+fn budget_ask(s: &ProjectState, intent: &Intent, st: &Standing, rates: &Rates) -> Value {
+    let tasks: Vec<&Task> = intent.tasks.iter().filter_map(|t| s.tasks.get(t)).collect();
+    let merged: Vec<&&Task> = tasks.iter().filter(|t| t.stage == Stage::Merged).collect();
+    let left: Vec<&&Task> = tasks.iter().filter(|t| t.stage != Stage::Merged && t.closed.is_none()).collect();
+    let list = |ts: &[&&Task]| if ts.is_empty() { "aucune".to_owned() } else { ts.iter().map(|t| format!("{} {}", t.id, t.title)).collect::<Vec<_>>().join(" · ") };
+    let raised = (u16::from(st.cap) * 3).div_ceil(2).min(u16::from(budget::MAX_CAP)) as u8;
+    json!({
+        "kind": "budget",
+        "intent": intent.id,
+        "title": format!("Plafond atteint : {}", budget::cap_label(st.cap)),
+        "body": format!(
+            "Atlas Editor ne lance plus de session pour elle ; celles en cours finissent leur tour. {} tâche{} fusionnée{}, {} restante{}.",
+            merged.len(), if merged.len() > 1 { "s" } else { "" }, if merged.len() > 1 { "s" } else { "" },
+            left.len(), if left.len() > 1 { "s" } else { "" }
+        ),
+        "facts": [
+            { "label": "Consommé", "text": st.spent.label(rates) },
+            { "label": "Fusionnées", "text": list(&merged) },
+            { "label": "Restantes", "text": list(&left) }
+        ],
+        "actions": [
+            { "id": action_id("more", intent.id), "label": format!("Relever à {raised} %"), "key": "C", "variant": "primary" },
+            { "id": action_id("deliver", intent.id), "label": "Livrer ce qui est fait", "key": "L", "variant": "secondary" },
+            { "id": action_id("drop", intent.id), "label": "Abandonner l’intention", "key": "X", "variant": "danger" }
+        ]
+    })
+}
+
+/// Ce que le plan va probablement consommer, et ce qu'il reste sous le plafond.
+fn estimate_facts(s: &ProjectState, intent: &Intent, drafts: &[&Task], rates: &Rates) -> Vec<Value> {
+    let estimate = budget::estimate(s, drafts, rates);
+    let mut facts = vec![json!({ "label": "Estimation", "text": format!("environ {}", estimate.label(rates)) })];
+    let cap = budget::cap(s, intent.id);
+    if cap == 0 {
+        facts.push(json!({ "label": "Plafond", "text": "aucun pour cette intention" }));
+        return facts;
+    }
+    let spent = budget::Share::of(&budget::spent(s, intent.id), rates);
+    let after = spent.claude + estimate.claude;
+    facts.push(json!({ "label": "Plafond", "text": format!("{} (déjà consommé : {})", budget::cap_label(cap), format_percent(spent.claude)) }));
+    if after > f64::from(cap) {
+        facts.push(json!({
+            "label": "Attention",
+            "text": format!("ce plan dépasserait probablement le plafond ({} au total) : Atlas Editor s’arrêtera au plafond et te demandera", format_percent(after))
+        }));
+    }
+    facts
+}
+
 /// Les dernières limites d'abonnement vues par l'un des projets ouverts dans
 /// ce processus : Claude et Codex sont les mêmes comptes pour tous.
 static SHARED_LIMITS: Mutex<Vec<UsageLimit>> = Mutex::new(Vec::new());
@@ -4089,6 +4343,45 @@ mod tests {
     }
 
     #[test]
+    fn an_intention_stops_at_its_cap_and_its_plan_shows_the_estimate() {
+        let mut s = ProjectState::default();
+        let mut j = Journal { seq: 0, at: 1_000 };
+        j.call(&mut s, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "Ajoute HELLO.md" }));
+        j.record(&mut s, EventKind::IntentRead { intent: IntentId(1), upto: 1 });
+        j.call(
+            &mut s,
+            Actor::Manager,
+            tools::PLAN_COMMIT,
+            json!({ "intent": "I-1", "tasks": [{ "key": "a", "title": "Écrire HELLO.md", "brief": "…", "role": "implementer", "budget": 1000000, "model": "opus" }] }),
+        );
+        let rates = Rates::of(&s.costs);
+        let (asks, _) = plan_proposals(&s, None, &rates);
+        let facts = asks[0]["facts"].as_array().unwrap();
+        let fact = |label: &str| facts.iter().find(|f| f["label"] == label).map(|f| f["text"].as_str().unwrap().to_owned());
+        assert!(fact("Estimation").unwrap().starts_with("environ 0,6 % de la semaine Claude"), "{facts:?}");
+        assert_eq!(fact("Plafond").unwrap(), "10 % de la semaine (déjà consommé : 0 %)");
+        assert!(fact("Attention").is_none());
+        j.call(&mut s, Actor::Human, tools::PLAN_LAUNCH, json!({ "intent": "I-1" }));
+        let task = s.tasks[&TaskId(1)].clone();
+        assert!(startable(&s, &task));
+        // 5 M de Sonnet en cours : la moitié du plafond, rien ne se passe.
+        let live = BTreeMap::from([(IntentId(1), (5_000_000, 0))]);
+        let st = budget_standings(&s, &live, &rates);
+        assert_eq!((st[0].1.used, st[0].2), (0.5, false));
+        // Au plafond, constaté : plus aucune session pour elle, et la question à l'humain.
+        j.record(&mut s, EventKind::IntentBudgetReached { intent: IntentId(1), percent: 10.0 });
+        assert!(!startable(&s, &task));
+        let ask = budget_ask(&s, &s.intents[&IntentId(1)], &st[0].1, &rates);
+        let ids: Vec<&str> = ask["actions"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["more/I-1", "deliver/I-1", "drop/I-1"]);
+        assert_eq!(ask["actions"][0]["label"], "Relever à 15 %");
+        j.call(&mut s, Actor::System, tools::ASK_HUMAN, ask);
+        // Relevé : elle repart.
+        j.call(&mut s, Actor::Human, tools::INTENT_BUDGET, json!({ "intent": "I-1", "cap": 15 }));
+        assert!(startable(&s, &task));
+    }
+
+    #[test]
     fn tasks_that_touch_the_same_paths_do_not_run_together() {
         let mut s = ProjectState::default();
         let mut j = Journal { seq: 0, at: 1_000 };
@@ -4129,21 +4422,21 @@ mod tests {
         j.record(&mut s, EventKind::IntentRead { intent: IntentId(1), upto: 1 });
         j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("a"), task("b")] }));
         // Pas pendant le tour du manager : il peut encore changer le plan.
-        assert!(plan_proposals(&s, Some("I-1")).0.is_empty());
-        let (asks, stale) = plan_proposals(&s, None);
+        assert!(plan_proposals(&s, Some("I-1"), &Rates::of(&s.costs)).0.is_empty());
+        let (asks, stale) = plan_proposals(&s, None, &Rates::of(&s.costs));
         assert_eq!((asks.len(), stale.len()), (1, 0));
         assert_eq!(asks[0]["facts"][0]["text"], json!("T-1, T-2"));
         assert_eq!(asks[0]["actions"][0]["id"], json!("launch/I-1"));
         assert!(!startable(&s, &s.tasks[&TaskId(1)]), "proposée, pas lancée");
         j.call(&mut s, Actor::System, tools::ASK_HUMAN, asks[0].clone());
-        assert!(plan_proposals(&s, None).0.is_empty(), "une seule décision par version du plan");
+        assert!(plan_proposals(&s, None, &Rates::of(&s.costs)).0.is_empty(), "une seule décision par version du plan");
 
         // L'humain écrit : le manager répond d'abord, avec un plan revu.
         j.call(&mut s, Actor::Human, tools::INTENT_MESSAGE, json!({ "intent": "I-1", "text": "Une seule tâche suffit." }));
-        assert!(plan_proposals(&s, None).0.is_empty());
+        assert!(plan_proposals(&s, None, &Rates::of(&s.costs)).0.is_empty());
         j.record(&mut s, EventKind::IntentRead { intent: IntentId(1), upto: 3 });
         j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("ab")] }));
-        let (asks, stale) = plan_proposals(&s, None);
+        let (asks, stale) = plan_proposals(&s, None, &Rates::of(&s.costs));
         assert_eq!(stale, vec![(DecisionId(1), "Le plan a changé : sa nouvelle version t’est proposée.")]);
         assert_eq!(asks[0]["facts"][0]["text"], json!("T-3"));
         j.call(&mut s, Actor::System, tools::DECISION_RESOLVE, json!({ "decision": "D-1", "answer": tools::EXPIRED }));
@@ -4210,7 +4503,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
         j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("suite")] }));
         assert_eq!(s.intents[&IntentId(1)].status, IntentStatus::Planned);
         assert_eq!(deliveries(&s, None).1.len(), 1);
-        let (asks, _) = plan_proposals(&s, None);
+        let (asks, _) = plan_proposals(&s, None, &Rates::of(&s.costs));
         assert_eq!(asks.len(), 1);
         assert_eq!(asks[0]["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok()), Some(IntentId(1)), "la décision dit son intention : Atlas Editor y répond seul");
 
@@ -4665,6 +4958,7 @@ Trois lacunes, feuille de route en 2 incréments." }));
             name: None,
             named_by: None,
             milestone: None,
+            budget: None,
         };
         let prompt = manager_prompt(&intent, "- T-7 · Proposée · Ajouter HELLO.md", None, None, "", "", "");
         assert!(prompt.ends_with("Pas encore de carte du projet."));

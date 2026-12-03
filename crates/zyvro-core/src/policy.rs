@@ -63,6 +63,10 @@ pub struct Policy {
     /// L'effort le plus poussé qu'un agent peut prendre.
     #[serde(default = "max_effort")]
     pub max_effort: Effort,
+    /// Plafond donné à chaque nouvelle intention, en % de la semaine Claude
+    /// (0 : sans plafond). Au plafond, plus rien ne part pour elle sans toi.
+    #[serde(default = "intent_cap")]
+    pub intent_cap: u8,
 }
 
 /// Plafonds par défaut : Fable et l'effort maximal coûtent beaucoup pour un
@@ -99,9 +103,13 @@ fn pause_at() -> u8 {
     DEFAULT_PAUSE_AT
 }
 
+fn intent_cap() -> u8 {
+    crate::budget::DEFAULT_CAP
+}
+
 impl Default for Policy {
     fn default() -> Self {
-        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true, chain_roadmap: false, publish: true, manager: Provider::Codex, reviewer: Provider::Codex, max_model: DEFAULT_MAX_MODEL, max_effort: DEFAULT_MAX_EFFORT }
+        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true, chain_roadmap: false, publish: true, manager: Provider::Codex, reviewer: Provider::Codex, max_model: DEFAULT_MAX_MODEL, max_effort: DEFAULT_MAX_EFFORT, intent_cap: crate::budget::DEFAULT_CAP }
     }
 }
 
@@ -110,6 +118,7 @@ impl Policy {
     pub fn normalized(mut self) -> Self {
         self.pause_at = self.pause_at.clamp(MIN_PAUSE_AT, 100);
         self.max_sessions = self.max_sessions.clamp(1, MAX_SESSIONS);
+        self.intent_cap = self.intent_cap.min(crate::budget::MAX_CAP);
         let mut seen = Vec::new();
         for command in self.allowed_commands {
             let command = command.split_whitespace().collect::<Vec<_>>().join(" ");

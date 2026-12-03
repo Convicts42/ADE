@@ -90,6 +90,9 @@ pub(crate) struct Composer {
     /// Le menu de l'étape de la feuille de route (la puce de l'en-tête) est ouvert.
     link_menu: bool,
     link_menu_closed_at: Option<Instant>,
+    /// Le menu du plafond de l'intention (la puce de l'en-tête) est ouvert.
+    cap_menu: bool,
+    cap_menu_closed_at: Option<Instant>,
     /// « Abandonner » attend ta confirmation.
     confirm_drop: Option<IntentId>,
     /// Les messages longs dépliés, par intention et date.
@@ -142,6 +145,8 @@ impl Composer {
             menu_closed_at: None,
             link_menu: false,
             link_menu_closed_at: None,
+            cap_menu: false,
+            cap_menu_closed_at: None,
             confirm_drop: None,
             expanded: HashSet::new(),
             turn: HashMap::new(),
@@ -759,6 +764,102 @@ impl Workspace {
         }
     }
 
+    fn toggle_cap_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(c) = self.composer.as_mut() {
+            let just_closed = c.cap_menu_closed_at.is_some_and(|at| at.elapsed() < Duration::from_millis(250));
+            c.cap_menu = !c.cap_menu && !just_closed;
+        }
+        cx.notify();
+    }
+
+    fn close_cap_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(c) = self.composer.as_mut().filter(|c| c.cap_menu) {
+            c.cap_menu = false;
+            c.cap_menu_closed_at = Some(Instant::now());
+            cx.notify();
+        }
+    }
+
+    fn set_intent_cap(&mut self, intent: IntentId, cap: u8, cx: &mut Context<Self>) {
+        match self.engine.call(&Actor::Human, tools::INTENT_BUDGET, json!({ "intent": intent, "cap": cap })) {
+            Ok(_) => self.notify_success(&format!("{intent} : plafond {}", zyvro_core::budget::cap_label(cap)), "", cx),
+            Err(e) => self.notify_error("Plafond", &e.to_string(), cx),
+        }
+        cx.notify();
+    }
+
+    /// La puce du budget : ce que l'intention a consommé de la semaine Claude
+    /// sur son plafond, colorée près du plafond ; son menu change le plafond.
+    fn budget_chip(&self, intent: &Intent, archived: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use zyvro_core::budget::{self, CAP_CHOICES, Share};
+        let id = intent.id;
+        let rates = self.agents.rates();
+        let live = self.agents.live_units().get(&id).copied().unwrap_or_default();
+        let (spent, cap, reached) = self.engine.read(|s| {
+            let totals = budget::spent(s, id);
+            (Share::new(totals.claude_units + live.0, totals.codex_units + live.1, &rates), budget::cap(s, id), budget::reached(s, id))
+        });
+        let closed = intent.status.is_closed() || archived;
+        if closed && spent.claude_units == 0 {
+            return None;
+        }
+        let used = if cap > 0 { spent.claude / f64::from(cap) } else { 0.0 };
+        let tone = if reached || used >= 1.0 {
+            Some(Tone::Danger)
+        } else if used >= budget::WARN_SHARE {
+            Some(Tone::Drift)
+        } else {
+            None
+        };
+        let label = if cap > 0 {
+            format!("{} / {} %", zyvro_core::quota::format_percent(spent.claude), cap)
+        } else {
+            format!("{} · sans plafond", zyvro_core::quota::format_percent(spent.claude))
+        };
+        let chip = ui::state_pill(label, tone, PillLead::Icon(IconName::Gauge));
+        let tip = format!(
+            "Consommé : {}. {}",
+            spent.label(&rates),
+            if cap > 0 { format!("Plafond : {} ; au plafond, plus aucune session ne part pour elle.", budget::cap_label(cap)) } else { "Aucun plafond.".to_owned() }
+        );
+        let open = !closed && self.composer.as_ref().is_some_and(|c| c.cap_menu);
+        let menu = open.then(|| {
+            let items: Vec<AnyElement> = std::iter::once(0)
+                .chain(CAP_CHOICES)
+                .filter(|c| *c != cap)
+                .map(|c| {
+                    let label = if c == 0 { "Sans plafond".to_owned() } else { format!("Plafond : {c} % de la semaine") };
+                    ui::menu_item(ElementId::Name(format!("cap-{c}").into()), IconName::Gauge, label, false)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_cap_menu(cx);
+                            this.set_intent_cap(id, c, cx);
+                        }))
+                        .into_any_element()
+                })
+                .collect();
+            div().absolute().top(u(sp::S9)).left_0().child(deferred(
+                anchored().anchor(Anchor::TopLeft).snap_to_window_with_margin(px(sp::S4)).child(
+                    ui::menu(items).id("cap-menu").occlude().on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_cap_menu(cx))),
+                ),
+            ))
+        });
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .child(
+                    div()
+                        .id("thread-budget")
+                        .rounded_full()
+                        .tooltip(ui::tooltip(tip))
+                        .when(!closed, |d| d.cursor_pointer().hover(|s| s.opacity(0.85)).on_click(cx.listener(|this, _, _, cx| this.toggle_cap_menu(cx))))
+                        .child(chip),
+                )
+                .children(menu)
+                .into_any_element(),
+        )
+    }
+
     /// La puce de l'étape que sert l'intention, et son menu : ouvrir la feuille
     /// de route, rattacher à une autre étape, détacher. Sans étape, un lien
     /// discret pour en choisir une (s'il y en a).
@@ -1179,6 +1280,9 @@ impl Workspace {
             meta.push(ui::state_pill("Archivée", None, PillLead::None).into_any_element());
         }
         if let Some(chip) = self.milestone_chip(intent, archived, cx) {
+            meta.push(chip);
+        }
+        if let Some(chip) = self.budget_chip(intent, archived, cx) {
             meta.push(chip);
         }
         let mut facts: Vec<String> = Vec::new();
@@ -1825,6 +1929,16 @@ impl Workspace {
         if proposed && let Some(b) = plan_budget(tasks) {
             sub.push_str(&format!(" · budget {b}"));
         }
+        // Ce qu'il prendra probablement de ta semaine, et s'il passe le plafond.
+        let estimate = proposed.then(|| {
+            let rates = self.agents.rates();
+            let drafts: Vec<&Task> = tasks.iter().map(|r| &r.task).collect();
+            self.engine.read(|s| zyvro_core::budget::estimate(s, &drafts, &rates))
+        });
+        if let Some(e) = estimate {
+            sub.push_str(&format!(" · ≈ {} de ta semaine Claude", zyvro_core::quota::format_percent(e.claude)));
+        }
+        let over = decision.and_then(|d| d.facts.iter().find(|f| f.label == "Attention").map(|f| ui::capitalize(&f.text)));
         let tones: Vec<Option<Tone>> = tasks.iter().map(|r| task_state(r, sessions.get(&r.task.id.to_string())).1).collect();
         let segs = div().flex().flex_none().gap(u(3.)).children(tones.into_iter().map(|t| {
             div().w(u(SEG_W)).h(u(SEG_H)).rounded(u(sp::S1)).bg(t.map_or(theme::bg_active(), Tone::solid))
@@ -1851,6 +1965,23 @@ impl Workspace {
                     .child(segs),
             )
             .children(tasks.iter().enumerate().map(|(i, row)| task_row(row, i > 0, sessions.get(&row.task.id.to_string()), open == Some(row.task.id), compact, now, cx)))
+            .when_some(over, |c, text| {
+                c.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(sp::S4))
+                        .px(u(sp::S7))
+                        .py(u(sp::S4))
+                        .border_t_1()
+                        .border_color(theme::hairline())
+                        .bg(Tone::Drift.subtle())
+                        .text_size(u(text::XS))
+                        .text_color(Tone::Drift.text())
+                        .child(ui::icon(IconName::Gauge, 14., Tone::Drift.solid()))
+                        .child(div().flex_1().min_w_0().child(text)),
+                )
+            })
             .when_some(decision, |c, d| {
                 c.child(
                     div()

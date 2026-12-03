@@ -322,6 +322,7 @@ pub(crate) fn next_steps(s: &ProjectState, intent: IntentId, agents: &[AgentInfo
             DecisionKind::Quota => phrase(&[("Ton tour : une limite d’abonnement est atteinte", false)]),
             DecisionKind::Review => phrase(&[("Ton tour : relire ", false), (&task, true)]),
             DecisionKind::Merge => phrase(&[("Ton tour : la fusion de ", false), (&task, true)]),
+            DecisionKind::Budget if !has_task => phrase(&[("Ton tour : l’intention a atteint son plafond", false)]),
             DecisionKind::Budget => phrase(&[("Ton tour : le budget de ", false), (&task, true)]),
             DecisionKind::Fail => phrase(&[("Ton tour : l’échec de ", false), (&task, true)]),
             DecisionKind::Question => phrase(&[("Ton tour : la question de ", false), (&task, true)]),
@@ -1248,6 +1249,7 @@ mod tests {
             name: None,
             named_by: None,
             milestone: None,
+            budget: None,
         };
         s.intents.insert(intent.id, intent);
         s.tasks.insert(TaskId(3), task(3, Stage::Merged));

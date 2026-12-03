@@ -42,6 +42,17 @@ impl ModelTier {
         }
     }
 
+    /// Ce que pèse un de ses jetons sur la limite de l'abonnement, Sonnet valant 1
+    /// (les rapports que `guide` donne au manager).
+    pub fn weight(self) -> f64 {
+        match self {
+            ModelTier::Haiku => 0.05,
+            ModelTier::Sonnet => 1.0,
+            ModelTier::Opus => 2.0,
+            ModelTier::Fable => 4.0,
+        }
+    }
+
     /// Le modèle d'un alias (« opus », « claude-opus-5-5 »…), s'il en est un connu.
     pub fn from_name(name: &str) -> Option<Self> {
         let name = name.to_ascii_lowercase();

@@ -59,6 +59,9 @@ pub struct Intent {
     /// L'étape de la feuille de route qu'elle fait avancer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub milestone: Option<MilestoneId>,
+    /// Son plafond de consommation ; les intentions d'avant les budgets n'en ont pas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<crate::budget::IntentBudget>,
 }
 
 /// Longueur d'un titre d'intention, au plus.
@@ -67,6 +70,25 @@ pub const NAME_MAX_CHARS: usize = 60;
 const TITLE_MIN_WORDS: usize = 3;
 
 impl Intent {
+    #[cfg(test)]
+    pub fn new_for_tests(id: IntentId) -> Self {
+        Intent {
+            id,
+            text: "test".into(),
+            author: Actor::Human,
+            status: IntentStatus::Planned,
+            created_at: 0,
+            tasks: Vec::new(),
+            messages: Vec::new(),
+            manager_read: 0,
+            finished_at: None,
+            name: None,
+            named_by: None,
+            milestone: None,
+            budget: None,
+        }
+    }
+
     /// L'humain a écrit dans le fil depuis la dernière lecture du manager ; ou
     /// Atlas Editor vient de l'ouvrir pour une étape de la feuille de route.
     pub fn awaits_manager(&self) -> bool {
@@ -557,6 +579,35 @@ fn paths_overlap(a: &str, b: &str) -> bool {
 }
 
 impl Task {
+    #[cfg(test)]
+    pub fn new_for_tests(id: TaskId, intent: IntentId) -> Self {
+        Task {
+            id,
+            intent,
+            title: "test".into(),
+            brief: String::new(),
+            role: Role::Implementer,
+            lane: Lane::Subscription,
+            budget: 100_000,
+            spent: 0,
+            depends_on: Vec::new(),
+            stage: Stage::Ready,
+            flag: None,
+            gates: Gates::default(),
+            agent: None,
+            activity: None,
+            summary: None,
+            report: None,
+            touches: Vec::new(),
+            closed: None,
+            model: None,
+            effort: None,
+            choice_why: None,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
     /// Le premier chemin que les deux tâches modifient toutes les deux. Une
     /// tâche qui ne déclare rien n'en recouvre aucune.
     pub fn overlap_with(&self, other: &Task) -> Option<&str> {
@@ -661,6 +712,7 @@ mod tests {
             name: None,
             named_by: None,
             milestone: None,
+            budget: None,
         };
         assert!(intent.may_rename(&Actor::Manager));
         intent.name = Some("Corriger le menu Hollowfield".into());

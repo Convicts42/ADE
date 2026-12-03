@@ -7,6 +7,7 @@
 //! faire » — l'interface appelle les mêmes outils que les agents.
 
 pub mod actor;
+pub mod budget;
 pub mod checks;
 pub mod command;
 pub mod cost;
@@ -20,6 +21,7 @@ pub mod knowledge;
 pub mod model;
 pub mod models;
 pub mod policy;
+pub mod quota;
 pub mod remote;
 pub mod review;
 pub mod roadmap;

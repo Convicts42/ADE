@@ -153,6 +153,33 @@ fn main() {
     // 5. Une intention qui vient d'arriver : le manager ne l'a pas encore lue.
     call(&e, &h, INTENT_SUBMIT, json!({ "text": "Documente l'architecture du moteur de rendu dans docs/architecture.md" }));
 
+    // Ce que les agents ont consommé, et la semaine Claude qui monte : Atlas Editor
+    // en tire ce que vaut 1 % (1 M de jetons de Sonnet ici). I-1 a passé son
+    // plafond, I-2 en approche.
+    let now = zyvro_engine::engine::now_ms();
+    let week = |percent: u8, at: u64| EventKind::UsageObserved { limit: zyvro_core::cost::UsageLimit {
+        provider: zyvro_core::cost::Provider::Claude, window: "seven_day".into(), percent,
+        resets_at: Some(now + 3 * 86_400_000), status: "allowed".into(), observed_at: at,
+    } };
+    let run = |intent: &str, role: zyvro_core::cost::RunRole, provider: zyvro_core::cost::Provider, input: u64, at: u64| EventKind::RunRecorded { run: zyvro_core::cost::Run {
+        provider, role, agent: "démo".into(), task: None, intent: Some(intent.into()),
+        model: Some(if provider == zyvro_core::cost::Provider::Claude { "claude-sonnet-5-5".into() } else { "gpt-6".into() }),
+        effort: None, started_at: at - 60_000, ended_at: at,
+        tokens: zyvro_core::cost::Tokens { input, ..Default::default() }, cost_cents: None, turns: Some(12),
+        outcome: zyvro_core::cost::RunOutcome::Done,
+    } };
+    use zyvro_core::cost::{Provider::{Claude, Codex}, RunRole::{Manager, Session}};
+    e.record(vec![
+        week(20, now - 7_200_000),
+        run("I-1", Session, Claude, 10_500_000, now - 6_000_000),
+        run("I-1", Manager, Codex, 180_000, now - 5_900_000),
+        run("I-2", Session, Claude, 8_500_000, now - 5_000_000),
+        run("I-2", Manager, Codex, 90_000, now - 4_900_000),
+        run("I-4", Session, Claude, 1_000_000, now - 4_000_000),
+        week(40, now - 3_600_000),
+        EventKind::IntentBudgetReached { intent: "I-1".parse().unwrap(), percent: 10.5 },
+    ]).expect("consommation");
+
     // Le manager a lu ses fils (sauf la dernière intention, qui vient d'arriver).
     let read: Vec<_> = e.read(|s| {
         s.intents.values().filter(|i| i.id.to_string() != "I-5").map(|i| EventKind::IntentRead { intent: i.id, upto: i.messages.len() }).collect()

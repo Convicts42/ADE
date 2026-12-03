@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::actor::Actor;
+use crate::budget::IntentBudget;
 use crate::checks::Checks;
 use crate::decision::{ALWAYS, Choice, Decision, DecisionAction, DecisionKind, Fact, Resolution};
 use crate::event::{EventKind, TaskPatch};
@@ -34,6 +35,7 @@ pub const INTENTS_LIST: &str = "zyvro_intents_list";
 pub const INTENT_UPDATE: &str = "zyvro_intent_update";
 pub const INTENT_MESSAGE: &str = "zyvro_intent_message";
 pub const POLICY_SET: &str = "zyvro_policy_set";
+pub const INTENT_BUDGET: &str = "zyvro_intent_budget";
 pub const PLAN_COMMIT: &str = "zyvro_plan_commit";
 pub const PLAN_LAUNCH: &str = "zyvro_plan_launch";
 pub const TASK_UPDATE: &str = "zyvro_task_update";
@@ -159,6 +161,18 @@ pub struct PolicySet {
     /// L'effort le plus poussé qu'un agent peut prendre.
     #[serde(default)]
     pub max_effort: Option<crate::models::Effort>,
+    /// Plafond donné à chaque nouvelle intention, en % de la semaine Claude (0 : sans plafond).
+    #[serde(default)]
+    pub intent_cap: Option<u8>,
+}
+
+/// Le plafond d'une intention.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct IntentBudgetInput {
+    /// L'intention (« I-3 »).
+    pub intent: String,
+    /// Plafond en % de la semaine Claude, de 1 à 100 ; 0 : sans plafond.
+    pub cap: u8,
 }
 
 /// Une tâche proposée dans un plan.
@@ -646,6 +660,13 @@ pub fn catalog() -> Vec<ToolSpec> {
             schema: schema::<IntentUpdate>,
         },
         ToolSpec {
+            name: INTENT_BUDGET,
+            title: "Plafonner une intention",
+            description: "Fixe le plafond de consommation d’une intention, en % de la semaine Claude (0 : sans plafond). Au plafond, Atlas Editor ne lance plus de session pour elle et demande à l’humain de le relever, de livrer ce qui est fait ou d’abandonner. Réservé à l’humain.",
+            read_only: false,
+            schema: schema::<IntentBudgetInput>,
+        },
+        ToolSpec {
             name: INTENT_MESSAGE,
             title: "Écrire dans le fil d’une intention",
             description: "Ajoute un message au fil d’une intention. Un message de l’humain est remis au manager, qui répond dans le fil et peut ajuster le plan. title, facultatif, donne à l’intention un titre court s’il n’en a pas encore (ou si c’est le manager qui l’avait nommée).",
@@ -875,6 +896,7 @@ pub fn execute(state: &ProjectState, actor: &Actor, tool: &str, input: Value, no
         INTENT_UPDATE => intent_update(state, actor, args(input)?),
         INTENT_MESSAGE => intent_message(state, actor, args(input)?, now),
         POLICY_SET => policy_set(state, actor, args(input)?),
+        INTENT_BUDGET => intent_budget(state, actor, args(input)?),
         PLAN_COMMIT => plan_commit(state, actor, args(input)?, now),
         PLAN_LAUNCH => plan_launch(state, actor, args(input)?),
         TASK_UPDATE => task_update(state, actor, args(input)?),
@@ -940,6 +962,7 @@ fn intent_submit(state: &ProjectState, actor: &Actor, input: IntentSubmit, now: 
         name: None,
         named_by: None,
         milestone,
+        budget: (state.policy.intent_cap > 0).then_some(IntentBudget { cap: state.policy.intent_cap, reached_at: None }),
     };
     Ok(Outcome {
         events: vec![EventKind::IntentSubmitted { intent }],
@@ -1037,6 +1060,19 @@ fn intent_message(state: &ProjectState, actor: &Actor, input: IntentMessageInput
     Ok(Outcome { events, output: json!({ "intent": id, "messages": intent.messages.len() + 1, "title": title }) })
 }
 
+fn intent_budget(state: &ProjectState, actor: &Actor, input: IntentBudgetInput) -> Result<Outcome, ToolError> {
+    if !matches!(actor, Actor::Human | Actor::System) {
+        return Err(ToolError::Forbidden("le plafond d’une intention revient à l’humain".into()));
+    }
+    let id: IntentId = parse_id(&input.intent)?;
+    let intent = state.intents.get(&id).ok_or_else(|| ToolError::NotFound(id.to_string()))?;
+    require(!intent.status.is_closed(), format!("{id} est close"))?;
+    let cap = input.cap.min(crate::budget::MAX_CAP);
+    let current = intent.budget.unwrap_or_default();
+    require(current.cap != cap || current.reached_at.is_some(), format!("{id} a déjà ce plafond"))?;
+    Ok(Outcome { events: vec![EventKind::IntentBudgetSet { intent: id, cap }], output: json!({ "intent": id, "cap": cap }) })
+}
+
 fn policy_set(state: &ProjectState, actor: &Actor, input: PolicySet) -> Result<Outcome, ToolError> {
     if !matches!(actor, Actor::Human | Actor::System) {
         return Err(ToolError::Forbidden("les réglages du projet reviennent à l’humain".into()));
@@ -1077,6 +1113,9 @@ fn policy_set(state: &ProjectState, actor: &Actor, input: PolicySet) -> Result<O
     }
     if let Some(effort) = input.max_effort {
         policy.max_effort = effort;
+    }
+    if let Some(cap) = input.intent_cap {
+        policy.intent_cap = cap;
     }
     let policy = policy.normalized();
     require(policy != state.policy, "ces réglages sont déjà en place")?;
@@ -2026,6 +2065,27 @@ fn costs(state: &ProjectState, input: Costs, now: u64) -> Outcome {
         "last_30_days": totals(ledger.since(now, 30)),
         "limits": limits,
     });
+    // Les intentions en cours et leur plafond, en part des limites.
+    let rates = crate::budget::Rates::of(ledger);
+    let intents: Vec<Value> = state
+        .intents
+        .values()
+        .filter(|i| !i.status.is_closed())
+        .map(|i| {
+            let spent = crate::budget::Share::of(&crate::budget::spent(state, i.id), &rates);
+            json!({
+                "intent": i.id,
+                "title": i.title(),
+                "spent": spent.label(&rates),
+                "claude_week_percent": (spent.claude * 10.0).round() / 10.0,
+                "cap_percent": i.budget.map(|b| b.cap),
+                "cap_reached": i.budget.is_some_and(|b| b.reached()),
+            })
+        })
+        .collect();
+    if !intents.is_empty() {
+        output["intents"] = Value::Array(intents);
+    }
     if input.by_task {
         let mut tasks: Vec<_> = ledger.tasks.iter().collect();
         tasks.sort_by_key(|(_, t)| std::cmp::Reverse(t.tokens.billable()));
@@ -2081,6 +2141,27 @@ mod tests {
         .unwrap();
         run(&mut s, Actor::Human, PLAN_LAUNCH, json!({ "intent": "I-1" })).unwrap();
         s
+    }
+
+    #[test]
+    fn a_new_intention_takes_the_default_cap_and_only_the_human_moves_it() {
+        let mut s = planned_state();
+        assert_eq!(s.intents[&IntentId(1)].budget, Some(IntentBudget { cap: crate::budget::DEFAULT_CAP, reached_at: None }));
+        let manager = run(&mut s, Actor::Manager, INTENT_BUDGET, json!({ "intent": "I-1", "cap": 50 }));
+        assert!(matches!(manager, Err(ToolError::Forbidden(_))));
+        assert!(run(&mut s, Actor::Human, INTENT_BUDGET, json!({ "intent": "I-1", "cap": 10 })).is_err(), "déjà ce plafond");
+        s.apply(&Event { seq: s.seq + 1, at: 77, actor: Actor::System, tool: None, kind: EventKind::IntentBudgetReached { intent: IntentId(1), percent: 10.2 } });
+        assert!(crate::budget::reached(&s, IntentId(1)));
+        // Le même plafond, redonné, lève l'arrêt ; un plus haut aussi.
+        run(&mut s, Actor::Human, INTENT_BUDGET, json!({ "intent": "I-1", "cap": 15 })).unwrap();
+        assert!(!crate::budget::reached(&s, IntentId(1)));
+        assert_eq!(crate::budget::cap(&s, IntentId(1)), 15);
+        run(&mut s, Actor::Human, POLICY_SET, json!({ "intent_cap": 0 })).unwrap();
+        run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "Sans plafond" })).unwrap();
+        assert_eq!(s.intents[&IntentId(2)].budget, None);
+        let costs = run(&mut s, Actor::Manager, COSTS, json!({})).unwrap();
+        assert_eq!(costs["intents"][0]["cap_percent"], 15);
+        assert_eq!(costs["intents"][1]["cap_percent"], Value::Null);
     }
 
     #[test]
@@ -2196,6 +2277,7 @@ mod tests {
             name: None,
             named_by: None,
             milestone: None,
+            budget: None,
         };
         s.apply(&legacy(1, EventKind::IntentSubmitted { intent }));
         assert!(s.intents[&IntentId(1)].awaits_manager(), "une intention ouverte attend toujours le manager");

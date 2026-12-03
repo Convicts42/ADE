@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ids::{IntentId, TaskId};
+use crate::quota::{Calibration, Rate};
 use crate::text::local_day;
 
 /// Lancements gardés en détail en mémoire.
@@ -159,6 +160,11 @@ impl Run {
     pub fn intent_id(&self) -> Option<IntentId> {
         self.intent.as_deref().and_then(|i| i.parse().ok())
     }
+
+    /// Ce qu'il pèse sur la limite de son abonnement (jetons pondérés par le modèle).
+    pub fn units(&self) -> u64 {
+        crate::quota::run_units(self.provider, self.model.as_deref(), &self.tokens)
+    }
 }
 
 /// L'état d'une fenêtre de limite d'abonnement, tel que la CLI l'a rapporté.
@@ -275,6 +281,9 @@ pub struct Totals {
     pub cost_cents: u64,
     pub claude_tokens: u64,
     pub codex_tokens: u64,
+    /// Jetons pondérés par le modèle (voir `quota`) : ce qui pèse sur les limites.
+    pub claude_units: u64,
+    pub codex_units: u64,
 }
 
 impl Totals {
@@ -282,9 +291,18 @@ impl Totals {
         self.runs += 1;
         self.tokens.add(&run.tokens);
         self.cost_cents += run.cost_cents.unwrap_or(0);
+        let units = run.units();
         match run.provider {
-            Provider::Claude => self.claude_tokens += run.tokens.billable(),
-            Provider::Codex => self.codex_tokens += run.tokens.billable(),
+            Provider::Claude => (self.claude_tokens += run.tokens.billable(), self.claude_units += units),
+            Provider::Codex => (self.codex_tokens += run.tokens.billable(), self.codex_units += units),
+        };
+    }
+
+    /// Les unités d'un fournisseur.
+    pub fn units(&self, provider: Provider) -> u64 {
+        match provider {
+            Provider::Claude => self.claude_units,
+            Provider::Codex => self.codex_units,
         }
     }
 
@@ -294,6 +312,8 @@ impl Totals {
         self.cost_cents += other.cost_cents;
         self.claude_tokens += other.claude_tokens;
         self.codex_tokens += other.codex_tokens;
+        self.claude_units += other.claude_units;
+        self.codex_units += other.codex_units;
     }
 }
 
@@ -312,6 +332,8 @@ pub struct Ledger {
     pub recent: VecDeque<Run>,
     pub limits: BTreeMap<(Provider, String), UsageLimit>,
     pub total: Totals,
+    /// Le lien entre unités consommées et points de limite, mesuré au fil des observations.
+    pub calibration: Calibration,
 }
 
 impl Ledger {
@@ -344,6 +366,7 @@ impl Ledger {
         let key = (limit.provider, limit.window.clone());
         let newer = self.limits.get(&key).is_none_or(|l| l.observed_at <= limit.observed_at);
         if newer {
+            self.calibration.observe(limit.provider, &limit.window, limit.percent, limit.resets_at, self.total.units(limit.provider));
             self.limits.insert(key, limit.clone());
         }
     }
@@ -370,6 +393,11 @@ impl Ledger {
 
     pub fn limit(&self, provider: Provider, window: &str) -> Option<&UsageLimit> {
         self.limits.get(&(provider, window.to_owned()))
+    }
+
+    /// Ce que vaut un point de la limite de référence d'un fournisseur, mesuré ici.
+    pub fn rate(&self, provider: Provider) -> Rate {
+        self.calibration.rate(provider)
     }
 }
 
@@ -467,6 +495,33 @@ mod tests {
         assert_eq!(ledger.tightest(Provider::Claude, 0).unwrap().window_label(), "semaine");
         assert!(ledger.tightest(Provider::Claude, 5).is_none(), "réinitialisée");
         assert!(ledger.tightest(Provider::Codex, 0).is_none());
+    }
+
+    #[test]
+    fn the_ledger_measures_what_a_point_of_the_week_is_worth() {
+        let mut ledger = Ledger::default();
+        let week = |percent, at| UsageLimit {
+            provider: Provider::Claude,
+            window: "seven_day".into(),
+            percent,
+            resets_at: Some(DAY_MS),
+            status: "allowed".into(),
+            observed_at: at,
+        };
+        ledger.observe(&week(9, 1));
+        let mut opus = run(Provider::Claude, Some("T-1"), 2, 500_000, 0, None);
+        opus.model = Some("claude-opus-5-5".into());
+        opus.intent = Some("I-1".into());
+        for _ in 0..3 {
+            ledger.record(&opus);
+        }
+        ledger.observe(&week(12, 3));
+        let rate = ledger.rate(Provider::Claude);
+        assert!(rate.measured);
+        assert_eq!(rate.units_per_percent, 1_000_000, "3 × 500 k jetons d'Opus pour 3 points");
+        assert_eq!(ledger.intents[&IntentId(1)].claude_units, 3_000_000);
+        assert_eq!(ledger.intents[&IntentId(1)].claude_tokens, 1_500_000);
+        assert!(!ledger.rate(Provider::Codex).measured);
     }
 
     #[test]

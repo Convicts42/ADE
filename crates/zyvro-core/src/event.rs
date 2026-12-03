@@ -50,6 +50,12 @@ pub enum EventKind {
     IntentRead { intent: IntentId, upto: usize },
     /// L'intention reçoit un nom court ; l'acteur de l'événement l'a nommée.
     IntentRenamed { intent: IntentId, name: String },
+    /// Le plafond d'une intention, en % de la semaine Claude (0 : sans plafond) ;
+    /// un plafond atteint est levé.
+    IntentBudgetSet { intent: IntentId, cap: u8 },
+    /// L'intention a atteint son plafond (constaté par Atlas Editor) : plus rien ne
+    /// part pour elle tant que l'humain ne le relève pas.
+    IntentBudgetReached { intent: IntentId, percent: f64 },
     /// Les réglages du projet, réécrits en entier.
     PolicyChanged { policy: Policy },
     /// Ce qu'Atlas Editor a fait seul et que l'humain doit pouvoir retrouver.
@@ -209,15 +215,20 @@ impl EventKind {
             EventKind::IntentRead { intent, upto } => format!("Le manager lit {intent} ({upto} messages)"),
             EventKind::IntentRenamed { intent, name } => format!("{intent} s’appelle « {name} »"),
             EventKind::PolicyChanged { policy } => format!(
-                "Réglages : manager {}, relecture {}, sessions jusqu’à {} effort {}, fusion {}, pause à {} %, {} commandes autorisées",
+                "Réglages : manager {}, relecture {}, sessions jusqu’à {} effort {}, fusion {}, pause à {} %, plafond des intentions {}, {} commandes autorisées",
                 policy.manager.label(),
                 policy.reviewer.label(),
                 policy.max_model.label(),
                 policy.max_effort.label(),
                 if policy.auto_merge { "automatique" } else { "approuvée par l’humain" },
                 policy.pause_at,
+                crate::budget::cap_label(policy.intent_cap),
                 policy.allowed_commands.len()
             ),
+            EventKind::IntentBudgetSet { intent, cap } => format!("{intent} : plafond {}", crate::budget::cap_label(*cap)),
+            EventKind::IntentBudgetReached { intent, percent } => {
+                format!("{intent} a atteint son plafond : {} de la semaine Claude", crate::quota::format_percent(*percent))
+            }
             EventKind::Notice { text } => text.clone(),
             EventKind::TaskUpdated { task, patch } => {
                 let mut parts = Vec::new();

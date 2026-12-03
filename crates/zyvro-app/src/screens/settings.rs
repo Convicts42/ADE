@@ -197,6 +197,20 @@ impl Workspace {
             ui::segment(SharedString::from(format!("policy-pause-{p}")), if p == 100 { "À la limite".to_owned() } else { format!("{p} %") }, policy.pause_at == p)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "pause_at": p }), cx)))
         }));
+        let caps = std::iter::once(0).chain(zyvro_core::budget::CAP_CHOICES);
+        let intent_cap = ui::segmented(caps.map(|c| {
+            ui::segment(SharedString::from(format!("policy-cap-{c}")), if c == 0 { "Aucun".to_owned() } else { format!("{c} %") }, policy.intent_cap == c)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "intent_cap": c }), cx)))
+        }));
+        let rate = self.agents.rates().claude;
+        let cap_hint = format!(
+            "En part de ta semaine Claude, pour chaque nouvelle intention (manager, sessions, relectures). Au plafond, plus aucune session ne part pour elle : tu le relèves, tu livres ce qui est fait ou tu abandonnes. Tu le changes pour une intention dans son fil. {}",
+            if rate.measured {
+                format!("Mesuré sur ton abonnement : 1 % de la semaine vaut environ {} jetons de Sonnet.", zyvro_core::cost::format_tokens(rate.units_per_percent))
+            } else {
+                "Atlas Editor mesure ce que vaut 1 % de ta semaine dès qu’il voit ta limite monter ; d’ici là, il l’estime.".to_owned()
+            }
+        );
         // Codex | Claude, pour un rôle (« manager », « reviewer »).
         let provider_choice = |role: &'static str, current: Provider| {
             ui::segmented([Provider::Codex, Provider::Claude].map(|p| {
@@ -311,6 +325,7 @@ impl Workspace {
                             setting("Lancements", Some("Suspendus : ceux qui travaillent finissent, aucun autre ne part.".into()), launches),
                             setting("Sessions en même temps", Some(sessions_hint.into()), sessions),
                             setting("Mettre les agents en pause", Some("Quand un abonnement atteint ce seuil, jusqu’à sa réinitialisation.".into()), pause),
+                            setting("Plafond d’une intention", Some(cap_hint.into()), intent_cap),
                         ]),
                     ))
                     .into_any_element()
