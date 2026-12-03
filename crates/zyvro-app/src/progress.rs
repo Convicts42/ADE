@@ -122,6 +122,7 @@ fn demo_agents(s: &ProjectState, now: u64) -> Vec<AgentInfo> {
             started_at: t0.saturating_sub(192_000),
             tokens: 61_000,
             steps,
+            last_output: t0,
         });
     }
     if let Some(t) = s.tasks.values().find(|t| t.stage == Stage::Review) {
@@ -138,6 +139,7 @@ fn demo_agents(s: &ProjectState, now: u64) -> Vec<AgentInfo> {
                 zyvro_engine::Step { at: t0.saturating_sub(60_000), text: "Lance git diff zyvro/T-5".into() },
                 zyvro_engine::Step { at: t0.saturating_sub(20_000), text: "Lit src/profiler/cache.rs".into() },
             ],
+            last_output: t0,
         });
     }
     out
@@ -325,6 +327,8 @@ pub(crate) fn next_steps(s: &ProjectState, intent: IntentId, agents: &[AgentInfo
             DecisionKind::Budget if !has_task => phrase(&[("Ton tour : l’intention a atteint son plafond", false)]),
             DecisionKind::Budget => phrase(&[("Ton tour : le budget de ", false), (&task, true)]),
             DecisionKind::Fail => phrase(&[("Ton tour : l’échec de ", false), (&task, true)]),
+            DecisionKind::Stuck if !has_task => phrase(&[("Ton tour : le chien de garde a arrêté un agent", false)]),
+            DecisionKind::Stuck => phrase(&[("Ton tour : le chien de garde a arrêté ", false), (&task, true)]),
             DecisionKind::Question => phrase(&[("Ton tour : la question de ", false), (&task, true)]),
             _ if has_task => phrase(&[("Ton tour : la permission demandée par ", false), (&task, true)]),
             _ => phrase(&[("Ton tour : une permission", false)]),

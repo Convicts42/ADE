@@ -47,6 +47,7 @@ use crate::ci;
 use crate::engine::{DATA_DIR, Engine, local_offset_minutes, now_ms};
 use crate::git::{self, MergeOutcome};
 use crate::memory;
+use crate::watchdog::{self, Finding};
 use crate::mcp::{McpAccess, McpServer};
 
 /// Réglages du lancement des agents.
@@ -122,6 +123,8 @@ pub struct AgentInfo {
     pub tokens: u64,
     /// Ce qu'il a fait dernièrement, lu dans son flux (le plus récent en dernier).
     pub steps: Vec<Step>,
+    /// Sa dernière ligne de sortie : un agent muet depuis longtemps est bloqué.
+    pub last_output: u64,
 }
 
 impl AgentInfo {
@@ -215,6 +218,8 @@ struct Inner {
     merging: tokio::sync::Mutex<()>,
     /// Une seule vérification à la fois : un build ou des tests occupent la machine.
     checking: tokio::sync::Mutex<()>,
+    /// Les seuils du chien de garde.
+    watch: watchdog::Limits,
 }
 
 #[derive(Clone)]
@@ -237,6 +242,7 @@ impl Orchestrator {
             book: Mutex::new(book),
             merging: tokio::sync::Mutex::new(()),
             checking: tokio::sync::Mutex::new(()),
+            watch: watchdog::Limits::from_env(),
         });
         let runtime = mcp.runtime();
         let run = inner.clone();
@@ -795,6 +801,106 @@ impl Inner {
         }
     }
 
+    /// Le chien de garde : arrête ce qui ne avance plus (agent muet, session
+    /// sans fin, tâche relancée en boucle) et le dit.
+    fn watch(&self) {
+        let now = now_ms();
+        let agents: Vec<AgentInfo> = {
+            let book = self.book();
+            book.manager.iter().chain(book.sessions.values()).chain(book.reviewers.values()).map(|r| r.info.clone()).collect()
+        };
+        let mut findings = watchdog::agents(&agents, now, &self.watch);
+        findings.extend(self.engine.read(|s| watchdog::relaunched(s, &self.watch)));
+        for finding in findings {
+            self.intervene(finding);
+        }
+    }
+
+    /// Prend le bouton d'arrêt d'un agent en cours : `None` s'il n'y est plus ou
+    /// qu'il a déjà été arrêté (on n'intervient qu'une fois).
+    fn take_stop(&self, kind: AgentKind, target: &str) -> Option<oneshot::Sender<()>> {
+        let mut book = self.book();
+        let running = match kind {
+            AgentKind::Manager => book.manager.as_mut().filter(|m| m.info.target == target),
+            AgentKind::Session => target.parse::<TaskId>().ok().and_then(|t| book.sessions.get_mut(&t)),
+            AgentKind::Reviewer => target.parse::<TaskId>().ok().and_then(|t| book.reviewers.get_mut(&t)),
+        };
+        running.and_then(|r| r.stop.take())
+    }
+
+    /// Retient une tâche arrêtée par le chien de garde et demande à l'humain.
+    fn hold_stuck(&self, task: TaskId, why: &str) {
+        self.book().held_tasks.insert(task);
+        self.system(tools::TASK_UPDATE, json!({ "task": task, "flag": "interrupted", "activity": truncate(&format!("Arrêtée par le chien de garde : {why}"), 240) }));
+        let title = self.engine.read(|s| s.tasks.get(&task).map(|t| t.title.clone())).unwrap_or_default();
+        self.system(
+            tools::ASK_HUMAN,
+            json!({
+                "kind": "stuck",
+                "task": task,
+                "title": format!("{task} arrêtée : {why}"),
+                "body": format!("« {title} » ne repartira pas seule. Relancée, elle prend une conversation neuve ; son emplacement de travail garde ce qui est déjà fait."),
+                "actions": [
+                    { "id": action_id("retry", task), "label": "Relancer", "key": "E", "variant": "primary" },
+                    { "id": action_id("close", task), "label": "Clore : déjà fait", "key": "C", "variant": "secondary" },
+                    { "id": action_id("stop", task), "label": "Laisser", "key": "L", "variant": "ghost" }
+                ]
+            }),
+        );
+    }
+
+    fn intervene(&self, finding: Finding) {
+        let minutes = |ms: u64| format_duration(ms);
+        match finding {
+            Finding::Silent { kind: AgentKind::Session, target, silent_ms } => {
+                let Ok(task) = target.parse::<TaskId>() else { return };
+                let Some(stop) = self.take_stop(AgentKind::Session, &target) else { return };
+                let _ = stop.send(());
+                let why = format!("muette depuis {}", minutes(silent_ms));
+                self.hold_stuck(task, &why);
+                self.notice(format!("Chien de garde : la session de {task} n’écrivait plus rien depuis {} ; arrêtée et retenue, elle attend ta décision.", minutes(silent_ms)));
+            }
+            Finding::TooLong { task, running_ms } => {
+                let Some(stop) = self.take_stop(AgentKind::Session, &task.to_string()) else { return };
+                let _ = stop.send(());
+                let why = format!("au travail depuis {}", minutes(running_ms));
+                self.hold_stuck(task, &why);
+                self.notice(format!("Chien de garde : la session de {task} travaillait depuis {} ; arrêtée et retenue, elle attend ta décision.", minutes(running_ms)));
+            }
+            Finding::Silent { kind: AgentKind::Reviewer, target, silent_ms } => {
+                let Ok(task) = target.parse::<TaskId>() else { return };
+                let Some(stop) = self.take_stop(AgentKind::Reviewer, &target) else { return };
+                self.book().review_skipped.insert(task, format!("le relecteur n’écrivait plus rien depuis {} : le chien de garde l’a arrêté", minutes(silent_ms)));
+                let _ = stop.send(());
+                self.notice(format!("Chien de garde : le relecteur de {task} était muet depuis {} ; arrêté, tu relis sans lui.", minutes(silent_ms)));
+            }
+            Finding::Silent { kind: AgentKind::Manager, target, silent_ms } => {
+                let Ok(intent) = target.parse::<IntentId>() else { return };
+                let Some(stop) = self.take_stop(AgentKind::Manager, &target) else { return };
+                let _ = stop.send(());
+                self.system(
+                    tools::ASK_HUMAN,
+                    json!({
+                        "kind": "stuck",
+                        "intent": intent,
+                        "title": format!("Le manager ne répondait plus sur {intent}"),
+                        "body": format!("Il n’avait rien écrit depuis {} : le chien de garde l’a arrêté. Relancé, il reprend le fil depuis sa dernière réponse.", minutes(silent_ms)),
+                        "actions": [
+                            { "id": action_id("retry", intent), "label": "Relancer le manager", "key": "E", "variant": "primary" },
+                            { "id": action_id("drop", intent), "label": "Abandonner l’intention", "key": "X", "variant": "danger" }
+                        ]
+                    }),
+                );
+                self.notice(format!("Chien de garde : le manager était muet depuis {} sur {intent} ; arrêté, il attend ta décision.", minutes(silent_ms)));
+            }
+            Finding::Relaunched { task, runs } => {
+                let why = format!("relancée {runs} fois sans aboutir");
+                self.hold_stuck(task, &why);
+                self.notice(format!("Chien de garde : {task} a eu {runs} sessions depuis ta dernière réponse sans aboutir ; retenue, elle attend ta décision."));
+            }
+        }
+    }
+
     /// Peut-on lancer une session Claude Code de plus ? Non quand une limite
     /// de l'abonnement atteint le seuil des réglages, ou est épuisée.
     fn claude_allows_sessions(&self) -> bool {
@@ -1186,6 +1292,7 @@ impl Inner {
     fn tick(self: &Arc<Self>) {
         self.apply_system_answers();
         self.enforce_budgets();
+        self.watch();
         if self.git() {
             self.maybe_adopt_checks();
         }
@@ -1457,7 +1564,28 @@ impl Inner {
         for ask in asks {
             // Tu as déjà lancé un plan de cette intention : la suite part seule
             // (la décision reste dans le fil, répondue par le réglage).
-            let chained = ask["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok()).filter(|i| self.engine.read(|s| chains(s, *i) && !budget::reached(s, *i)));
+            let intent = ask["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok());
+            let chained = intent.filter(|i| self.engine.read(|s| chains(s, *i) && !budget::reached(s, *i)));
+            // Le chien de garde : trop de plans sans toi, ou un plan qui refait du
+            // travail fusionné, attendent que tu les lances.
+            let guard = chained.and_then(|i| {
+                self.engine.read(|s| {
+                    let plans = watchdog::plans_since_human(s, i);
+                    let drafts = s.proposed_tasks(i);
+                    let redone = watchdog::redone(s, &drafts);
+                    if plans > self.watch.plans {
+                        Some(format!("{i} en est à {plans} plans depuis ton dernier message ou ta dernière réponse"))
+                    } else if let Some((draft, merged)) = redone.first() {
+                        Some(format!("le nouveau plan de {i} refait {merged}, déjà fusionnée ({draft})"))
+                    } else {
+                        None
+                    }
+                })
+            });
+            if let Some(why) = &guard {
+                self.notice(format!("Chien de garde : {why}. Son plan ne part pas seul : il attend que tu le lances."));
+            }
+            let chained = chained.filter(|_| guard.is_none());
             let asked = self.system(tools::ASK_HUMAN, ask);
             if let Some(intent) = chained {
                 self.answer_now(
@@ -1802,6 +1930,7 @@ impl Inner {
                     started_at: now_ms(),
                     tokens: 0,
                     steps: Vec::new(),
+                    last_output: now_ms(),
                 },
                 stop: Some(stop_tx),
             },
@@ -2208,6 +2337,7 @@ impl Inner {
                 started_at: now_ms(),
                 tokens: 0,
                 steps: Vec::new(),
+                last_output: now_ms(),
             },
             stop: Some(stop_tx),
         });
@@ -2276,6 +2406,7 @@ impl Inner {
                         started_at: now_ms(),
                         tokens: 0,
                         steps: Vec::new(),
+                        last_output: now_ms(),
                     },
                     stop: Some(stop_tx),
                 },
@@ -2293,6 +2424,20 @@ impl Inner {
             );
             let this = self.clone();
             tokio::spawn(async move { this.run_session(task, stop_rx).await });
+        }
+    }
+
+    /// L'agent vient d'écrire une ligne : il est vivant.
+    fn touch(&self, kind: AgentKind, task: Option<TaskId>) {
+        let mut book = self.book();
+        let running = match (kind, task) {
+            (AgentKind::Manager, _) => book.manager.as_mut(),
+            (AgentKind::Session, Some(task)) => book.sessions.get_mut(&task),
+            (AgentKind::Reviewer, Some(task)) => book.reviewers.get_mut(&task),
+            _ => None,
+        };
+        if let Some(running) = running {
+            running.info.last_output = now_ms();
         }
     }
 
@@ -2475,7 +2620,7 @@ impl Inner {
                     LineEffect::Step(step) => self.note_steps(kind, task, vec![step.clone()]),
                     LineEffect::Message(text) => self.note_steps(kind, task, steps::said(text).into_iter().collect()),
                     _ => {}
-                })
+                }, || self.touch(kind, task))
                 .await
             }
             Provider::Claude => {
@@ -2520,7 +2665,7 @@ impl Inner {
                         }
                     }
                     _ => {}
-                })
+                }, || self.touch(kind, task))
                 .await;
                 // Le résultat final fait foi ; à défaut, ce que le flux a compté.
                 if outcome.usage.is_none() && meter.total != Tokens::default() {
@@ -2675,7 +2820,7 @@ impl Inner {
                 }
             }
             _ => {}
-        })
+        }, || this.touch(AgentKind::Session, Some(task_id)))
         .await;
 
         // Le résultat final fait foi : le flux sous-compte les jetons de sortie
@@ -3263,6 +3408,10 @@ fn plan_proposals(s: &ProjectState, busy: Option<&str>, rates: &Rates) -> (Vec<V
             .collect();
         facts.push(json!({ "label": "Budget", "text": budget.join(" + ") }));
         facts.extend(estimate_facts(s, intent, &drafts, rates));
+        let redone: Vec<String> = watchdog::redone(s, &drafts).into_iter().map(|(d, m)| format!("{d} refait {m}, déjà fusionnée")).collect();
+        if !redone.is_empty() {
+            facts.push(json!({ "label": "Déjà fait ?", "text": redone.join(" · ") }));
+        }
         let n = drafts.len();
         asks.push(json!({
             "kind": "plan",
@@ -3957,6 +4106,7 @@ async fn run_agent(
     mut stop: oneshot::Receiver<()>,
     parse: impl Fn(&str) -> LineEffect,
     mut on_effect: impl FnMut(&LineEffect),
+    alive: impl Fn(),
 ) -> Outcome {
     let mut outcome = Outcome::default();
     if let Some(dir) = log.parent() {
@@ -3992,6 +4142,7 @@ async fn run_agent(
             tokio::select! {
                 line = lines.next_line() => {
                     let Ok(Some(line)) = line else { break };
+                    alive();
                     if let Some(journal) = journal.as_mut() {
                         let _ = journal.write_all(line.as_bytes()).await;
                         let _ = journal.write_all(b"\n").await;

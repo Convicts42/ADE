@@ -345,6 +345,11 @@ impl Workspace {
                             free,
                         ),
                         setting("Commandes autorisées", Some("Sans sessions autonomes : lancées sans te demander ; « Toujours dans ce projet » en ajoute une.".into()), allowed),
+                        setting(
+                            "Chien de garde",
+                            Some("Toujours actif. Il arrête une session muette depuis 45 min (un build long ne l’inquiète pas) ou au travail depuis 3 h, un manager muet depuis 20 min, un relecteur depuis 30 min, et retient une tâche relancée 6 fois sans ta réponse. Un plan qui refait du travail fusionné, ou le 5e plan d’affilée sans toi, attend que tu le lances. Chaque intervention est notée dans « Maintenant ».".into()),
+                            ui::meta("Actif"),
+                        ),
                     ]),
                 ))
                 .child(section(

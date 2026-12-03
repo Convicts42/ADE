@@ -76,6 +76,7 @@ fn kind_word(kind: DecisionKind) -> &'static str {
         DecisionKind::Quota => "Usage Claude",
         DecisionKind::Plan => "Plan à lancer",
         DecisionKind::Delivery => "Livraison",
+        DecisionKind::Stuck => "Chien de garde",
     }
 }
 
@@ -94,7 +95,7 @@ pub(crate) fn turn_rank(kind: DecisionKind) -> u8 {
     match kind {
         DecisionKind::PermShell | DecisionKind::PermEdit | DecisionKind::PermWeb => 0,
         DecisionKind::Question => 1,
-        DecisionKind::Fail => 2,
+        DecisionKind::Fail | DecisionKind::Stuck => 2,
         DecisionKind::Budget => 3,
         DecisionKind::Merge | DecisionKind::Review => 4,
         DecisionKind::Plan => 5,

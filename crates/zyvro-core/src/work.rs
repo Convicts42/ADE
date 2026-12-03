@@ -70,7 +70,8 @@ pub const NAME_MAX_CHARS: usize = 60;
 const TITLE_MIN_WORDS: usize = 3;
 
 impl Intent {
-    #[cfg(test)]
+    /// Une intention minimale, pour les tests.
+    #[doc(hidden)]
     pub fn new_for_tests(id: IntentId) -> Self {
         Intent {
             id,
@@ -579,7 +580,8 @@ fn paths_overlap(a: &str, b: &str) -> bool {
 }
 
 impl Task {
-    #[cfg(test)]
+    /// Une tâche minimale, pour les tests.
+    #[doc(hidden)]
     pub fn new_for_tests(id: TaskId, intent: IntentId) -> Self {
         Task {
             id,

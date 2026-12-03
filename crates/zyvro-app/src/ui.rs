@@ -721,6 +721,7 @@ pub fn decision_style(kind: DecisionKind) -> (IconName, Tone) {
         DecisionKind::Merge => (IconName::Merge, Tone::Review),
         DecisionKind::Budget => (IconName::Coins, Tone::Drift),
         DecisionKind::Fail => (IconName::Alert, Tone::Danger),
+        DecisionKind::Stuck => (IconName::Stop, Tone::Danger),
         DecisionKind::Quota => (IconName::Gauge, Tone::Attention),
         DecisionKind::Plan => (IconName::Play, Tone::Attention),
         DecisionKind::Delivery => (IconName::Check, Tone::Success),

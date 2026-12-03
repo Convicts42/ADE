@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod memory;
 pub mod orchestrator;
 pub mod steps;
+pub mod watchdog;
 
 pub use engine::{Changes, Engine, git_branch};
 pub use mcp::{McpAccess, McpServer};

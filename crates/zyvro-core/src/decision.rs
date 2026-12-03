@@ -33,6 +33,8 @@ pub enum DecisionKind {
     Plan,
     /// Une intention livrée, à valider.
     Delivery,
+    /// Un agent arrêté par le chien de garde : muet, trop long, relancé en boucle.
+    Stuck,
 }
 
 /// Réponse à une permission shell : la commande est ajoutée aux réglages du
@@ -53,6 +55,7 @@ impl DecisionKind {
             DecisionKind::Quota => "Usage Claude",
             DecisionKind::Plan => "Plan à lancer",
             DecisionKind::Delivery => "Livraison",
+            DecisionKind::Stuck => "Arrêté par le chien de garde",
         }
     }
 
@@ -86,6 +89,10 @@ impl DecisionKind {
             DecisionKind::Budget => vec![
                 a("continue", "Continuer", Some("C"), Variant::Primary),
                 a("stop", "Arrêter", Some("X"), Variant::Danger),
+            ],
+            DecisionKind::Stuck => vec![
+                a("retry", "Relancer", Some("E"), Variant::Primary),
+                a("stop", "Laisser", Some("L"), Variant::Ghost),
             ],
             DecisionKind::Fail => vec![
                 a("retry", "Relancer", Some("E"), Variant::Primary),
