@@ -914,6 +914,8 @@ impl Inner {
         let stale: Vec<DecisionId> = self.engine.read(|s| {
             s.open_decisions()
                 .filter(|d| d.requested_by == Actor::System && d.kind == DecisionKind::Budget)
+                // Seulement le plafond de l'intention : le budget d'une tâche a sa propre question.
+                .filter(|d| d.task.is_none())
                 .filter(|d| d.intent.is_some_and(|i| !budget::reached(s, i)))
                 .map(|d| d.id)
                 .collect()
@@ -1202,6 +1204,25 @@ impl Inner {
             changed
         };
         if changed {
+            self.engine.poke();
+        }
+    }
+
+    /// Une tâche retenue (budget, échec, chien de garde) que le manager ou
+    /// l'humain a remise en route lui-même (drapeau levé, prête, plus de
+    /// décision ouverte) repart : la retenir encore la bloquerait sans fin.
+    /// Si elle a dépassé son budget, il est relevé d'autant, plus la moitié.
+    fn release_resumed(&self) {
+        let held: Vec<TaskId> = self.book().held_tasks.iter().copied().collect();
+        if held.is_empty() {
+            return;
+        }
+        let resumed: Vec<(TaskId, u64)> = self.engine.read(|s| resumed_tasks(s, &held));
+        for (task, raise) in resumed {
+            self.book().held_tasks.remove(&task);
+            if raise > 0 {
+                self.system(tools::TASK_UPDATE, json!({ "task": task, "budget_add": raise, "activity": "Reprise demandée : budget relevé pour qu’elle finisse" }));
+            }
             self.engine.poke();
         }
     }
@@ -1524,6 +1545,7 @@ impl Inner {
         let policy_paused = self.engine.read(|s| s.policy.paused);
         self.book().policy_paused = policy_paused;
         self.apply_system_answers();
+        self.release_resumed();
         self.sweep_dropped();
         self.enforce_budgets();
         self.watch();
@@ -3604,6 +3626,17 @@ fn truncate(s: &str, max: usize) -> String {
 
 /// Une tâche qu'une session peut prendre : prête, libre, sans exception, et
 /// dont l'intention n'a pas été abandonnée.
+/// Parmi les tâches retenues, celles qu'on a remises en route (prêtes, sans
+/// drapeau, sans décision ouverte), avec de combien relever leur budget.
+fn resumed_tasks(s: &ProjectState, held: &[TaskId]) -> Vec<(TaskId, u64)> {
+    held.iter()
+        .filter_map(|id| s.tasks.get(id))
+        .filter(|t| t.stage == Stage::Ready && t.flag.is_none() && t.closed.is_none())
+        .filter(|t| !s.open_decisions().any(|d| d.task == Some(t.id)))
+        .map(|t| (t.id, if t.lane == Lane::Subscription && t.spent >= t.budget { t.spent - t.budget + t.budget / 2 } else { 0 }))
+        .collect()
+}
+
 /// Les intentions abandonnées, et leurs décisions encore ouvertes (à clore).
 fn dropped_leftovers(s: &ProjectState) -> (HashSet<IntentId>, Vec<DecisionId>) {
     let dropped: HashSet<IntentId> = s.intents.values().filter(|i| i.status == IntentStatus::Dropped).map(|i| i.id).collect();
@@ -5296,6 +5329,23 @@ Trois lacunes, feuille de route en 2 incréments." }));
         let (dropped, open) = dropped_leftovers(&s);
         assert!(dropped.contains(&IntentId(1)));
         assert_eq!(open.len(), 1, "l'échec de sa tâche n'attend plus personne");
+    }
+
+    #[test]
+    fn a_task_resumed_by_hand_is_released_with_room_to_finish() {
+        let mut s = ProjectState::default();
+        let mut j = Journal { seq: 0, at: 1_000 };
+        j.call(&mut s, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "x" }));
+        j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [{ "key": "a", "title": "A", "brief": "", "role": "implementer", "budget": 450000 }] }));
+        j.call(&mut s, Actor::Human, tools::PLAN_LAUNCH, json!({ "intent": "I-1" }));
+        // Budget atteint (comme T-54 d'AGE) : retenue, drapeau, question de budget.
+        j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-1", "spent_add": 526000, "flag": "interrupted", "activity": "Budget atteint" }));
+        j.call(&mut s, Actor::System, tools::ASK_HUMAN, json!({ "kind": "budget", "title": "T-1 a atteint son budget", "task": "T-1", "actions": [] }));
+        assert_eq!(resumed_tasks(&s, &[TaskId(1)]), vec![], "la question attend : rien ne repart seul");
+        j.call(&mut s, Actor::System, tools::DECISION_RESOLVE, json!({ "decision": "D-1", "answer": tools::EXPIRED }));
+        // Le manager lève le drapeau à ta demande et la remet en file.
+        j.call(&mut s, Actor::Manager, tools::TASK_UPDATE, json!({ "task": "T-1", "stage": "ready", "clear_flag": true }));
+        assert_eq!(resumed_tasks(&s, &[TaskId(1)]), vec![(TaskId(1), 76000 + 225000)]);
     }
 
     #[test]
