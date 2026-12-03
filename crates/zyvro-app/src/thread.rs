@@ -1050,9 +1050,17 @@ impl Workspace {
             }
         }
         let bilan = intent.messages.iter().rev().find(|m| m.from == Actor::Manager).map(|m| m.text.clone());
-        // Le contrat d'un jalon lancé ouvre le fil au nom de la feuille de route, pas au tien.
-        let from_roadmap = |m: &Message| {
-            m.at == intent.created_at && intent.milestone.is_some() && (m.from == Actor::System || zyvro_core::roadmap::is_launch_text(&m.text))
+        // Le contrat d'un jalon lancé, ou la demande de « Proposer la suite », ouvre
+        // le fil au nom de la feuille de route, pas au tien : ce qu'il en dit.
+        let from_roadmap = |m: &Message| -> Option<&'static str> {
+            use zyvro_core::roadmap::{is_launch_text, is_proposal_request};
+            let launched = intent.milestone.is_some() && (m.from == Actor::System || is_launch_text(&m.text));
+            match () {
+                _ if m.at != intent.created_at || !matches!(m.from, Actor::Human | Actor::System) => None,
+                _ if is_proposal_request(&m.text) => Some("Jalons demandés"),
+                _ if launched => Some("Jalon lancé"),
+                _ => None,
+            }
         };
 
         let mut rows = Rows::default();
@@ -1070,7 +1078,7 @@ impl Workspace {
             }
             self.flush_noise(&mut noise, &mut rows, now, cx);
             match item {
-                Item::Message(m) if matches!(m.from, Actor::Human | Actor::Manager) || from_roadmap(m) => {
+                Item::Message(m) if matches!(m.from, Actor::Human | Actor::Manager) || from_roadmap(m).is_some() => {
                     let found = query.as_deref().map_or(0, |q| markdown::count_matches(&m.text, q));
                     let at = rows.next();
                     let local = (current >= targets.len() && current < targets.len() + found).then(|| current - targets.len());
@@ -1729,11 +1737,11 @@ impl Workspace {
     }
 
     /// Un message : toi (médaillon, bulle, heure) ou le manager (sa marque, son
-    /// texte en pleine largeur), ou le contrat d'un jalon lancé, au nom de la
-    /// feuille de route (`roadmap`). « Copier » apparaît au survol.
+    /// texte en pleine largeur), ou ce que la feuille de route ouvre (`roadmap`,
+    /// avec son détail). « Copier » apparaît au survol.
     #[allow(clippy::too_many_arguments)]
-    fn message_row(&self, intent: IntentId, m: &Message, roadmap: bool, initials: &str, opts: markdown::Options, now: u64, cx: &mut Context<Self>) -> AnyElement {
-        let human = m.from == Actor::Human && !roadmap;
+    fn message_row(&self, intent: IntentId, m: &Message, roadmap: Option<&'static str>, initials: &str, opts: markdown::Options, now: u64, cx: &mut Context<Self>) -> AnyElement {
+        let human = m.from == Actor::Human && roadmap.is_none();
         let key = (intent, m.at);
         let copy_key = SharedString::from(format!("msg-{intent}-{}", m.at));
         let group = copy_key.clone();
@@ -1795,7 +1803,7 @@ impl Workspace {
         let body =
             div().pl(u(AUTHOR + AUTHOR_GAP)).max_w(u(78. * 7.5)).text_size(u(text::BASE))
                                 .line_height(relative(leading::RELAXED)).child(body).children(fold);
-        if roadmap {
+        if let Some(detail) = roadmap {
             // La feuille de route : le drapeau des jalons, son contrat sans cadre.
             div()
                 .flex()
@@ -1803,7 +1811,7 @@ impl Workspace {
                 .gap(u(sp::S3))
                 .px(u(MSG_PAD))
                 .group(group)
-                .child(head(ui::tile(IconName::Flag, AUTHOR, 12., Some(Tone::Accent)).into_any_element(), "Feuille de route", Some("Jalon lancé")))
+                .child(head(ui::tile(IconName::Flag, AUTHOR, 12., Some(Tone::Accent)).into_any_element(), "Feuille de route", Some(detail)))
                 .child(body.text_color(theme::text_primary()))
                 .into_any_element()
         } else if human {

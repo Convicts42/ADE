@@ -291,32 +291,28 @@ impl Workspace {
     /// d'Atlas Editor, comme quand le pilote lance le jalon : ce n'est pas ton message.
     pub(crate) fn launch_milestone(&mut self, id: MilestoneId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.engine.read(|s| s.milestone(id).map(rm::intent_text)) else { return };
-        let out = match self.engine.call(&Actor::System, tools::INTENT_SUBMIT, json!({ "text": text, "milestone": id })) {
+        self.open_roadmap_intent(json!({ "text": text, "milestone": id }), window, cx);
+    }
+
+    /// Demande au manager une première feuille de route : ses jalons arrivent proposés.
+    /// Le manager propose la feuille de route du projet, ou sa suite quand elle
+    /// a déjà des jalons (il la reçoit avec sa consigne). La demande est signée
+    /// d'Atlas Editor : ce n'est pas ton message.
+    pub(crate) fn ask_manager_for_roadmap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = rm::proposal_request(self.engine.read(|s| !s.roadmap.is_empty()));
+        self.open_roadmap_intent(json!({ "text": text }), window, cx);
+    }
+
+    /// Une intention ouverte au nom de la feuille de route (signée d'Atlas Editor),
+    /// puis son fil.
+    fn open_roadmap_intent(&mut self, input: Value, window: &mut Window, cx: &mut Context<Self>) {
+        let out = match self.engine.call(&Actor::System, tools::INTENT_SUBMIT, input) {
             Ok(out) => out,
             Err(e) => return self.notify_error("Feuille de route", &e.to_string(), cx),
         };
         if let Some(intent) = out["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok()) {
             self.select_intent(intent, window, cx);
         }
-    }
-
-    /// Demande au manager une première feuille de route : ses jalons arrivent proposés.
-    /// Le manager propose la feuille de route du projet, ou sa suite quand elle
-    /// a déjà des jalons (il la reçoit avec sa consigne).
-    pub(crate) fn ask_manager_for_roadmap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.engine.read(|s| !s.roadmap.is_empty()) {
-            let text = "Propose la suite de la feuille de route de ce projet : 2 à 5 jalons (zyvro_roadmap_add), d’après le dépôt, sa carte, ce qui est déjà livré et ce qui reste ouvert \
-(la feuille de route t’est donnée plus bas). Chacun est ce qu’une intention livrera en entier, avec son objectif, son périmètre, ses critères de sortie vérifiables \
-et les jalons dont il dépend, rangés en Maintenant, Ensuite et Plus tard. Ne reprends ni ce qui est atteint ni ce qui est déjà ouvert. \
-Pas de tâche isolée ni de reste de tâche comme jalon. Ne planifie aucune tâche : je garderai ou écarterai tes propositions.";
-            self.submit_roadmap_intent(text, window, cx);
-            return;
-        }
-        let text = "Propose une feuille de route pour ce projet, d’après le dépôt, sa carte et ce que tu sais : des jalons (zyvro_roadmap_add), \
-chacun ce qu’une intention livrera en entier, avec son objectif, son périmètre, ses critères de sortie vérifiables et les jalons dont il dépend, \
-rangés en Maintenant, Ensuite et Plus tard. Pas de tâche isolée ni de reste de tâche comme jalon : rattache-les au jalon qu’ils complètent. \
-Ne planifie aucune tâche : je garderai ou écarterai tes propositions.";
-        self.submit_roadmap_intent(text, window, cx);
     }
 
     /// La roadmap écrite dans le dépôt devient celle d'Atlas Editor : le manager en

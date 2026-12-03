@@ -290,6 +290,35 @@ pub fn is_launch_text(text: &str) -> bool {
     text.lines().nth(2).is_some_and(|l| l.starts_with("Jalon ") && l.trim_end().ends_with(LAUNCH_MARK))
 }
 
+/// Le début de la demande d'une première feuille de route, puis de sa suite.
+const FIRST_REQUEST: &str = "Propose une feuille de route pour ce projet";
+const NEXT_REQUEST: &str = "Propose la suite de la feuille de route de ce projet";
+
+/// Ce que « Proposer la suite » (ou une première feuille de route) demande au
+/// manager, au nom d'Atlas Editor : des jalons proposés, aucune tâche.
+pub fn proposal_request(has_milestones: bool) -> String {
+    if has_milestones {
+        return format!(
+            "{NEXT_REQUEST} : 2 à 5 jalons (zyvro_roadmap_add), d’après le dépôt, sa carte, ce qui est déjà livré et ce qui reste ouvert \
+(la feuille de route t’est donnée plus bas). Chacun est ce qu’une intention livrera en entier, avec son objectif, son périmètre, ses critères de sortie vérifiables \
+et les jalons dont il dépend, rangés en Maintenant, Ensuite et Plus tard. Ne reprends ni ce qui est atteint ni ce qui est déjà ouvert. \
+Pas de tâche isolée ni de reste de tâche comme jalon. Ne planifie aucune tâche : l’humain gardera ou écartera tes propositions."
+        );
+    }
+    format!(
+        "{FIRST_REQUEST}, d’après le dépôt, sa carte et ce que tu sais : des jalons (zyvro_roadmap_add), \
+chacun ce qu’une intention livrera en entier, avec son objectif, son périmètre, ses critères de sortie vérifiables et les jalons dont il dépend, \
+rangés en Maintenant, Ensuite et Plus tard. Pas de tâche isolée ni de reste de tâche comme jalon : rattache-les au jalon qu’ils complètent. \
+Ne planifie aucune tâche : l’humain gardera ou écartera tes propositions."
+    )
+}
+
+/// Un texte écrit par [`proposal_request`], même signé de l'humain (le bouton
+/// le faisait avant qu'Atlas Editor le signe).
+pub fn is_proposal_request(text: &str) -> bool {
+    text.starts_with(FIRST_REQUEST) || text.starts_with(NEXT_REQUEST)
+}
+
 /// Une étape encore ouverte dont le titre dit la même chose.
 pub fn duplicate_of<'a>(roadmap: &'a [Milestone], title: &str) -> Option<&'a Milestone> {
     let new = terms(title);
@@ -375,6 +404,8 @@ mod tests {
         assert!(is_launch_text(&intent_text(&m).replace('\n', "\r\n")));
         assert!(!is_launch_text("Occupe-toi du jalon R-3 de la feuille de route, à livrer en entier."));
         assert!(!is_launch_text("Monte les archives"));
+        assert!(is_proposal_request(&proposal_request(true)) && is_proposal_request(&proposal_request(false)));
+        assert!(!is_proposal_request("Propose-moi un cache LRU pour les textures"));
     }
 
     #[test]

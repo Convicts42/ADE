@@ -973,8 +973,10 @@ pub fn execute(state: &ProjectState, actor: &Actor, tool: &str, input: Value, no
 }
 
 fn intent_submit(state: &ProjectState, actor: &Actor, input: IntentSubmit, now: u64) -> Result<Outcome, ToolError> {
-    // Atlas Editor n'ouvre une intention que pour une étape de la feuille de route (réglage de l'humain).
-    let allowed = matches!(actor, Actor::Human | Actor::Manager) || (*actor == Actor::System && input.milestone.is_some());
+    // Atlas Editor n'ouvre une intention que pour la feuille de route : lancer une
+    // de ses étapes, ou en demander au manager (« Proposer la suite »).
+    let for_roadmap = input.milestone.is_some() || crate::roadmap::is_proposal_request(&input.text);
+    let allowed = matches!(actor, Actor::Human | Actor::Manager) || (*actor == Actor::System && for_roadmap);
     if !allowed {
         return Err(ToolError::Forbidden("seuls l’humain et le manager donnent des intentions".into()));
     }
@@ -2988,7 +2990,9 @@ mod tests {
         run(&mut s, Actor::Human, ROADMAP_ADD, jalon("VFS de production", "now")).unwrap();
         run(&mut s, Actor::Human, ROADMAP_ADD, jalon("Sauvegardes cloud", "next")).unwrap();
         run(&mut s, Actor::Human, INTENT_SUBMIT, json!({ "text": "Monte les archives" })).unwrap();
-        assert!(run(&mut s, Actor::System, INTENT_SUBMIT, json!({ "text": "Seul" })).is_err(), "Atlas Editor n’ouvre une intention que pour un jalon");
+        assert!(run(&mut s, Actor::System, INTENT_SUBMIT, json!({ "text": "Seul" })).is_err(), "Atlas Editor n’ouvre une intention que pour la feuille de route");
+        run(&mut s, Actor::System, INTENT_SUBMIT, json!({ "text": crate::roadmap::proposal_request(true) })).unwrap();
+        run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-2", "status": "dropped" })).unwrap();
         run(&mut s, Actor::Manager, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-1" })).unwrap();
         assert_eq!(s.intents[&IntentId(1)].milestone, Some(MilestoneId(1)));
         run(&mut s, Actor::Human, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-2" })).unwrap();
@@ -3002,7 +3006,7 @@ mod tests {
         let session = Actor::Agent("t-1".into());
         assert!(matches!(run(&mut s, session, INTENT_UPDATE, json!({ "intent": "I-1", "milestone": "R-1" })), Err(ToolError::Forbidden(_))));
         run(&mut s, Actor::System, INTENT_SUBMIT, json!({ "text": "VFS de production", "milestone": "R-1" })).unwrap();
-        assert_eq!(s.milestone(MilestoneId(1)).unwrap().intents, vec![IntentId(2)]);
+        assert_eq!(s.milestone(MilestoneId(1)).unwrap().intents, vec![IntentId(3)]);
     }
 
     #[test]
