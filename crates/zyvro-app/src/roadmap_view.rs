@@ -11,6 +11,7 @@ use zyvro_core::Actor;
 use zyvro_core::ids::{IntentId, MilestoneId};
 use zyvro_core::roadmap::{self as rm, Horizon, MilestoneStatus};
 use zyvro_core::tools;
+use zyvro_engine::engine::now_ms;
 
 use crate::workspace::Workspace;
 
@@ -47,6 +48,8 @@ pub(crate) struct RoadmapView {
     /// Les étapes atteintes et écartées sont dépliées.
     pub(crate) show_closed: bool,
     pub(crate) focused: Option<Field>,
+    /// Le pilote automatique se prépare : son budget (% de la semaine) et son heure d'arrêt.
+    pub(crate) pilot_form: Option<(u8, Option<u8>)>,
 }
 
 impl RoadmapView {
@@ -82,8 +85,31 @@ where
 impl Workspace {
     pub(crate) fn open_roadmap_view(&mut self) {
         if self.roadmap_view.is_none() {
-            self.roadmap_view = Some(RoadmapView { editor: None, dropping: None, show_closed: false, focused: None });
+            self.roadmap_view = Some(RoadmapView { editor: None, dropping: None, show_closed: false, focused: None, pilot_form: None });
         }
+    }
+
+    /// Ouvre ou change le formulaire du pilote automatique ; `None` le referme.
+    pub(crate) fn set_pilot_form(&mut self, form: Option<(u8, Option<u8>)>, cx: &mut Context<Self>) {
+        if let Some(v) = self.roadmap_view.as_mut() {
+            v.pilot_form = form;
+        }
+        cx.notify();
+    }
+
+    /// Lance le pilote automatique : `budget` % de la semaine, jusqu'à la
+    /// prochaine `stop` heure locale s'il y en a une.
+    pub(crate) fn start_autopilot(&mut self, budget: u8, stop: Option<u8>, cx: &mut Context<Self>) {
+        let until = stop.map(|h| next_local_hour(now_ms(), zyvro_engine::engine::local_offset_minutes(), h));
+        let input = json!({ "action": "start", "budget": budget, "until": until });
+        let when = stop.map_or_else(String::new, |h| format!(", jusqu’à {h} h"));
+        if self.roadmap_call(tools::AUTOPILOT, input, Some(("Pilote automatique lancé", format!("{budget} % de ta semaine Claude au plus{when}. Tu retrouveras le résumé à ton retour."))), cx).is_some() {
+            self.set_pilot_form(None, cx);
+        }
+    }
+
+    pub(crate) fn stop_autopilot(&mut self, cx: &mut Context<Self>) {
+        self.roadmap_call(tools::AUTOPILOT, json!({ "action": "stop" }), Some(("Pilote automatique arrêté", "Les intentions en cours continuent sous leur plafond.".to_owned())), cx);
     }
 
     /// Ouvre l'éditeur : vide pour ajouter dans `horizon`, rempli pour réécrire `id`.
@@ -339,4 +365,28 @@ pub(crate) fn repo_roadmap_files(root: &std::path::Path) -> Vec<String> {
     }
     found.sort();
     found
+}
+
+/// La prochaine fois qu'il sera `hour` h pile, heure locale (ms Unix).
+pub(crate) fn next_local_hour(now: u64, offset_minutes: i32, hour: u8) -> u64 {
+    const DAY: i64 = 86_400_000;
+    let shift = i64::from(offset_minutes) * 60_000;
+    let local = now as i64 + shift;
+    let mut target = local - local.rem_euclid(DAY) + i64::from(hour) * 3_600_000;
+    if target <= local {
+        target += DAY;
+    }
+    (target - shift) as u64
+}
+
+#[cfg(test)]
+mod pilot_tests {
+    #[test]
+    fn the_stop_hour_is_the_next_one() {
+        let day = 20_000 * 86_400_000u64;
+        // 23 h à Paris (22 h UTC) : 8 h, c'est demain à 7 h UTC.
+        assert_eq!(super::next_local_hour(day + 22 * 3_600_000, 60, 8), day + 86_400_000 + 7 * 3_600_000);
+        // 6 h à Paris : 8 h, c'est aujourd'hui.
+        assert_eq!(super::next_local_hour(day + 5 * 3_600_000, 60, 8), day + 7 * 3_600_000);
+    }
 }

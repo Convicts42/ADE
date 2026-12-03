@@ -87,6 +87,8 @@ pub struct ProjectState {
     pub policy: Policy,
     /// Ce qu'Atlas Editor a fait seul, les plus récents à la fin.
     pub notices: VecDeque<Notice>,
+    /// Le pilote automatique, quand il tourne.
+    pub autopilot: Option<crate::autopilot::Autopilot>,
     /// La feuille de route, dans l'ordre d'affichage (Maintenant, Ensuite,
     /// Plus tard). Elle ne quitte jamais la mémoire.
     pub roadmap: Vec<Milestone>,
@@ -172,6 +174,16 @@ impl ProjectState {
                     b.reached_at = Some(event.at);
                 }
             }
+            EventKind::AutopilotStarted { budget, until } => {
+                self.autopilot = Some(crate::autopilot::Autopilot {
+                    budget: *budget,
+                    started_at: event.at,
+                    until: *until,
+                    claude_units_at_start: self.costs.total.claude_units,
+                    codex_units_at_start: self.costs.total.codex_units,
+                });
+            }
+            EventKind::AutopilotStopped { .. } => self.autopilot = None,
             EventKind::PolicyChanged { policy } => self.policy = policy.clone(),
             EventKind::Notice { text } => {
                 self.notices.push_back(Notice { at: event.at, text: text.clone() });

@@ -168,6 +168,9 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(u(sp::S11));
+        if let Some(card) = self.autopilot_card(cx) {
+            body = body.child(card);
+        }
 
         if !proposed.is_empty() {
             let cards: Vec<AnyElement> = proposed.iter().map(|r| self.milestone_card(r, &ctx, editor, &dep_choices, cx)).collect();
@@ -243,7 +246,83 @@ impl Workspace {
             Some(i) => page.action(i),
             None => page,
         };
+        let piloting = self.engine.read(|s| s.autopilot.is_some());
+        let form_open = self.roadmap_view.as_ref().is_some_and(|v| v.pilot_form.is_some());
+        let page = if piloting || form_open {
+            page
+        } else {
+            page.action(
+                ui::button_icon("rm-pilot", IconName::Play, "Pilote automatique", ButtonKind::Secondary, false)
+                    .tooltip(ui::tooltip("Mène les jalons de « Maintenant » l’un après l’autre pendant ton absence, dans un budget"))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_pilot_form(Some((15, None)), cx))),
+            )
+        };
         page.action(add)
+    }
+
+    /// Le pilote automatique : en cours (où il en est, l'arrêter), ou à
+    /// préparer (budget, heure d'arrêt).
+    fn autopilot_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use zyvro_core::autopilot::{BUDGET_CHOICES, STOP_HOURS};
+        let rates = self.agents.rates();
+        let running = self.engine.read(|s| s.autopilot.map(|p| (p, p.spent(s, &rates))));
+        let form = self.roadmap_view.as_ref().and_then(|v| v.pilot_form);
+        let offset = zyvro_engine::engine::local_offset_minutes();
+        let frame = |tone: Tone| {
+            div().flex().flex_col().gap(u(sp::S5)).p(u(sp::S7)).rounded(u(radius::LG)).border_1().border_color(tone.border()).bg(tone.subtle())
+        };
+        if let Some((pilot, spent)) = running {
+            let until = pilot.until.map_or_else(String::new, |u| format!(" · jusqu’à {}", zyvro_core::text::format_moment(u, now_ms(), offset)));
+            let head = div()
+                .flex()
+                .items_center()
+                .gap(u(sp::S5))
+                .child(ui::icon(IconName::Play, 16., Tone::Accent.solid()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(u(text::MD))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("Pilote automatique · {} sur {} % de ta semaine Claude{until}", zyvro_core::quota::format_percent(spent.claude), pilot.budget)),
+                )
+                .child(ui::button("rm-pilot-stop", "Arrêter", ButtonKind::Danger, None, true).on_click(cx.listener(|this, _, _, cx| this.stop_autopilot(cx))));
+            let text = "Il ouvre le jalon suivant de « Maintenant » quand rien n’est en cours, lance son plan s’il tient sous le plafond de l’intention, et passe au suivant dès qu’une livraison remplit ses critères. Il ne valide rien à ta place : les livraisons t’attendent. Il s’arrête à son budget, à l’heure dite, ou quand plus rien n’est prêt.";
+            return Some(frame(Tone::Accent).child(head).child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).line_height(relative(leading::NORMAL)).child(text)).into_any_element());
+        }
+        let (budget, stop) = form?;
+        let budgets = ui::segmented(BUDGET_CHOICES.map(|b| {
+            ui::segment(SharedString::from(format!("rm-pilot-budget-{b}")), format!("{b} %"), budget == b).on_click(cx.listener(move |this, _, _, cx| this.set_pilot_form(Some((b, stop)), cx)))
+        }));
+        let stops = ui::segmented(std::iter::once(None).chain(STOP_HOURS.map(Some)).map(|h| {
+            let label = h.map_or_else(|| "Sans heure".to_owned(), |h| format!("{h} h"));
+            ui::segment(SharedString::from(format!("rm-pilot-stop-{}", h.unwrap_or(0))), label, stop == h).on_click(cx.listener(move |this, _, _, cx| this.set_pilot_form(Some((budget, h)), cx)))
+        }));
+        let line = |label: &str, control: Div| {
+            div().flex().flex_wrap().items_center().justify_between().gap(u(sp::S5)).child(div().text_size(u(text::SM)).text_color(theme::text_secondary()).child(label.to_owned())).child(control)
+        };
+        Some(
+            frame(Tone::Accent)
+                .child(div().text_size(u(text::MD)).font_weight(FontWeight::SEMIBOLD).child("Pilote automatique"))
+                .child(
+                    div()
+                        .text_size(u(text::SM))
+                        .text_color(theme::text_secondary())
+                        .line_height(relative(leading::NORMAL))
+                        .child("Atlas Editor mène les jalons de « Maintenant » l’un après l’autre : il ouvre l’intention, lance son plan s’il tient sous son plafond, enchaîne quand une livraison remplit ses critères. Le manager ne te pose une question que si elle bloque. Tu valides les livraisons à ton retour."),
+                )
+                .child(line("Consommer au plus", budgets))
+                .child(line("S’arrêter à", stops))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(u(sp::S4))
+                        .child(ui::button("rm-pilot-cancel", "Annuler", ButtonKind::Ghost, None, true).on_click(cx.listener(|this, _, _, cx| this.set_pilot_form(None, cx))))
+                        .child(ui::button("rm-pilot-go", "Lancer le pilote", ButtonKind::Primary, None, true).on_click(cx.listener(move |this, _, _, cx| this.start_autopilot(budget, stop, cx)))),
+                )
+                .into_any_element(),
+        )
     }
 
     fn milestone_card(&self, r: &Row, ctx: &Ctx, editor: Option<&Editor>, deps: &[(MilestoneId, String)], cx: &Context<Self>) -> AnyElement {

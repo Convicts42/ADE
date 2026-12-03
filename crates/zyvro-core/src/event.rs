@@ -56,6 +56,15 @@ pub enum EventKind {
     /// L'intention a atteint son plafond (constaté par Atlas Editor) : plus rien ne
     /// part pour elle tant que l'humain ne le relève pas.
     IntentBudgetReached { intent: IntentId, percent: f64 },
+    /// Le pilote automatique part : il mène les jalons de « Maintenant » sans
+    /// dépasser `budget` % de la semaine Claude, jusqu'à `until` s'il y en a une.
+    AutopilotStarted {
+        budget: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<u64>,
+    },
+    /// Le pilote automatique s'arrête, et pourquoi.
+    AutopilotStopped { reason: String },
     /// Les réglages du projet, réécrits en entier.
     PolicyChanged { policy: Policy },
     /// Ce qu'Atlas Editor a fait seul et que l'humain doit pouvoir retrouver.
@@ -229,6 +238,11 @@ impl EventKind {
             EventKind::IntentBudgetReached { intent, percent } => {
                 format!("{intent} a atteint son plafond : {} de la semaine Claude", crate::quota::format_percent(*percent))
             }
+            EventKind::AutopilotStarted { budget, until } => match until {
+                Some(_) => format!("Pilote automatique lancé : {budget} % de la semaine Claude au plus, avec une heure d’arrêt"),
+                None => format!("Pilote automatique lancé : {budget} % de la semaine Claude au plus"),
+            },
+            EventKind::AutopilotStopped { reason } => format!("Pilote automatique arrêté : {reason}"),
             EventKind::Notice { text } => text.clone(),
             EventKind::TaskUpdated { task, patch } => {
                 let mut parts = Vec::new();

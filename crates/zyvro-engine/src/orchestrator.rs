@@ -22,6 +22,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
+use zyvro_core::autopilot;
 use zyvro_core::budget::{self, Rates, Standing};
 use zyvro_core::checks::{CheckResult, CheckRun, CheckStatus, Checks, MAX_CHECK_ROUNDS, MainCheck, Scope};
 use zyvro_core::quota::{Rate, format_percent};
@@ -1306,6 +1307,7 @@ impl Inner {
             return;
         }
         self.maybe_follow_roadmap();
+        self.maybe_stop_autopilot();
         self.maybe_start_manager();
         if self.git() {
             self.maybe_start_sessions();
@@ -1316,14 +1318,33 @@ impl Inner {
     /// Atlas Editor ouvre l'intention de la prochaine étape « Maintenant » jamais
     /// commencée. Le manager la planifie ; l'humain lance son premier plan.
     fn maybe_follow_roadmap(&self) {
-        let Some(next) = self.engine.read(|s| next_roadmap_start(s).cloned()) else { return };
+        let piloting = self.engine.read(|s| s.autopilot.is_some());
+        let next = self.engine.read(|s| if piloting { autopilot::next(s).cloned() } else { next_roadmap_start(s).cloned() });
+        let Some(next) = next else { return };
         if self.quota(self.manager_provider()) != QuotaGate::Open {
             return;
         }
         let text = rm::intent_text(&next);
         let Some(out) = self.system(tools::INTENT_SUBMIT, json!({ "text": text, "milestone": next.id })) else { return };
         let intent = out["intent"].as_str().unwrap_or("une intention");
-        self.notice(format!("Feuille de route : {intent} ouverte pour le jalon {} « {} », le prochain de « Maintenant ». Tu lanceras son plan.", next.id, next.title));
+        if piloting {
+            self.notice(format!(
+                "Pilote automatique : {intent} ouverte pour le jalon {} « {} ». Son plan partira seul s’il tient sous le plafond de l’intention.",
+                next.id, next.title
+            ));
+        } else {
+            self.notice(format!("Feuille de route : {intent} ouverte pour le jalon {} « {} », le prochain de « Maintenant ». Tu lanceras son plan.", next.id, next.title));
+        }
+    }
+
+    /// Le pilote automatique s'arrête de lui-même : budget atteint, heure
+    /// d'arrêt passée, plus rien de prêt.
+    fn maybe_stop_autopilot(&self) {
+        let rates = self.rates();
+        let Some(reason) = self.engine.read(|s| autopilot::stop_reason(s, now_ms(), &rates)) else { return };
+        if self.system(tools::AUTOPILOT, json!({ "action": "stop", "reason": reason })).is_some() {
+            self.notice(format!("Pilote automatique arrêté : {reason}. Les intentions en cours continuent sous leur plafond ; les livraisons t’attendent."));
+        }
     }
 
     /// Applique les réponses de l'humain aux décisions posées par Atlas Editor.
@@ -1565,7 +1586,33 @@ impl Inner {
             // Tu as déjà lancé un plan de cette intention : la suite part seule
             // (la décision reste dans le fil, répondue par le réglage).
             let intent = ask["intent"].as_str().and_then(|i| i.parse::<IntentId>().ok());
-            let chained = intent.filter(|i| self.engine.read(|s| chains(s, *i) && !budget::reached(s, *i)));
+            // Pourquoi ce plan part seul : le réglage des plans enchaînés, ou le
+            // pilote automatique quand il tient dans le budget.
+            let mut pilot_note = None;
+            let auto: Option<(IntentId, String)> = intent.filter(|i| !self.engine.read(|s| budget::reached(s, *i))).and_then(|i| {
+                self.engine.read(|s| {
+                    if chains(s, i) {
+                        return Some((i, "Réglage : tu as lancé le premier plan de cette intention, ses plans suivants partent seuls.".to_owned()));
+                    }
+                    s.autopilot?;
+                    let drafts = s.proposed_tasks(i);
+                    let estimate = budget::estimate(s, &drafts, &rates);
+                    let spent = budget::Share::of(&budget::spent(s, i), &rates);
+                    if autopilot::may_launch(s, &estimate, &spent, budget::cap(s, i), &rates) {
+                        Some((i, format!("Pilote automatique : environ {} de ta semaine Claude, sous le plafond de l’intention et dans son budget.", format_percent(estimate.claude))))
+                    } else {
+                        pilot_note = Some(format!(
+                            "Pilote automatique : le plan de {i} (environ {}) dépasserait le plafond de l’intention ou ce qui reste de son budget ; il attend que tu le lances.",
+                            format_percent(estimate.claude)
+                        ));
+                        None
+                    }
+                })
+            });
+            if let Some(note) = pilot_note {
+                self.notice(note);
+            }
+            let chained = auto.as_ref().map(|(i, _)| *i);
             // Le chien de garde : trop de plans sans toi, ou un plan qui refait du
             // travail fusionné, attendent que tu les lances.
             let guard = chained.and_then(|i| {
@@ -1585,15 +1632,10 @@ impl Inner {
             if let Some(why) = &guard {
                 self.notice(format!("Chien de garde : {why}. Son plan ne part pas seul : il attend que tu le lances."));
             }
-            let chained = chained.filter(|_| guard.is_none());
+            let auto = auto.filter(|_| guard.is_none());
             let asked = self.system(tools::ASK_HUMAN, ask);
-            if let Some(intent) = chained {
-                self.answer_now(
-                    asked,
-                    action_id("launch", intent),
-                    "Réglage : tu as lancé le premier plan de cette intention, ses plans suivants partent seuls.",
-                    false,
-                );
+            if let Some((intent, why)) = auto {
+                self.answer_now(asked, action_id("launch", intent), &why, false);
             }
         }
     }
@@ -2351,6 +2393,15 @@ impl Inner {
                 budget::cap_label(st.cap)
             ))
         });
+        let pilot_line = self.engine.read(|s| s.autopilot.is_some()).then(|| {
+            "Le pilote automatique tourne : l’humain est absent. Ne lui pose une question que si elle bloque vraiment le travail ; sinon choisis l’option la plus prudente et réversible, dis-la dans ta réponse, et avance. Garde les plans courts : le pilote s’arrête à son budget.".to_owned()
+        });
+        let budget_line = match (budget_line, pilot_line) {
+            (Some(a), Some(b)) => Some(format!("{a}
+
+{b}")),
+            (a, b) => a.or(b),
+        };
         let limits = match (self.limits_note(), budget_line) {
             (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
             (a, b) => a.or(b),

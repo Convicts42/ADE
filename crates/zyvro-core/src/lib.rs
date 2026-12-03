@@ -7,6 +7,7 @@
 //! faire » — l'interface appelle les mêmes outils que les agents.
 
 pub mod actor;
+pub mod autopilot;
 pub mod budget;
 pub mod checks;
 pub mod command;

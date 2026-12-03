@@ -60,6 +60,8 @@ impl Workspace {
         };
         let now = Destination::Atelier;
         let zoom = self.zoom.percent();
+        let rates = self.agents.rates();
+        let pilot = self.engine.read(|s| s.autopilot.map(|p| format!("Pilote · {} / {} %", zyvro_core::quota::format_percent(p.spent(s, &rates).claude), p.budget)));
 
         div()
             .flex()
@@ -101,6 +103,17 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, w, cx| this.open_waiting(w, cx)))
                         .child(ui::dot(Some(Tone::Attention), false))
                         .child(waiting_label),
+                )
+            })
+            .when_some(pilot, |bar, label| {
+                bar.child(
+                    item_tinted("sb-pilot")
+                        .text_color(Tone::Accent.text())
+                        .font_weight(FontWeight::MEDIUM)
+                        .tooltip(ui::tooltip("Le pilote automatique mène la feuille de route : ce qu’il a consommé de ta semaine Claude sur son budget"))
+                        .on_click(cx.listener(go(Destination::Roadmap)))
+                        .child(ui::icon(IconName::Play, 13., Tone::Accent.text()))
+                        .child(label),
                 )
             })
             .child(div().flex_1().min_w(u(sp::S4)))

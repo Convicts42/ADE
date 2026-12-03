@@ -49,6 +49,7 @@ pub const KNOWLEDGE_SEARCH: &str = "zyvro_knowledge_search";
 pub const PROJECT_STATUS: &str = "zyvro_project_status";
 pub const COSTS: &str = "zyvro_costs";
 pub const REPORT: &str = "zyvro_report";
+pub const AUTOPILOT: &str = "zyvro_autopilot";
 pub const REVIEW_SUBMIT: &str = "zyvro_review_submit";
 pub const CHECKS_SET: &str = "zyvro_checks_set";
 pub const PROJECT_MAP: &str = "zyvro_project_map";
@@ -165,6 +166,22 @@ pub struct PolicySet {
     /// Plafond donné à chaque nouvelle intention, en % de la semaine Claude (0 : sans plafond).
     #[serde(default)]
     pub intent_cap: Option<u8>,
+}
+
+/// Lancer ou arrêter le pilote automatique.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AutopilotInput {
+    /// « start » ou « stop ».
+    pub action: String,
+    /// Au départ : ce qu'il peut consommer en tout, en % de la semaine Claude (1 à 50).
+    #[serde(default)]
+    pub budget: Option<u8>,
+    /// Au départ, facultatif : l'heure d'arrêt, en millisecondes Unix.
+    #[serde(default)]
+    pub until: Option<u64>,
+    /// À l'arrêt : pourquoi.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// Ce qui s'est passé sur une période.
@@ -837,6 +854,13 @@ pub fn catalog() -> Vec<ToolSpec> {
             schema: schema::<Costs>,
         },
         ToolSpec {
+            name: AUTOPILOT,
+            title: "Pilote automatique",
+            description: "Lance (start, budget en % de la semaine Claude, until facultatif) ou arrête (stop) le pilote automatique : Atlas Editor ouvre les jalons de « Maintenant » l’un après l’autre, lance leur plan quand il tient sous le plafond, et s’arrête au budget, à l’heure dite ou quand plus rien n’est prêt. Les livraisons attendent l’humain. Réservé à l’humain (Atlas Editor l’arrête aussi).",
+            read_only: false,
+            schema: schema::<AutopilotInput>,
+        },
+        ToolSpec {
             name: REPORT,
             title: "Ce qui s’est passé",
             description: "Le rapport des dernières heures (12 par défaut) : intentions livrées, jalons atteints, tâches fusionnées, pushes et CI, arrêts (échecs, plafonds, chien de garde), décisions en attente, ce qu’Atlas Editor a fait seul et ce que ça a coûté en part des limites.",
@@ -935,6 +959,7 @@ pub fn execute(state: &ProjectState, actor: &Actor, tool: &str, input: Value, no
         PROJECT_STATUS => Ok(project_status(state)),
         COSTS => Ok(costs(state, args(input)?, now)),
         REPORT => Ok(report_read(state, args(input)?, now)),
+        AUTOPILOT => autopilot(state, actor, args(input)?, now),
         REVIEW_SUBMIT => review_submit(state, actor, args(input)?, now),
         CHECKS_SET => checks_set(actor, args(input)?),
         PROJECT_MAP => Ok(project_map_read(state)),
@@ -958,7 +983,7 @@ fn intent_submit(state: &ProjectState, actor: &Actor, input: IntentSubmit, now: 
     let milestone = input.milestone.as_deref().map(|m| linkable(state, m)).transpose()?;
     // Un jalon ne se lance qu'une fois atteints ceux dont il dépend.
     if let Some(m) = milestone.and_then(|id| state.milestone(id)) {
-        let waiting = rm::unmet_deps(&state.roadmap, m);
+        let waiting = crate::autopilot::waiting_deps(state, m);
         if !waiting.is_empty() {
             let list: Vec<String> = waiting.iter().map(ToString::to_string).collect();
             return Err(ToolError::Invalid(format!("{} dépend de {}, pas encore atteint", m.id, list.join(", "))));
@@ -2046,6 +2071,30 @@ fn review_submit(state: &ProjectState, actor: &Actor, input: ReviewSubmit, now: 
         ],
         output: json!({ "task": id, "recorded": true }),
     })
+}
+
+fn autopilot(state: &ProjectState, actor: &Actor, input: AutopilotInput, now: u64) -> Result<Outcome, ToolError> {
+    match input.action.as_str() {
+        "start" => {
+            if *actor != Actor::Human {
+                return Err(ToolError::Forbidden("seul l’humain lance le pilote automatique".into()));
+            }
+            require(state.autopilot.is_none(), "le pilote automatique tourne déjà")?;
+            let budget = input.budget.ok_or_else(|| ToolError::BadArguments("donne un budget (budget, en % de la semaine Claude)".into()))?;
+            require((1..=50).contains(&budget), "un budget de 1 à 50 % de la semaine")?;
+            require(input.until.is_none_or(|u| u > now), "l’heure d’arrêt est déjà passée")?;
+            Ok(Outcome { events: vec![EventKind::AutopilotStarted { budget, until: input.until }], output: json!({ "autopilot": "started", "budget": budget, "until": input.until }) })
+        }
+        "stop" => {
+            if !matches!(actor, Actor::Human | Actor::System) {
+                return Err(ToolError::Forbidden("le pilote automatique revient à l’humain".into()));
+            }
+            require(state.autopilot.is_some(), "le pilote automatique ne tourne pas")?;
+            let reason = input.reason.filter(|r| !r.trim().is_empty()).unwrap_or_else(|| "à ta demande".to_owned());
+            Ok(Outcome { events: vec![EventKind::AutopilotStopped { reason }], output: json!({ "autopilot": "stopped" }) })
+        }
+        other => Err(ToolError::BadArguments(format!("action « {other} » : start ou stop"))),
+    }
 }
 
 fn report_read(state: &ProjectState, input: ReportInput, now: u64) -> Outcome {
