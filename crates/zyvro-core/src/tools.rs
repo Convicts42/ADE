@@ -2740,7 +2740,10 @@ mod tests {
         let mut s = planned_state();
         let err = run(&mut s, Actor::Agent("load-tester".into()), TASK_UPDATE, json!({ "task": "T-2", "stage": "running" })).unwrap_err();
         assert!(matches!(err, ToolError::Invalid(m) if m.contains("T-1")));
+        // Approuvée ne suffit pas : sa fusion peut encore échouer.
         run(&mut s, Actor::Agent("streamer".into()), TASK_UPDATE, json!({ "task": "T-1", "stage": "approved" })).unwrap();
+        assert!(run(&mut s, Actor::Agent("load-tester".into()), TASK_UPDATE, json!({ "task": "T-2", "stage": "running" })).is_err());
+        run(&mut s, Actor::System, TASK_UPDATE, json!({ "task": "T-1", "stage": "merged" })).unwrap();
         run(&mut s, Actor::Agent("load-tester".into()), TASK_UPDATE, json!({ "task": "T-2", "stage": "running", "spent_add": 120 })).unwrap();
         let t2 = &s.tasks[&TaskId(2)];
         assert_eq!(t2.stage, Stage::Running);

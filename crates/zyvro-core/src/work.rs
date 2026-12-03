@@ -292,9 +292,11 @@ impl Stage {
         }
     }
 
-    /// Une dépendance est satisfaite quand la tâche est approuvée ou fusionnée.
+    /// Une dépendance est satisfaite quand la tâche est fusionnée : la session
+    /// suivante part de la branche d'intégration, qui doit déjà avoir son code.
+    /// Approuvée ne suffit pas : sa fusion peut encore échouer (conflit).
     pub fn satisfies_dependents(self) -> bool {
-        matches!(self, Stage::Approved | Stage::Merged)
+        self == Stage::Merged
     }
 }
 
