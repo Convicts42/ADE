@@ -204,6 +204,16 @@ pub(crate) fn keys_in_text(text: &str) -> String {
     if cfg!(target_os = "macos") { text.replace("Contrôle ", "⌃").replace("Ctrl ", "⌘").replace("Ctrl+", "⌘").replace("Maj ", "⇧") } else { text.replace("Contrôle", "Ctrl") }
 }
 
+/// « Montrer dans l'Explorateur » ou « dans le Finder », selon le système.
+pub(crate) fn reveal_label() -> &'static str {
+    if cfg!(target_os = "macos") { "Montrer dans le Finder" } else { "Montrer dans l’Explorateur" }
+}
+
+/// Le dossier d'un projet, ouvert dans le gestionnaire de fichiers du système.
+pub(crate) fn open_folder_label() -> &'static str {
+    if cfg!(target_os = "macos") { "Ouvrir le dossier dans le Finder" } else { "Ouvrir le dossier dans l’Explorateur" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

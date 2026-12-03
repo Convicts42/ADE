@@ -261,7 +261,7 @@ impl Workspace {
             .gap_x(u(sp::S4))
             .gap_y(u(sp::S2))
             .mt(u(sp::S5))
-            .child(div().text_size(u(text::MD)).font_weight(FontWeight::SEMIBOLD).line_height(relative(leading::TIGHT)).text_color(theme::text_primary()).child(d.title.clone()))
+            .child(div().min_w_0().text_size(u(text::MD)).font_weight(FontWeight::SEMIBOLD).line_height(relative(leading::TIGHT)).text_color(theme::text_primary()).child(d.title.clone()))
             .children(risk);
 
         // Pourquoi : le fait, sinon le texte de la demande (une permission s'explique toujours).

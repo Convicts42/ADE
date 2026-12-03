@@ -68,6 +68,8 @@ const SEG_W: f32 = 22.;
 const SEG_H: f32 = 4.;
 /// Le fondu au bas de la zone qui défile.
 const FADE_H: f32 = 28.;
+/// Ce qu'une citation reprend d'un message, au plus (caractères).
+const QUOTE_MAX: usize = 600;
 /// Un brouillon est écrit sur le disque après ce temps sans frappe.
 const DRAFT_SAVE: Duration = Duration::from_millis(600);
 
@@ -317,6 +319,33 @@ fn stamp(at: u64, now: u64) -> String {
     } else {
         format_moment(at, now, offset)
     }
+}
+
+/// Des chemins joints à un message : relatifs au projet s'ils y sont, entre
+/// backticks (un chemin avec des espaces reste un seul chemin).
+fn attached_paths(root: &std::path::Path, paths: &[std::path::PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|p| p.strip_prefix(root).map_or_else(|_| p.display().to_string(), |r| r.to_string_lossy().replace('\\', "/")))
+        .map(|p| format!("`{p}`"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Le repère d'un nouveau jour dans le fil : un trait, le jour au milieu.
+fn day_rule(label: String) -> Div {
+    let line = || div().flex_1().h(u(1.)).bg(theme::hairline());
+    div()
+        .flex()
+        .items_center()
+        .gap(u(sp::S5))
+        .px(u(MSG_PAD))
+        .text_size(u(text::XS))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::text_tertiary())
+        .child(line())
+        .child(div().flex_none().child(label))
+        .child(line())
 }
 
 /// « à 14 h 02 » aujourd'hui, « hier à 9 h » au-delà.
@@ -605,11 +634,7 @@ impl Workspace {
         let root = self.engine.root().to_path_buf();
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else { return };
-            let text = paths
-                .iter()
-                .map(|p| p.strip_prefix(&root).map_or_else(|_| p.display().to_string(), |r| r.to_string_lossy().replace('\\', "/")))
-                .collect::<Vec<_>>()
-                .join(" ");
+            let text = attached_paths(&root, &paths);
             if text.is_empty() {
                 return;
             }
@@ -621,6 +646,15 @@ impl Workspace {
                 .ok();
         })
         .detach();
+    }
+
+    /// Des fichiers déposés sur le champ : leurs chemins (relatifs au projet) rejoignent le message.
+    fn drop_on_composer(&mut self, paths: &gpui_kit::ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        let text = attached_paths(self.engine.root(), paths.paths());
+        if !text.is_empty() {
+            self.insert_in_composer(&text, window, cx);
+        }
     }
 
     /// Retire une tâche proposée du plan, avant son lancement : le plan se repropose sans elle.
@@ -1143,6 +1177,10 @@ impl Workspace {
         let mut targets: Vec<usize> = Vec::new();
         // Les permissions déjà traitées : une ligne qui les compte, dépliable.
         let mut noise: Vec<&Decision> = Vec::new();
+        // Un fil qui dure plusieurs jours : un repère à chaque nouveau jour.
+        let offset = local_offset_minutes();
+        let today = zyvro_core::text::local_day(now, offset);
+        let mut last_day: Option<i64> = None;
         for (ix, item) in items.iter().enumerate() {
             if let Item::Decision(d) = item
                 && !d.is_open()
@@ -1152,6 +1190,11 @@ impl Workspace {
                 continue;
             }
             self.flush_noise(&mut noise, &mut rows, now, cx);
+            let day = zyvro_core::text::local_day(item.at(), offset);
+            if last_day.is_some_and(|d| d != day) {
+                rows.block(day_rule(zyvro_core::text::day_heading(day, today)));
+            }
+            last_day = Some(day);
             match item {
                 Item::Message(m) if matches!(m.from, Actor::Human | Actor::Manager) || from_roadmap(m).is_some() => {
                     let found = query.as_deref().map_or(0, |q| markdown::count_matches(&m.text, q));
@@ -1289,6 +1332,11 @@ impl Workspace {
             .pb(u(sp::S10))
             .children(rows.into_iter().map(|row| div().w_full().max_w(u(size::READING)).child(row)));
 
+        // Remonté loin dans le fil : un bouton ramène aux derniers messages.
+        let scrolled_up = {
+            let (offset, max) = (self.thread_scroll.offset(), self.thread_scroll.max_offset());
+            max.y > px(0.) && -offset.y < max.y - px(BOTTOM_SLACK * 6.)
+        };
         div()
             .size_full()
             .flex()
@@ -1303,8 +1351,20 @@ impl Workspace {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    // La molette redessine : le bouton « Derniers messages » suit la position.
+                    .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
                     .child(ui::scroll_y("thread-scrollbar", &self.thread_scroll, body))
-                    .child(div().absolute().left_0().right_0().bottom_0().h(u(FADE_H)).bg(theme::fade_to_app())),
+                    .child(div().absolute().left_0().right_0().bottom_0().h(u(FADE_H)).bg(theme::fade_to_app()))
+                    .children(scrolled_up.then(|| {
+                        div().absolute().bottom(u(sp::S6)).left_0().right_0().flex().justify_center().child(
+                            ui::button_icon("thread-latest", IconName::ChevronDown, "Derniers messages", ButtonKind::Secondary, true)
+                                .shadow(theme::shadow(2))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.thread_scroll.scroll_to_bottom();
+                                    cx.notify();
+                                })),
+                        )
+                    })),
             )
             .child(dock)
             .into_any_element()
@@ -1346,9 +1406,25 @@ impl Workspace {
             .text_size(u(text::XS))
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme::text_tertiary())
-            .child(format!("Intention n° {number}"))
+            .child(
+                div()
+                    .id("thread-id")
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(theme::text_secondary()))
+                    .tooltip(ui::tooltip(format!("Copier {id}")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(id.to_string()));
+                        this.notify_success("Identifiant copié", &id.to_string(), cx);
+                    }))
+                    .child(format!("Intention n° {number}")),
+            )
             .child(div().text_color(theme::text_disabled()).child("·"))
-            .child(format!("ouverte {}", at_time(intent.created_at, now)));
+            .child(
+                div()
+                    .id("thread-opened")
+                    .tooltip(ui::tooltip(ui::capitalize(&zyvro_core::text::format_moment(intent.created_at, now, local_offset_minutes()))))
+                    .child(format!("ouverte {}", at_time(intent.created_at, now))),
+            );
 
         let full_text = {
             let t = intent.text.trim();
@@ -1830,6 +1906,9 @@ impl Workspace {
         let frame = div()
             .id("composer")
             .key_context("Composer")
+            // Un fichier déposé ici se joint au message (ailleurs, un dossier s'ouvre comme projet).
+            .drag_over::<gpui_kit::ExternalPaths>(|s, _, _, _| s.border_color(Tone::Accent.border()))
+            .on_drop(cx.listener(|this, paths: &gpui_kit::ExternalPaths, w, cx| this.drop_on_composer(paths, w, cx)))
             .on_action(cx.listener(|this, _: &act::Close, w, cx| this.composer_escape(w, cx)))
             // ↑ et Ctrl+F sont d'abord des touches du champ : le fil les intercepte avant lui.
             .capture_action(cx.listener(|this, _: &MoveUp, w, cx| this.recall_last(w, cx)))
@@ -1901,7 +1980,30 @@ impl Workspace {
             let shown = ui::just_copied(&copy_key);
             div().flex_none().when(!shown, |d| d.invisible()).group_hover(group.clone(), |s| s.visible()).child(ui::copy_button(copy_key.clone(), m.text.clone()))
         };
-        let when = div().flex_none().text_size(u(text::XS)).font_features(theme::tabular()).text_color(theme::text_disabled()).child(stamp(m.at, now));
+        // Citer : le message revient dans le champ, en citation, pour y répondre.
+        let quote = {
+            let text = markdown::plain_text(&m.text);
+            div().flex_none().invisible().group_hover(group.clone(), |s| s.visible()).child(
+                ui::icon_button(SharedString::from(format!("quote-{intent}-{}", m.at)), IconName::Message, "Citer dans ta réponse").on_click(cx.listener(
+                    move |this, _, w, cx| {
+                        let cited: String = text.chars().take(QUOTE_MAX).collect();
+                        let cited = cited.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("
+");
+                        this.insert_in_composer(&format!("{cited}
+
+"), w, cx);
+                    },
+                )),
+            )
+        };
+        let when = div()
+            .id(SharedString::from(format!("at-{intent}-{}", m.at)))
+            .flex_none()
+            .text_size(u(text::XS))
+            .font_features(theme::tabular())
+            .text_color(theme::text_disabled())
+            .tooltip(ui::tooltip(ui::capitalize(&zyvro_core::text::format_moment(m.at, now, local_offset_minutes()))))
+            .child(stamp(m.at, now));
         // L'en-tête commun : la marque, le nom, un détail ; l'heure et « Copier » à droite.
         let head = |mark: AnyElement, name: &'static str, detail: Option<&'static str>| {
             div()
@@ -1920,7 +2022,8 @@ impl Workspace {
                 )
                 .when_some(detail, |d, t| d.child(div().text_size(u(text::XS)).line_height(relative(1.)).text_color(theme::text_tertiary()).child(t)))
                 .child(div().flex_1())
-                                .child(copy)
+                .child(quote)
+                .child(copy)
                 .child(when)
         };
         let body =

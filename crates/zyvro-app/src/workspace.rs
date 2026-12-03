@@ -1308,7 +1308,7 @@ impl Workspace {
                 self.close_overlays(window, cx);
                 self.add_project(root.clone(), window, cx);
             }
-            None => self.notify_error("Dépose un dossier", "Un projet s’ouvre depuis son dossier, pas depuis un fichier.", cx),
+            None => self.notify("Dépose un dossier", "Un projet s’ouvre depuis son dossier. Pour joindre un fichier à un message, dépose-le sur le champ du fil.", cx),
         }
     }
 

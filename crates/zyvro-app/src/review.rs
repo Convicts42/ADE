@@ -639,14 +639,30 @@ impl Workspace {
         }
     }
 
-    /// Ouvre le fichier avec l'application par défaut : celui du dossier de
-    /// travail de la tâche s'il existe encore, sinon celui du projet.
-    fn open_file(&mut self, index: usize, cx: &mut Context<Self>) {
-        let (Some(path), Some(task)) = (self.file_path(index), self.review.as_ref().map(|r| r.task)) else { return };
+    /// Le fichier sur le disque : celui du dossier de travail de la tâche s'il
+    /// existe encore, sinon celui du projet.
+    fn file_on_disk(&self, index: usize) -> Option<(String, std::path::PathBuf)> {
+        let (path, task) = (self.file_path(index)?, self.review.as_ref()?.task);
         let root = self.engine.root().to_path_buf();
         let place = git::task_dir(&root, task).map(|d| d.join(&path)).filter(|p| p.exists()).unwrap_or_else(|| root.join(&path));
+        Some((path, place))
+    }
+
+    /// Ouvre le fichier avec l'application par défaut.
+    fn open_file(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some((path, place)) = self.file_on_disk(index) else { return };
         if place.exists() {
             cx.open_with_system(&place);
+        } else {
+            self.notify("Fichier introuvable", &format!("{path} n’existe pas (ou plus) dans le projet."), cx);
+        }
+    }
+
+    /// Montre le fichier dans son dossier (Explorateur, Finder).
+    fn reveal_file(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some((path, place)) = self.file_on_disk(index) else { return };
+        if place.exists() {
+            cx.reveal_path(&place);
         } else {
             self.notify("Fichier introuvable", &format!("{path} n’existe pas (ou plus) dans le projet."), cx);
         }
@@ -1001,7 +1017,7 @@ fn header(task: &Task, flag: Option<Flag>, live: Option<&AgentInfo>, panel: bool
                         .text_size(u(text::XS))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme::text_tertiary())
-                        .child(div().font_family(theme::font_mono()).child(task.id.to_string()))
+                        .child(ui::copy_id("review-id", task.id.to_string()))
                         .child(div().text_color(theme::text_disabled()).child("·"))
                         .child("Revue de la tâche")
                         .child(div().flex_1())
@@ -1066,7 +1082,7 @@ fn header(task: &Task, flag: Option<Flag>, live: Option<&AgentInfo>, panel: bool
                         .child(div().flex_none().child(facts.join(" · ")))
                         .child(div().flex_none().text_color(theme::text_disabled()).child("·"))
                         .child(ui::icon(IconName::Branch, 12., theme::text_disabled()))
-                        .child(ui::mono(git::task_branch(task.id)).truncate()),
+                        .child(ui::copy_id("review-branch", git::task_branch(task.id)).min_w_0()),
                 ),
         )
 }
@@ -1356,7 +1372,11 @@ fn checks_body(run: Option<&CheckRun>, running: bool) -> Div {
                             .child(div().w(u(GATE_W)).flex_none().text_size(u(text::SM)).font_weight(FontWeight::SEMIBOLD).child(ui::capitalize(res.gate.label())))
                             .child(div().flex_1().min_w_0().truncate().child(ui::mono(res.command.clone())))
                             .child(meta_text(ui::elapsed(res.duration_ms)))
-                            .child(ui::pill(ui::capitalize(res.status.label()), tone, true)),
+                            .child(ui::pill(ui::capitalize(res.status.label()), tone, true))
+                            // La sortie entière, pour la coller ailleurs (seules les dernières lignes s'affichent).
+                            .when(res.status != CheckStatus::Passed && !res.output.trim().is_empty(), |d| {
+                                d.child(ui::copy_button(format!("check-out-{:?}-{}", res.gate, res.duration_ms), res.output.clone()))
+                            }),
                     )
                     .when(res.status != CheckStatus::Passed && !shown.is_empty(), |d| {
                         d.child(
@@ -1636,7 +1656,11 @@ fn file_card(index: usize, file: &FileView, open: bool, shown: usize, panel: boo
             })),
         )
         .when(!file.deleted, |d| {
-            d.child(ui::icon_button(("diff-open", index), IconName::External, "Ouvrir dans l’éditeur").on_click(cx.listener(move |this, _, _, cx| {
+            d.child(ui::icon_button(("diff-reveal", index), IconName::Folder, crate::platform::reveal_label()).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.reveal_file(index, cx);
+            })))
+            .child(ui::icon_button(("diff-open", index), IconName::External, "Ouvrir avec l’application par défaut").on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.open_file(index, cx);
             })))

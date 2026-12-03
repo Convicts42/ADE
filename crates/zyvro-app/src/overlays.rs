@@ -364,7 +364,7 @@ impl Workspace {
                 let path = root.display().to_string();
                 let closable = self.slots.len() > 1;
                 let mut v = vec![
-                    entry("ctx-reveal", IconName::Folder, "Ouvrir le dossier dans l’Explorateur", &[], false)
+                    entry("ctx-reveal", IconName::Folder, crate::platform::open_folder_label(), &[], false)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.context_menu = None;
                             cx.open_with_system(&root);
@@ -692,6 +692,6 @@ pub(crate) fn file_drop_hint() -> impl IntoElement {
                 .border_dashed()
                 .border_color(theme::action_primary())
                 .child(ui::icon(IconName::Folder, 20., Tone::Accent.text()))
-                .child(div().text_size(u(text::MD)).font_weight(FontWeight::MEDIUM).child("Dépose le dossier pour l’ouvrir comme projet")),
+                .child(div().text_size(u(text::MD)).font_weight(FontWeight::MEDIUM).child("Dépose un dossier pour l’ouvrir comme projet, ou un fichier sur le champ pour le joindre")),
         )
 }
