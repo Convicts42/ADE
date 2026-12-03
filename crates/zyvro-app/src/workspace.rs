@@ -1002,7 +1002,7 @@ impl Workspace {
                 let paused = !self.agents.paused();
                 self.agents.set_paused(paused);
                 if paused {
-                    self.notify("Agents suspendus", "Plus aucun lancement ; ceux qui travaillent finissent leur tâche.", cx);
+                    self.notify("Agents suspendus", "Plus aucun lancement, même après un redémarrage ; ceux qui travaillent finissent leur tâche.", cx);
                 } else {
                     self.notify("Agents repris", "Le manager et les sessions reprennent le travail en attente.", cx);
                 }

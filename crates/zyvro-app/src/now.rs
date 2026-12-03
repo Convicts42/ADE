@@ -431,9 +431,21 @@ impl Workspace {
             ui::button_icon("agents-toggle", IconName::Play, "Reprendre les agents", ButtonKind::Primary, false)
         } else {
             ui::button_icon("agents-toggle", IconName::Pause, "Suspendre", ButtonKind::Secondary, false)
-                .tooltip(ui::tooltip("Ceux qui travaillent finissent leur tâche ; aucun autre ne part."))
+                .tooltip(ui::tooltip("Ceux qui travaillent finissent leur tâche ; aucun autre ne part, même après un redémarrage."))
         }
         .on_click(cx.listener(|this, _, w, cx| this.run(Action::ToggleAgents, w, cx)));
+        // Tout arrêter : les agents au travail aussi, tout de suite.
+        let working = !self.agents.agents().is_empty();
+        let toggle = div().flex().items_center().gap(u(sp::S4)).when(working, |d| {
+            d.child(
+                ui::button("agents-stop-all", "Tout arrêter", ButtonKind::Ghost, None, false)
+                    .tooltip(ui::tooltip("Suspend les lancements et arrête tout de suite les agents au travail ; leurs tâches reprennent quand tu reprends."))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.agents.stop_everything();
+                        this.notify("Tout est arrêté", "Les agents sont suspendus ; « Reprendre les agents » relance leurs tâches là où elles en étaient.", cx);
+                    })),
+            )
+        }).child(toggle);
 
         let mut page: Vec<AnyElement> = Vec::new();
         if let Some(away) = self.away.clone().filter(|a| a.root == self.engine.root()) {
@@ -766,7 +778,8 @@ fn bench_card(a: AgentInfo, intent: Option<IntentId>, about: String, now: u64, o
                                 .child(stopwatch(now.saturating_sub(a.started_at))),
                         )
                         .child(div().text_size(u(text::XS)).text_color(theme::text_disabled()).child("durée")),
-                ),
+                )
+                .when_some(task, |d, task| d.child(crate::progress::stop_button(0, task, cx))),
         )
         .child(if shown.is_empty() {
             div()

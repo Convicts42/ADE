@@ -166,6 +166,9 @@ pub struct PolicySet {
     /// Plafond donné à chaque nouvelle intention, en % de la semaine Claude (0 : sans plafond).
     #[serde(default)]
     pub intent_cap: Option<u8>,
+    /// Suspendre (true) ou reprendre (false) le lancement des agents.
+    #[serde(default)]
+    pub paused: Option<bool>,
 }
 
 /// Lancer ou arrêter le pilote automatique.
@@ -1160,6 +1163,9 @@ fn policy_set(state: &ProjectState, actor: &Actor, input: PolicySet) -> Result<O
     }
     if let Some(cap) = input.intent_cap {
         policy.intent_cap = cap;
+    }
+    if let Some(paused) = input.paused {
+        policy.paused = paused;
     }
     let policy = policy.normalized();
     require(policy != state.policy, "ces réglages sont déjà en place")?;

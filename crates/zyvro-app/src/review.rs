@@ -338,6 +338,24 @@ impl Workspace {
     }
 
     /// Clore une tâche sans rien fusionner : déjà faite, ou devenue sans objet.
+    /// Arrête une tâche tout de suite : sa session ou sa relecture s'arrête, elle attend « Relancer ».
+    pub(crate) fn stop_task(&mut self, task: TaskId, cx: &mut Context<Self>) {
+        match self.agents.stop_task(task) {
+            Ok(()) => self.notify_success(&format!("{task} arrêtée"), "Elle ne repart pas seule ; « Relancer » la reprend, avec ce qui est déjà fait.", cx),
+            Err(e) => self.notify_error("Arrêt impossible", &e, cx),
+        }
+        cx.notify();
+    }
+
+    /// Relance une tâche arrêtée ou en échec, dans une conversation neuve.
+    pub(crate) fn retry_task(&mut self, task: TaskId, cx: &mut Context<Self>) {
+        match self.agents.retry_task(task) {
+            Ok(()) => self.notify_success(&format!("{task} relancée"), "Elle repart dès qu’une session est libre ; son emplacement garde ce qui est déjà fait.", cx),
+            Err(e) => self.notify_error("Relance impossible", &e, cx),
+        }
+        cx.notify();
+    }
+
     fn close_task(&mut self, task: TaskId, cx: &mut Context<Self>) {
         match self.engine.call(&Actor::Human, tools::TASK_UPDATE, json!({ "task": task, "close": "Close par toi : rien à fusionner" })) {
             Ok(_) => self.notify("Tâche close", "Elle ne retient plus la livraison de son intention.", cx),
@@ -981,9 +999,22 @@ fn header(task: &Task, flag: Option<Flag>, live: Option<&AgentInfo>, panel: bool
                         .when_some(flag, |d, f| d.child(ui::pill(f.label(), Some(ui::flag_tone(f)), true)))
                         .children(worker_mark(task, live))
                         .child(div().flex_1())
+                        .when(live.is_some() && !task.done(), |d| {
+                            let id = task.id;
+                            d.child(
+                                ui::button_icon("review-stop-task", IconName::Pause, "Arrêter", ButtonKind::Secondary, true)
+                                    .tooltip(ui::tooltip("Arrête sa session tout de suite ; « Relancer » la reprend, avec ce qui est déjà fait"))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.stop_task(id, cx))),
+                            )
+                        })
                         .when(closable(task, flag), |d| {
                             let id = task.id;
                             d.child(
+                                ui::button_icon("review-retry-task", IconName::Play, "Relancer", ButtonKind::Primary, true)
+                                    .tooltip(ui::tooltip("Une conversation neuve ; son emplacement de travail garde ce qui est déjà fait"))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.retry_task(id, cx))),
+                            )
+                            .child(
                                 ui::button("review-close-task", "Clore : déjà faite", ButtonKind::Secondary, None, true)
                                     .tooltip(ui::tooltip("Rien à fusionner : la tâche est close et ne retient plus la livraison de l’intention"))
                                     .on_click(cx.listener(move |this, _, _, cx| this.close_task(id, cx))),

@@ -146,6 +146,8 @@ pub struct StartBlocker {
     pub below_limit: bool,
     /// Le dossier n'est pas un dépôt Git : l'initialiser relance tout.
     pub needs_git: bool,
+    /// L'outil de ce fournisseur manque (pas installé, pas dans le PATH).
+    pub needs_cli: Option<Provider>,
 }
 
 struct Running {
@@ -204,6 +206,13 @@ struct Book {
     budget_stopped: HashSet<(IntentId, u8)>,
     /// Ce qu'une session reprise doit savoir de son interruption.
     resume_note: BTreeMap<TaskId, &'static str>,
+    /// Intentions dont tu as arrêté le manager : son tour coupé n'est pas repris seul.
+    manager_halted: HashSet<IntentId>,
+    /// Les outils introuvables au démarrage (Claude Code, Codex), et pourquoi.
+    missing_cli: BTreeMap<Provider, String>,
+    /// Le réglage « agents suspendus », relu à chaque tour : `paused()` ne lit
+    /// jamais le moteur (l'interface l'appelle parfois en pleine lecture du moteur).
+    policy_paused: bool,
 }
 
 struct Inner {
@@ -233,7 +242,8 @@ impl Orchestrator {
     /// Démarre l'orchestrateur sur le runtime du serveur MCP.
     pub fn start(engine: Arc<Engine>, mcp: &McpServer, config: AgentsConfig) -> Self {
         let git = AtomicBool::new(engine.root().join(".git").exists());
-        let book = Book { paused: !config.enabled, ..Book::default() };
+        let policy_paused = engine.read(|s| s.policy.paused);
+        let book = Book { paused: !config.enabled, policy_paused, ..Book::default() };
         let inner = Arc::new(Inner {
             engine,
             mcp: mcp.access(),
@@ -271,17 +281,28 @@ impl Orchestrator {
     /// qui les retient toutes (sans rien changer).
     pub fn start_blocker(&self) -> Option<StartBlocker> {
         let inner = &self.inner;
-        let say = |short: &str, long: String, below_limit: bool| Some(StartBlocker { short: short.to_owned(), long, below_limit, needs_git: false });
+        let say = |short: &str, long: String, below_limit: bool| Some(StartBlocker { short: short.to_owned(), long, below_limit, needs_git: false, needs_cli: None });
         if !inner.git() {
             return Some(StartBlocker {
                 short: "pas de dépôt Git".to_owned(),
                 long: "ce dossier n’est pas un dépôt Git (il n’a pas de .git) : chaque session travaille dans sa propre copie Git du projet. Initialise Git ici, ou ouvre dans Atlas Editor le dossier où le dépôt est cloné.".to_owned(),
                 below_limit: false,
                 needs_git: true,
+                needs_cli: None,
             });
         }
-        if inner.book().paused {
-            return say("agents suspendus", "les agents sont suspendus (palette : « Suspendre ou reprendre les agents »).".to_owned(), false);
+        let missing = inner.book().missing_cli.get(&Provider::Claude).cloned();
+        if let Some(why) = missing {
+            return Some(StartBlocker {
+                short: "Claude Code introuvable".to_owned(),
+                long: format!("{why} : les sessions ne peuvent pas partir. {}", crate::clis::install_hint(Provider::Claude)),
+                below_limit: false,
+                needs_git: false,
+                needs_cli: Some(Provider::Claude),
+            });
+        }
+        if inner.paused() {
+            return say("agents suspendus", "les agents sont suspendus (« Reprendre », dans la barre d’état ou la palette).".to_owned(), false);
         }
         if inner.max_sessions() == 0 {
             return say("aucune session permise", "aucune session n’est permise (ZYVRO_MAX_SESSIONS=0).".to_owned(), false);
@@ -372,12 +393,118 @@ impl Orchestrator {
     }
 
     pub fn paused(&self) -> bool {
-        self.inner.book().paused
+        self.inner.paused()
     }
 
-    /// Suspend ou reprend le lancement des agents (ceux qui travaillent continuent).
+    /// L'outil de ce fournisseur manque au démarrage : pourquoi, et comment l'installer.
+    pub fn missing_cli(&self, provider: Provider) -> Option<String> {
+        self.inner.book().missing_cli.get(&provider).map(|why| format!("{why}. {}", crate::clis::install_hint(provider)))
+    }
+
+    /// Le fournisseur du manager de ce projet (Codex ou Claude Code).
+    pub fn manager_provider(&self) -> Provider {
+        self.inner.manager_provider()
+    }
+
+    /// Suspend ou reprend le lancement des agents (ceux qui travaillent
+    /// continuent). La pause est un réglage du projet : elle tient après un redémarrage.
     pub fn set_paused(&self, paused: bool) {
-        self.inner.book().paused = paused;
+        {
+            let mut book = self.inner.book();
+            if !paused {
+                book.paused = false;
+            }
+            book.policy_paused = paused;
+        }
+        if self.inner.engine.read(|s| s.policy.paused) != paused {
+            self.inner.system(tools::POLICY_SET, json!({ "paused": paused }));
+        }
+        self.inner.engine.poke();
+    }
+
+    /// Suspend les lancements et arrête tout de suite les agents au travail ;
+    /// leurs tâches reprendront dans leur conversation quand tu reprendras.
+    pub fn stop_everything(&self) {
+        self.set_paused(true);
+        self.stop_all();
+    }
+
+    /// Arrête une tâche tout de suite (sa session, ou sa relecture) ; elle
+    /// ne repart pas seule, même après un redémarrage : « Relancer » la reprend.
+    pub fn stop_task(&self, task: TaskId) -> Result<(), String> {
+        let inner = &self.inner;
+        let (stage, closed) = inner.engine.read(|s| s.tasks.get(&task).map(|t| (t.stage, t.closed.is_some()))).ok_or_else(|| format!("{task} est introuvable"))?;
+        if closed || stage >= Stage::Merged {
+            return Err(format!("{task} est déjà finie"));
+        }
+        let stops: Vec<oneshot::Sender<()>> = {
+            let mut guard = inner.book();
+            let book = &mut *guard;
+            book.held_tasks.insert(task);
+            [book.sessions.get_mut(&task), book.reviewers.get_mut(&task)].into_iter().flatten().filter_map(|r| r.stop.take()).collect()
+        };
+        inner
+            .engine
+            .call(&Actor::System, tools::TASK_UPDATE, json!({ "task": task, "flag": "interrupted", "activity": "Arrêtée à ta demande : « Relancer » la reprend" }))
+            .map_err(|e| e.to_string())?;
+        for stop in stops {
+            let _ = stop.send(());
+        }
+        // Ses demandes encore ouvertes n'ont plus personne pour attendre la réponse.
+        let open: Vec<DecisionId> = inner.engine.read(|s| s.open_decisions().filter(|d| d.task == Some(task) && d.kind.is_permission()).map(|d| d.id).collect());
+        for id in open {
+            inner.engine.expire(id, "La tâche a été arrêtée.");
+        }
+        inner.engine.poke();
+        Ok(())
+    }
+
+    /// Relance une tâche arrêtée, en échec ou laissée : conversation neuve,
+    /// son emplacement de travail garde ce qui est déjà fait.
+    pub fn retry_task(&self, task: TaskId) -> Result<(), String> {
+        let inner = &self.inner;
+        let ok = inner.engine.read(|s| s.tasks.get(&task).is_some_and(|t| t.closed.is_none() && t.stage < Stage::Merged));
+        if !ok {
+            return Err(format!("{task} est finie : rien à relancer"));
+        }
+        {
+            let mut book = inner.book();
+            if book.sessions.contains_key(&task) {
+                return Err(format!("{task} travaille déjà"));
+            }
+            book.held_tasks.remove(&task);
+            book.conversations.remove(&task);
+            book.fresh.insert(task);
+        }
+        inner
+            .engine
+            .call(&Actor::System, tools::TASK_UPDATE, json!({ "task": task, "clear_flag": true, "release_agent": true, "stage": "ready", "activity": "Relancée à ta demande" }))
+            .map_err(|e| e.to_string())?;
+        // Ce qui demandait quoi faire de cette tâche est réglé.
+        let open: Vec<DecisionId> = inner.engine.read(|s| {
+            s.open_decisions().filter(|d| d.task == Some(task) && matches!(d.kind, DecisionKind::Fail | DecisionKind::Stuck | DecisionKind::Budget)).map(|d| d.id).collect()
+        });
+        for id in open {
+            inner.engine.expire(id, "Relancée à ta demande.");
+        }
+        inner.engine.poke();
+        Ok(())
+    }
+
+    /// Le manager travaille sur cette intention : il s'arrête, sans reprendre
+    /// seul. Écrire dans le fil le relance.
+    pub fn stop_manager(&self, intent: IntentId) -> bool {
+        let Some(stop) = self.inner.take_stop(AgentKind::Manager, &intent.to_string()) else { return false };
+        self.inner.book().manager_halted.insert(intent);
+        let _ = stop.send(());
+        self.inner.say(intent, "Manager arrêté à ta demande. Écris-lui pour qu’il reprenne.".to_owned());
+        true
+    }
+
+    /// Livre l'intention avec ce qui est fait : ce qui n'a pas commencé ou
+    /// pas abouti est laissé (clos), et ses sessions s'arrêtent.
+    pub fn deliver_done(&self, intent: IntentId) {
+        self.inner.deliver_what_is_done(intent);
         self.inner.engine.poke();
     }
 
@@ -444,6 +571,17 @@ fn action_id(verb: &str, target: impl std::fmt::Display) -> String {
 impl Inner {
     fn book(&self) -> MutexGuard<'_, Book> {
         self.book.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// L'amont relu en dernier, sans garder le verrou des agents.
+    fn upstream_now(&self) -> Option<git::Upstream> {
+        self.book().upstream.clone()
+    }
+
+    /// Plus rien ne part : réglage du projet, ou agents coupés au démarrage.
+    fn paused(&self) -> bool {
+        let book = self.book();
+        book.paused || book.policy_paused
     }
 
     fn git(&self) -> bool {
@@ -1041,6 +1179,53 @@ impl Inner {
         }
     }
 
+    /// Ce qui reste n'est pas fait : laissé (clos), ses sessions arrêtées ;
+    /// l'intention se livre avec ce qui est fusionné.
+    fn deliver_what_is_done(&self, intent: IntentId) {
+        let open: Vec<TaskId> =
+            self.engine.read(|s| s.tasks.values().filter(|t| t.intent == intent && t.closed.is_none() && t.stage < Stage::Review).map(|t| t.id).collect());
+        {
+            let mut book = self.book();
+            for task in &open {
+                if let Some(stop) = book.sessions.get_mut(task).and_then(|r| r.stop.take()) {
+                    let _ = stop.send(());
+                }
+            }
+        }
+        for task in open {
+            self.system(tools::TASK_UPDATE, json!({ "task": task, "close": "Laissée : l’intention est livrée avec ce qui est fait" }));
+        }
+    }
+
+    /// Une intention abandonnée s'arrête vraiment : son manager, ses sessions
+    /// et ses relecteurs s'arrêtent, ses décisions encore ouvertes se closent.
+    fn sweep_dropped(&self) {
+        let (dropped, decisions) = self.engine.read(dropped_leftovers);
+        if dropped.is_empty() {
+            return;
+        }
+        for id in decisions {
+            self.engine.expire(id, "L’intention est abandonnée.");
+        }
+        let manager = self.book().manager.as_ref().and_then(|m| m.info.target.parse::<IntentId>().ok()).filter(|i| dropped.contains(i));
+        if let Some(intent) = manager
+            && let Some(stop) = self.take_stop(AgentKind::Manager, &intent.to_string())
+        {
+            let _ = stop.send(());
+        }
+        let busy: HashSet<TaskId> = {
+            let book = self.book();
+            book.sessions.iter().chain(book.reviewers.iter()).filter(|(_, r)| r.stop.is_some()).map(|(t, _)| *t).collect()
+        };
+        if busy.is_empty() {
+            return;
+        }
+        let gone: HashSet<IntentId> = self.engine.read(|s| busy.iter().filter_map(|t| s.tasks.get(t)).map(|t| t.intent).filter(|i| dropped.contains(i)).collect());
+        for intent in gone {
+            self.stop_intent_agents(intent);
+        }
+    }
+
     /// Arrête les agents qui travaillent pour une intention (sessions, relecteurs).
     fn stop_intent_agents(&self, intent: IntentId) {
         let tasks: HashSet<TaskId> = self.engine.read(|s| s.tasks.values().filter(|t| t.intent == intent).map(|t| t.id).collect());
@@ -1208,6 +1393,19 @@ impl Inner {
     }
 
     async fn run(self: Arc<Self>) {
+        // Les outils sont-ils là ? Vu avant le premier lancement : ce qui manque
+        // se dit tout de suite, plutôt qu'en un échec par agent.
+        if self.config.enabled {
+            let programs = [(Provider::Claude, self.config.claude.clone()), (Provider::Codex, self.config.codex.clone())];
+            if let Ok(found) = tokio::task::spawn_blocking(move || programs.map(|(p, program)| (p, crate::clis::missing(&program)))).await {
+                let mut book = self.book();
+                for (provider, why) in found {
+                    if let Some(why) = why {
+                        book.missing_cli.insert(provider, why);
+                    }
+                }
+            }
+        }
         self.start_git_upkeep();
         // Les réponses déjà données avant ce démarrage ne sont pas rejouées.
         let resolved: Vec<DecisionId> = self.engine.read(|s| {
@@ -1271,6 +1469,11 @@ impl Inner {
                 json!({ "task": task, "stage": "ready", "release_agent": true, "clear_flag": true, "activity": "Reprise : Atlas Editor avait été fermé pendant la session" }),
             );
         }
+        // Un tour du manager coupé par la fermeture : le fil lui revient, sauf si
+        // une question ou un échec attend déjà ta réponse sur ce fil.
+        for (intent, upto) in self.engine.read(cut_turns) {
+            let _ = self.engine.record(vec![EventKind::IntentRead { intent, upto }]);
+        }
         // Une vérification ou une relecture interrompue par la fermeture sera refaite.
         let interrupted: Vec<(TaskId, Vec<Value>)> = self.engine.read(|s| {
             s.tasks_in(Stage::Review)
@@ -1291,7 +1494,10 @@ impl Inner {
     }
 
     fn tick(self: &Arc<Self>) {
+        let policy_paused = self.engine.read(|s| s.policy.paused);
+        self.book().policy_paused = policy_paused;
         self.apply_system_answers();
+        self.sweep_dropped();
         self.enforce_budgets();
         self.watch();
         if self.git() {
@@ -1303,7 +1509,7 @@ impl Inner {
         if self.git() {
             self.advance_reviews();
         }
-        if self.book().paused {
+        if self.paused() {
             return;
         }
         self.maybe_follow_roadmap();
@@ -1404,22 +1610,7 @@ impl Inner {
                         self.notice(format!("{intent} : plafond relevé à {} à ta demande, les sessions reprennent.", budget::cap_label(raised.max(cap))));
                     }
                     // Plafond atteint : ce qui reste est laissé, l'intention se livre avec ce qui est fait.
-                    "deliver" => {
-                        let open: Vec<TaskId> = self.engine.read(|s| {
-                            s.tasks.values().filter(|t| t.intent == intent && t.closed.is_none() && t.stage < Stage::Review).map(|t| t.id).collect()
-                        });
-                        {
-                            let mut book = self.book();
-                            for task in &open {
-                                if let Some(stop) = book.sessions.get_mut(task).and_then(|r| r.stop.take()) {
-                                    let _ = stop.send(());
-                                }
-                            }
-                        }
-                        for task in open {
-                            self.system(tools::TASK_UPDATE, json!({ "task": task, "close": "Laissée : plafond de l’intention atteint, livrée avec ce qui est fait" }));
-                        }
-                    }
+                    "deliver" => self.deliver_what_is_done(intent),
                     "accept" => {
                         self.system(tools::INTENT_UPDATE, json!({ "intent": intent, "status": "done" }));
                         // Une livraison validée qui remplit tous les critères de son jalon l'atteint.
@@ -1678,7 +1869,7 @@ impl Inner {
             if let Some((intent, note)) = bilan
                 && self.quota(self.manager_provider()) == QuotaGate::Open
             {
-                if self.book().manager.is_none() && !self.book().paused {
+                if self.book().manager.is_none() && !self.paused() {
                     self.start_manager(intent, Some(note));
                 }
                 continue;
@@ -1703,7 +1894,7 @@ impl Inner {
             (
                 book.sessions.keys().copied().collect::<HashSet<TaskId>>(),
                 book.review_skipped.clone(),
-                book.paused,
+                book.paused || book.policy_paused,
                 book.reviewers.len(),
             )
         };
@@ -1770,6 +1961,13 @@ impl Inner {
                 }
                 ReviewStep::StartReview => {
                     if paused || free == 0 || self.book().reviewers.contains_key(&task.id) {
+                        continue;
+                    }
+                    // Son outil manque : tu relis sans lui, et tu sais pourquoi.
+                    let missing = self.book().missing_cli.get(&reviewer).cloned();
+                    if let Some(why) = missing {
+                        self.book().review_skipped.insert(task.id, format!("{why} : pas de relecture croisée. {}", crate::clis::install_hint(reviewer)));
+                        self.engine.poke();
                         continue;
                     }
                     // Le relecteur tourne sur l'abonnement de son fournisseur.
@@ -2334,6 +2532,11 @@ impl Inner {
             return;
         }
         let Some(intent) = self.engine.read(|s| s.intents.values().find(|i| i.awaits_manager() && !awaits_other_answers(s, i)).cloned()) else { return };
+        // Son outil manque : le fil le dit, plutôt qu'un échec à chaque message.
+        let provider = self.manager_provider();
+        if self.book().missing_cli.contains_key(&provider) {
+            return;
+        }
         // Le manager tourne sur l'abonnement de son fournisseur : même règle que les sessions.
         if self.quota(self.manager_provider()) != QuotaGate::Open {
             return;
@@ -2560,7 +2763,9 @@ impl Inner {
         if !self.git() {
             prompt.push_str("\n\n");
             prompt.push_str(NO_GIT_NOTE);
-        } else if let Some(up) = self.book().upstream.clone().filter(|_| self.engine.read(|s| s.policy.publish)) {
+        } else if let Some(up) = self.upstream_now()
+            && self.engine.read(|s| s.policy.publish)
+        {
             prompt.push_str("\n\n");
             prompt.push_str(&remote_note(&up));
         }
@@ -2589,10 +2794,23 @@ impl Inner {
         let posted = reply.as_ref().is_some_and(|text| {
             self.engine.call(&Actor::Manager, tools::INTENT_MESSAGE, json!({ "intent": intent.id, "text": text.trim() })).is_ok()
         });
+        // Arrêté avant sa réponse (Atlas Editor fermé, pas par toi) : ce que tu
+        // as écrit lui revient au prochain tour au lieu de rester sans réponse.
+        let halted = self.book().manager_halted.remove(&intent.id);
+        if !posted && outcome.stopped && !halted {
+            let _ = self.engine.record(vec![EventKind::IntentRead { intent: intent.id, upto: intent.after_last_reply() }]);
+        }
         if !posted && !outcome.stopped {
             let why = match outcome.error {
                 Some(e) => format!("Le manager n’a pas pu travailler : {e}"),
-                None => "Le manager s’est arrêté sans répondre.".to_owned(),
+                None => match crate::clis::err_tail(&log, 6) {
+                    Some(tail) => format!("Le manager s’est arrêté sans répondre. Ses dernières erreurs :\n{tail}"),
+                    None => "Le manager s’est arrêté sans répondre.".to_owned(),
+                },
+            };
+            let why = match crate::clis::login_hint(provider, &why) {
+                Some(hint) => format!("{hint}\n\n{why}"),
+                None => why,
             };
             self.system(
                 tools::ASK_HUMAN,
@@ -2920,8 +3138,14 @@ impl Inner {
         };
 
         if outcome.stopped {
-            // Arrêt demandé (fermeture d'Atlas Editor) : la tâche sera reprise.
-            self.system(tools::TASK_UPDATE, json!({ "task": task.id, "stage": "ready", "release_agent": true, "activity": "Session interrompue ; elle reprendra" }));
+            let held = self.book().held_tasks.contains(&task.id) || current.closed.is_some();
+            if held {
+                // Arrêtée par toi, le chien de garde ou une livraison : son état est déjà dit.
+                self.system(tools::TASK_UPDATE, json!({ "task": task.id, "stage": "ready", "release_agent": true }));
+            } else {
+                // Arrêt demandé (fermeture d'Atlas Editor, tout arrêter) : la tâche sera reprise.
+                self.system(tools::TASK_UPDATE, json!({ "task": task.id, "stage": "ready", "release_agent": true, "activity": "Session interrompue ; elle reprendra" }));
+            }
         } else if lane == Lane::Subscription && spent_now > budget && current.stage < Stage::Review {
             self.book().held_tasks.insert(task.id);
             self.system(tools::TASK_UPDATE, json!({ "task": task.id, "flag": "interrupted", "release_agent": true, "activity": "Budget atteint" }));
@@ -2946,7 +3170,15 @@ impl Inner {
                 json!({ "task": task.id, "stage": "ready", "release_agent": true, "activity": "Limite Claude atteinte : reprise après sa réinitialisation" }),
             );
         } else if outcome.error.is_some() || outcome.failed {
-            let why = outcome.error.or(outcome.last_message).unwrap_or_else(|| "La session s’est arrêtée en erreur.".into());
+            let why = outcome
+                .error
+                .or(outcome.last_message)
+                .or_else(|| crate::clis::err_tail(&log, 6).map(|tail| format!("La session s’est arrêtée en erreur :\n{tail}")))
+                .unwrap_or_else(|| "La session s’est arrêtée en erreur.".into());
+            let why = match crate::clis::login_hint(Provider::Claude, &why) {
+                Some(hint) => format!("{hint}\n\n{why}"),
+                None => why,
+            };
             self.fail_task(&current, &why, Some(&log));
         } else if let Some(why) = self.nothing_to_review(&current, &workdir).await {
             // Rien à relire ni à fusionner : l'humain voit pourquoi, au lieu d'une
@@ -3014,7 +3246,7 @@ impl Inner {
                 "actions": [
                     { "id": action_id("close", task.id), "label": "Clore : déjà fait", "key": "C", "variant": "primary" },
                     { "id": action_id("retry", task.id), "label": "Relancer", "key": "E", "variant": "secondary" },
-                    { "id": action_id("stop", task.id), "label": "Laisser en l’état", "key": "X", "variant": "danger" }
+                    { "id": action_id("stop", task.id), "label": "Laisser en l’état", "key": "X", "variant": "ghost" }
                 ]
             }),
         );
@@ -3036,7 +3268,7 @@ impl Inner {
                 "facts": facts,
                 "actions": [
                     { "id": action_id("retry", task.id), "label": "Relancer", "key": "E", "variant": "primary" },
-                    { "id": action_id("stop", task.id), "label": "Laisser en l’état", "key": "X", "variant": "danger" }
+                    { "id": action_id("stop", task.id), "label": "Laisser en l’état", "key": "X", "variant": "ghost" }
                 ]
             }),
         );
@@ -3338,6 +3570,24 @@ fn truncate(s: &str, max: usize) -> String {
 
 /// Une tâche qu'une session peut prendre : prête, libre, sans exception, et
 /// dont l'intention n'a pas été abandonnée.
+/// Les intentions abandonnées, et leurs décisions encore ouvertes (à clore).
+fn dropped_leftovers(s: &ProjectState) -> (HashSet<IntentId>, Vec<DecisionId>) {
+    let dropped: HashSet<IntentId> = s.intents.values().filter(|i| i.status == IntentStatus::Dropped).map(|i| i.id).collect();
+    let decisions = s.open_decisions().filter(|d| s.intent_of(d).is_some_and(|i| dropped.contains(&i))).map(|d| d.id).collect();
+    (dropped, decisions)
+}
+
+/// Les tours du manager coupés par une fermeture, à lui rendre (intention, où
+/// reprendre le fil) ; pas ceux où une question ou un échec t'attend déjà.
+fn cut_turns(s: &ProjectState) -> Vec<(IntentId, usize)> {
+    s.intents
+        .values()
+        .filter(|i| i.turn_cut_short())
+        .filter(|i| !s.open_decisions().any(|d| d.intent == Some(i.id) && matches!(d.kind, DecisionKind::Question | DecisionKind::Fail)))
+        .map(|i| (i.id, i.after_last_reply()))
+        .collect()
+}
+
 fn startable(s: &ProjectState, t: &Task) -> bool {
     t.stage == Stage::Ready
         && t.closed.is_none()
@@ -4186,7 +4436,12 @@ async fn run_agent(
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => {
-            outcome.error = Some(e.to_string());
+            let program = cmd.as_std().get_program().to_string_lossy().into_owned();
+            outcome.error = Some(if e.kind() == std::io::ErrorKind::NotFound {
+                format!("« {program} » est introuvable (ni installé, ni dans le PATH)")
+            } else {
+                format!("« {program} » ne se lance pas : {e}")
+            });
             return outcome;
         }
     };
@@ -4992,6 +5247,54 @@ Trois lacunes, feuille de route en 2 incréments." }));
         assert!(startable(&s, &s.tasks[&TaskId(1)]));
         j.call(&mut s, Actor::Human, tools::INTENT_UPDATE, json!({ "intent": "I-1", "status": "dropped" }));
         assert!(!startable(&s, &s.tasks[&TaskId(1)]));
+    }
+
+    #[test]
+    fn an_abandoned_intent_closes_what_waits_for_it() {
+        let mut s = ProjectState::default();
+        let mut j = Journal { seq: 0, at: 1_000 };
+        j.call(&mut s, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "x" }));
+        j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [{ "key": "a", "title": "A", "brief": "", "role": "implementer", "budget": 100000 }] }));
+        j.call(&mut s, Actor::Human, tools::PLAN_LAUNCH, json!({ "intent": "I-1" }));
+        j.call(&mut s, Actor::System, tools::ASK_HUMAN, json!({ "kind": "fail", "title": "T-1 en échec", "task": "T-1", "actions": [] }));
+        assert_eq!(dropped_leftovers(&s).1, Vec::<DecisionId>::new(), "pas abandonnée : rien à clore");
+        j.call(&mut s, Actor::Human, tools::INTENT_UPDATE, json!({ "intent": "I-1", "status": "dropped" }));
+        let (dropped, open) = dropped_leftovers(&s);
+        assert!(dropped.contains(&IntentId(1)));
+        assert_eq!(open.len(), 1, "l'échec de sa tâche n'attend plus personne");
+    }
+
+    #[test]
+    fn a_stopped_task_waits_for_relaunch_even_after_a_restart() {
+        let mut s = ProjectState::default();
+        let mut j = Journal { seq: 0, at: 1_000 };
+        j.call(&mut s, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "x" }));
+        j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [{ "key": "a", "title": "A", "brief": "", "role": "implementer", "budget": 100000 }] }));
+        j.call(&mut s, Actor::Human, tools::PLAN_LAUNCH, json!({ "intent": "I-1" }));
+        // Ce que fait stop_task, puis la fin de la session arrêtée.
+        j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-1", "flag": "interrupted", "activity": "Arrêtée à ta demande" }));
+        j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-1", "stage": "ready", "release_agent": true }));
+        assert!(!startable(&s, &s.tasks[&TaskId(1)]), "le drapeau est dans le journal : un redémarrage ne la relance pas");
+        // Ce que fait retry_task.
+        j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-1", "clear_flag": true, "release_agent": true, "stage": "ready", "activity": "Relancée" }));
+        assert!(startable(&s, &s.tasks[&TaskId(1)]));
+    }
+
+    #[test]
+    fn a_manager_turn_cut_by_a_restart_is_handed_back() {
+        let mut s = ProjectState::default();
+        let mut j = Journal { seq: 0, at: 1_000 };
+        j.call(&mut s, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "Ajoute les pluriels" }));
+        // Le manager a lu le fil, puis Atlas Editor a été fermé avant sa réponse.
+        j.record(&mut s, EventKind::IntentRead { intent: IntentId(1), upto: 1 });
+        assert!(!s.intents[&IntentId(1)].awaits_manager());
+        assert_eq!(cut_turns(&s), vec![(IntentId(1), 0)]);
+        j.record(&mut s, EventKind::IntentRead { intent: IntentId(1), upto: 0 });
+        assert!(s.intents[&IntentId(1)].awaits_manager(), "rendu : il répondra au prochain tour");
+        // Un échec du manager attend déjà ta réponse : rien n'est rendu en douce.
+        j.record(&mut s, EventKind::IntentRead { intent: IntentId(1), upto: 1 });
+        j.call(&mut s, Actor::System, tools::ASK_HUMAN, json!({ "kind": "fail", "title": "Le manager n’a pas répondu", "intent": "I-1", "actions": [] }));
+        assert_eq!(cut_turns(&s), Vec::new());
     }
 
     #[test]

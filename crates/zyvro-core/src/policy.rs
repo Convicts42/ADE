@@ -67,6 +67,10 @@ pub struct Policy {
     /// (0 : sans plafond). Au plafond, plus rien ne part pour elle sans toi.
     #[serde(default = "intent_cap")]
     pub intent_cap: u8,
+    /// Les agents sont suspendus : plus rien ne part (ceux qui travaillent finissent),
+    /// y compris après un redémarrage d'Atlas Editor.
+    #[serde(default)]
+    pub paused: bool,
 }
 
 /// Plafonds par défaut : Fable et l'effort maximal coûtent beaucoup pour un
@@ -109,7 +113,7 @@ fn intent_cap() -> u8 {
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true, chain_roadmap: false, publish: true, manager: Provider::Codex, reviewer: Provider::Codex, max_model: DEFAULT_MAX_MODEL, max_effort: DEFAULT_MAX_EFFORT, intent_cap: crate::budget::DEFAULT_CAP }
+        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true, chain_roadmap: false, publish: true, manager: Provider::Codex, reviewer: Provider::Codex, max_model: DEFAULT_MAX_MODEL, max_effort: DEFAULT_MAX_EFFORT, intent_cap: crate::budget::DEFAULT_CAP, paused: false }
     }
 }
 

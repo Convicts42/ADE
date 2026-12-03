@@ -118,6 +118,17 @@ impl Intent {
         }
     }
 
+    /// Le manager a lu le fil, mais son tour s'est arrêté avant sa réponse
+    /// (Atlas Editor fermé pendant qu'il réfléchissait) : ce que tu as écrit
+    /// depuis sa dernière réponse reste sans réponse.
+    pub fn turn_cut_short(&self) -> bool {
+        let from = self.after_last_reply();
+        matches!(self.status, IntentStatus::Open | IntentStatus::Proposed | IntentStatus::Planned | IntentStatus::Delivered)
+            && self.manager_read >= self.messages.len()
+            && from < self.messages.len()
+            && self.messages.iter().enumerate().skip(from).any(|(i, m)| Self::asks(i, m))
+    }
+
     /// Où reprend le fil après la dernière réponse du manager.
     pub fn after_last_reply(&self) -> usize {
         self.messages.iter().rposition(|m| m.from == Actor::Manager).map_or(0, |i| i + 1)
@@ -654,6 +665,27 @@ impl Task {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn un_tour_du_manager_coupe_se_reconnait() {
+        let msg = |from: Actor| Message { from, text: "x".into(), at: 0 };
+        let mut i = Intent::new_for_tests("I-1".parse().unwrap());
+        i.status = IntentStatus::Open;
+        i.messages = vec![msg(Actor::Human)];
+        i.manager_read = 1;
+        assert!(i.turn_cut_short(), "lu, jamais répondu");
+        i.messages.push(msg(Actor::Manager));
+        assert!(!i.turn_cut_short(), "il a répondu");
+        i.messages.push(msg(Actor::Human));
+        assert!(!i.turn_cut_short(), "pas encore lu : il le lira à son tour");
+        i.manager_read = 3;
+        assert!(i.turn_cut_short());
+        i.messages.push(msg(Actor::System));
+        i.manager_read = 4;
+        assert!(i.turn_cut_short(), "une note d'Atlas Editor après ne change rien");
+        i.status = IntentStatus::Dropped;
+        assert!(!i.turn_cut_short());
+    }
 
     #[test]
     fn gates_round_trip() {

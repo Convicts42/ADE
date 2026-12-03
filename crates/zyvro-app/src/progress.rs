@@ -995,6 +995,7 @@ fn session_card(i: usize, a: &AgentInfo, task: Option<&Task>, now: u64, offset: 
     });
 
     let waiting = a.steps.is_empty().then(|| div().mt(u(sp::S6)).text_size(u(text::SM)).text_color(theme::text_tertiary()).child("Elle démarre…"));
+    let stop = a.target.parse::<TaskId>().ok().map(|task| div().flex().justify_end().mt(u(sp::S5)).child(stop_button(i, task, cx)));
 
     agent_frame("agent", i, a.target.parse().ok(), cx)
         .child(agent_head(Identity::Claude, "Session Claude", task_line(a, task), now.saturating_sub(a.started_at)))
@@ -1003,7 +1004,18 @@ fn session_card(i: usize, a: &AgentInfo, task: Option<&Task>, now: u64, offset: 
         .children(budget)
         .children(trail(&a.steps, TRAIL_STEPS, offset).map(|t| t.mt(u(sp::S7 - 2.))))
         .children(waiting)
+        .children(stop)
         .into_any_element()
+}
+
+/// « Arrêter » sur la carte d'un agent au travail : sa tâche s'arrête et attend « Relancer ».
+pub(crate) fn stop_button(i: usize, task: TaskId, cx: &mut Context<Workspace>) -> gpui_kit::Stateful<Div> {
+    ui::button_icon(SharedString::from(format!("stop-{task}-{i}")), IconName::Pause, "Arrêter", ui::ButtonKind::Ghost, true)
+        .tooltip(ui::tooltip("Arrête sa session tout de suite ; « Relancer », dans sa revue, la reprend"))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.stop_task(task, cx);
+        }))
 }
 
 /// Les dernières étapes d'un agent sur un fil pointillé, la plus récente en

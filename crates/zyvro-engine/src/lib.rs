@@ -6,6 +6,7 @@
 
 pub mod checks;
 pub mod ci;
+pub mod clis;
 pub mod codex_limits;
 pub mod engine;
 pub mod git;

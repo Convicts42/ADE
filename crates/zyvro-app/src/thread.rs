@@ -1173,16 +1173,36 @@ impl Workspace {
             rows.block(div().pl(u(AUTHOR_COL)).child(self.held_bar(&stuck, b, beside, cx)));
         }
         if let Some(m) = &manager {
-            rows.block(manager_working(m, now));
+            let stop = (!archived).then(|| {
+                ui::button_icon("manager-stop", IconName::Pause, "Arrêter", ButtonKind::Ghost, true)
+                    .tooltip(ui::tooltip("Arrête son tour ; écris-lui pour qu’il reprenne"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.agents.stop_manager(id) {
+                            this.notify_success("Manager arrêté", "Écris-lui dans le fil pour qu’il reprenne.", cx);
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            });
+            rows.block(manager_working(m, now, stop));
         } else if intent.awaits_manager() {
-            let why = if !self.agents.config().enabled {
-                "les agents sont désactivés (ZYVRO_AGENTS=off)"
-            } else if self.agents.paused() {
-                "les agents sont suspendus"
-            } else {
-                "il répond dès qu’il est libre"
-            };
-            rows.event(event_line(event_icon(IconName::Clock, theme::text_tertiary()), format!("En attente du manager : {why}")));
+            let missing = self.agents.missing_cli(self.agents.manager_provider());
+            match missing {
+                Some(why) if self.agents.config().enabled => {
+                    let provider = self.agents.manager_provider();
+                    rows.block(div().pl(u(AUTHOR_COL)).child(self.missing_cli_bar(provider, why, beside, cx)));
+                }
+                _ => {
+                    let why = if !self.agents.config().enabled {
+                        "les agents sont désactivés (ZYVRO_AGENTS=off)"
+                    } else if self.agents.paused() {
+                        "les agents sont suspendus"
+                    } else {
+                        "il répond dès qu’il est libre"
+                    };
+                    rows.event(event_line(event_icon(IconName::Clock, theme::text_tertiary()), format!("En attente du manager : {why}")));
+                }
+            }
         }
         let rows = rows.finish();
 
@@ -1291,6 +1311,8 @@ impl Workspace {
         let closed = intent.status.is_closed();
         let can_revert = stats.merged > 0 && intent.status != IntentStatus::Dropped && !archived;
         let can_drop = !closed && stats.merged == 0 && !archived;
+        // Une partie est fusionnée, le reste traîne : livrer ce qui est fait.
+        let can_deliver = intent.status == IntentStatus::Planned && stats.merged > 0 && stats.merged < stats.total && !archived;
         let composer = self.composer.as_ref();
         let renaming = composer.and_then(|c| c.rename.as_ref()).filter(|r| r.intent == id).map(|r| r.input.clone());
         let menu_open = composer.is_some_and(|c| c.menu);
@@ -1398,6 +1420,19 @@ impl Workspace {
                                     }))
                                     .into_any_element(),
                             ),
+                            can_deliver.then(|| {
+                                ui::menu_item("thread-menu-deliver", IconName::Check, "Livrer ce qui est fait", false)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.close_menu(cx);
+                                        this.agents.deliver_done(id);
+                                        this.notify_success(
+                                            "Livraison de ce qui est fait",
+                                            "Les tâches pas encore abouties sont laissées ; la livraison arrive dans le fil quand ce qui est fusionné est vérifié.",
+                                            cx,
+                                        );
+                                    }))
+                                    .into_any_element()
+                            }),
                             can_revert.then(|| {
                                 ui::menu_item("thread-menu-revert", IconName::Undo, "Annuler les fusions", true)
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1894,6 +1929,29 @@ impl Workspace {
     }
 
     /// Des tâches prêtes qui ne démarrent pas : pourquoi, et quoi faire.
+    /// L'outil du manager manque : ce qui manque, et deux sorties (un shell pour
+    /// l'installer ou s'y connecter ; Claude comme manager si c'est Codex qui manque).
+    fn missing_cli_bar(&self, provider: zyvro_core::cost::Provider, why: String, stacked: bool, cx: &mut Context<Self>) -> AnyElement {
+        let mut buttons: Vec<AnyElement> = vec![
+            ui::button_icon("missing-cli-shell", IconName::Terminal, "Ouvrir un shell", ButtonKind::Primary, true)
+                .on_click(cx.listener(|this, _, w, cx| this.run(zyvro_core::Action::NewShell, w, cx)))
+                .into_any_element(),
+        ];
+        let claude_ok = self.agents.missing_cli(zyvro_core::cost::Provider::Claude).is_none();
+        if provider == zyvro_core::cost::Provider::Codex && claude_ok {
+            buttons.push(
+                ui::button("missing-cli-claude", "Prendre Claude comme manager", ButtonKind::Secondary, None, true)
+                    .on_click(cx.listener(|this, _, _, cx| match this.engine.call(&Actor::Human, tools::POLICY_SET, json!({ "manager": "claude", "reviewer": "claude" })) {
+                        Ok(_) => this.notify_success("Claude tient le manager", "Et la relecture croisée. Le manager répond dans un instant ; tu peux revenir à Codex dans les Réglages.", cx),
+                        Err(e) => this.notify_error("Refusé", &e.to_string(), cx),
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let title = format!("Le manager ne peut pas répondre : {} est introuvable", provider.label());
+        banner_with_actions(ui::banner(Tone::Attention, IconName::Alert, title, Some(why.into())), buttons, stacked).into_any_element()
+    }
+
     fn held_bar(&self, stuck: &[String], blocker: &zyvro_engine::StartBlocker, stacked: bool, cx: &mut Context<Self>) -> AnyElement {
         let who = match stuck {
             [one] => format!("{one} attend : {}", blocker.short),
@@ -1905,6 +1963,13 @@ impl Workspace {
             buttons.push(
                 ui::button_icon("held-resume", IconName::Play, "Reprendre les agents", ButtonKind::Primary, true)
                     .on_click(cx.listener(|this, _, w, cx| this.run(zyvro_core::Action::ToggleAgents, w, cx)))
+                    .into_any_element(),
+            );
+        }
+        if blocker.needs_cli.is_some() {
+            buttons.push(
+                ui::button_icon("held-shell", IconName::Terminal, "Ouvrir un shell", ButtonKind::Primary, true)
+                    .on_click(cx.listener(|this, _, w, cx| this.run(zyvro_core::Action::NewShell, w, cx)))
                     .into_any_element(),
             );
         }
@@ -2275,7 +2340,7 @@ fn closed_note(text: &str) -> AnyElement {
 }
 
 /// Le manager écrit : sa marque, et ce qu'il fait en ce moment.
-fn manager_working(m: &AgentInfo, now: u64) -> AnyElement {
+fn manager_working(m: &AgentInfo, now: u64, stop: Option<AnyElement>) -> AnyElement {
     div()
         .flex()
         .items_start()
@@ -2306,7 +2371,9 @@ fn manager_working(m: &AgentInfo, now: u64) -> AnyElement {
                                 .font_features(theme::tabular())
                                 .text_color(theme::text_disabled())
                                 .child(format!("{} · {} jetons", ui::elapsed(now.saturating_sub(m.started_at)), zyvro_core::cost::format_tokens(m.tokens))),
-                        ),
+                        )
+                        .child(div().flex_1())
+                        .children(stop),
                 )
                 .when_some(m.step(), |c, step| c.child(div().truncate().text_size(u(text::SM)).text_color(theme::text_tertiary()).child(live_text(&step.text)))),
         )

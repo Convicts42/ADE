@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, Context, Div, ElementId, Entity, FontWeight, MouseBut
 use serde_json::json;
 use zyvro_core::decision::DecisionKind;
 use zyvro_core::ids::IntentId;
-use zyvro_core::work::{IntentStatus, Stage};
+use zyvro_core::work::{Flag, IntentStatus, Stage};
 use zyvro_core::{Action, Actor, Destination, IconName, ProjectState, tools};
 use zyvro_engine::AgentKind;
 
@@ -86,8 +86,12 @@ pub(crate) fn sidebar_rows(s: &ProjectState, manager_on: Option<&str>, held: Opt
         let working = tasks.iter().filter(|t| matches!(t.stage, Stage::Running | Stage::Verifying | Stage::Review | Stage::Approved)).count();
         let stuck = held.filter(|_| tasks.iter().any(|t| idle_ready(s, t)));
         let total = intent.tasks.len();
+        // Arrêtées ou en échec, sans décision ouverte : elles attendent « Relancer » ou « Clore ».
+        let halted = tasks.iter().filter(|t| !t.done() && t.agent.is_none() && matches!(t.flag, Some(Flag::Failed | Flag::Interrupted))).count();
         let (note, tone) = if let Some(why) = stuck {
             (format!("en pause : {why}"), Some(Tone::Attention))
+        } else if halted > 0 && working == 0 {
+            (format!("{} {} : à relancer ou clore", ui::plural(halted, "tâche"), ui::plural_word(halted, "arrêtée")), Some(Tone::Attention))
         } else if manager_on == Some(intent.id.to_string().as_str()) {
             ("le manager répond".to_owned(), Some(Tone::Running))
         } else if intent.awaits_manager() {

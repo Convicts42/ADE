@@ -87,6 +87,16 @@ impl Workspace {
                         .child(branch),
                 )
             })
+            .when(self.agents.paused() && self.agents.config().enabled, |bar| {
+                bar.child(
+                    item_tinted("sb-paused")
+                        .text_color(Tone::Attention.text())
+                        .tooltip(ui::tooltip("Plus aucun agent ne part dans ce projet. Clic : reprendre"))
+                        .on_click(cx.listener(|this, _, w, cx| this.run(Action::ToggleAgents, w, cx)))
+                        .child(ui::icon(IconName::Pause, 12., Tone::Attention.solid()))
+                        .child("Agents suspendus · Reprendre"),
+                )
+            })
             .child(
                 item("sb-agents")
                     .tooltip(ui::tooltip_keys("Voir qui travaille", now.keys()))
