@@ -384,10 +384,13 @@ impl Workspace {
                         .overflow_hidden()
                         .bg(theme::bg_raised())
                         .shadow(theme::shadow(2))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme::bg_hover()))
-                        .active(|s| s.bg(theme::bg_active()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.close_toast(id, cx)))
+                        // Un clic ferme un toast d'information ; une erreur, elle, se ferme par sa croix (on la copie d'abord).
+                        .when(toast.tone != crate::workspace::ToastTone::Error, |t| {
+                            t.cursor_pointer()
+                                .hover(|s| s.bg(theme::bg_hover()))
+                                .active(|s| s.bg(theme::bg_active()))
+                                .on_click(cx.listener(move |this, _, _, cx| this.close_toast(id, cx)))
+                        })
                         // Le ton, en tuile : une teinte, une icône.
                         .child(ui::tile(toast.tone.icon(), 28., 14., Some(tone)))
                         .child(
@@ -407,8 +410,23 @@ impl Workspace {
                                             .text_color(theme::text_secondary())
                                             .child(toast.text.clone()),
                                     )
+                                })
+                                .when_some(toast.action.as_ref(), |d, action| {
+                                    d.child(
+                                        div().pt(u(sp::S3)).child(
+                                            ui::button(SharedString::from(format!("toast-action-{id}")), action.label(), ButtonKind::Secondary, None, true).on_click(
+                                                cx.listener(move |this, _, w, cx| {
+                                                    cx.stop_propagation();
+                                                    this.run_toast_action(id, w, cx);
+                                                }),
+                                            ),
+                                        ),
+                                    )
                                 }),
                         )
+                        .when(toast.tone == crate::workspace::ToastTone::Error, |t| {
+                            t.child(ui::copy_button(format!("toast-copy-{id}"), format!("{}\n{}", toast.title, toast.text)))
+                        })
                         .child(
                             ui::icon_button(SharedString::from(format!("toast-close-{id}")), IconName::Close, "Fermer")
                                 .on_click(cx.listener(move |this, _, _, cx| {

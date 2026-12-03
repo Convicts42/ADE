@@ -346,6 +346,7 @@ impl Workspace {
     }
 
     pub(crate) fn open_review(&mut self, task: TaskId, with_note: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.stash_review_note(cx);
         self.review = Some(Review {
             task,
             diff: ReviewDiff::Loading,
@@ -366,6 +367,7 @@ impl Workspace {
     }
 
     pub(crate) fn close_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stash_review_note(cx);
         if self.review.take().is_some() {
             window.focus(&self.focus, cx);
             cx.notify();
@@ -400,16 +402,34 @@ impl Workspace {
         .detach();
     }
 
+    /// La note de revue en cours d'écriture est gardée pour sa tâche : refermer la revue ne la perd pas.
+    pub(crate) fn stash_review_note(&mut self, cx: &mut Context<Self>) {
+        let Some(review) = self.review.as_ref() else { return };
+        let Some((input, _)) = &review.note else { return };
+        let text = input.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            self.review_notes.remove(&review.task);
+        } else {
+            self.review_notes.insert(review.task, text);
+        }
+    }
+
     fn open_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = self.review.as_ref().and_then(|r| self.review_notes.get(&r.task).cloned()).unwrap_or_default();
         let Some(review) = self.review.as_mut() else { return };
         if review.note.is_none() {
+            let len = draft.len();
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(3, 10)
+                    .submit_on_enter(true)
                     .placeholder("Ce qu’il faut changer, et pourquoi. La session reprendra avec ce retour.")
+                    .default_value(draft)
             });
+            input.update(cx, |i, cx| i.set_selected_range(len..len, cx));
+            // Entrée renvoie, comme le champ du fil ; Maj+Entrée va à la ligne.
             let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { secondary: true, .. } = event {
+                if let InputEvent::PressEnter { shift: false, .. } = event {
                     this.send_changes(window, cx);
                 }
             });
@@ -422,6 +442,7 @@ impl Workspace {
     }
 
     fn close_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stash_review_note(cx);
         if let Some(review) = self.review.as_mut() {
             review.note = None;
             window.focus(&self.focus, cx);
@@ -442,6 +463,7 @@ impl Workspace {
             return;
         };
         self.resolve_with_note(decision.id, &format!("changes/{task}"), Some(note), cx);
+        self.review_notes.remove(&task);
         if let Some(review) = self.review.as_mut() {
             review.note = None;
         }
@@ -1383,7 +1405,7 @@ fn note_box(input: Entity<TextareaState>, focused: bool, cx: &mut Context<Worksp
                 .child(div().flex_1().min_w_0().text_size(u(text::XS)).text_color(theme::text_tertiary()).child("La session reprend avec ce retour, sur sa branche."))
                 .child(ui::actions([
                     ui::button("note-cancel", "Annuler", ButtonKind::Ghost, Some("Échap"), false).on_click(cx.listener(|this, _, w, cx| this.close_note(w, cx))),
-                    ui::button("note-send", "Renvoyer à la session", ButtonKind::Primary, Some("Ctrl ⏎"), false)
+                    ui::button("note-send", "Renvoyer à la session", ButtonKind::Primary, Some("Entrée"), false)
                         .on_click(cx.listener(|this, _, w, cx| this.send_changes(w, cx))),
                 ])),
         )

@@ -36,6 +36,23 @@ pub struct Toast {
     pub tone: ToastTone,
     pub title: String,
     pub text: String,
+    /// Un bouton dans le toast : aller voir, rendre ce qui vient d'être effacé.
+    pub(crate) action: Option<ToastAction>,
+}
+
+/// Ce que fait le bouton d'un toast.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum ToastAction {
+    /// Ouvre une vue du projet à l'écran (libellé, vue).
+    Open(&'static str, View),
+}
+
+impl ToastAction {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            ToastAction::Open(label, _) => label,
+        }
+    }
 }
 
 /// Toasts visibles en même temps, au plus : le plus ancien laisse sa place.
@@ -74,11 +91,13 @@ impl ToastTone {
         if error.iter().any(|w| t.contains(w)) { ToastTone::Error } else { ToastTone::Info }
     }
 
-    /// Combien de temps il reste : une erreur se lit plus longtemps.
-    fn lifetime(self) -> Duration {
+    /// Combien de temps il reste : une erreur reste jusqu'à ce que tu la fermes
+    /// (on la relit, on la copie), un toast avec un bouton laisse le temps de s'en servir.
+    fn lifetime(self, action: bool) -> Option<Duration> {
         match self {
-            ToastTone::Error => Duration::from_secs(10),
-            _ => Duration::from_secs(6),
+            ToastTone::Error => None,
+            _ if action => Some(Duration::from_secs(15)),
+            _ => Some(Duration::from_secs(6)),
         }
     }
 }
@@ -159,6 +178,27 @@ pub(crate) enum View {
     Intent(IntentId),
     NewIntent,
     Screen(Destination),
+}
+
+impl View {
+    /// Le nom de la vue sur le disque : « I-3 », « new », « screen:Costs ».
+    pub(crate) fn key(&self) -> Option<String> {
+        match self {
+            View::Intent(id) => Some(id.to_string()),
+            View::NewIntent => Some("new".to_owned()),
+            View::Screen(d) => Some(format!("screen:{d:?}")),
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<View> {
+        if key == "new" {
+            return Some(View::NewIntent);
+        }
+        if let Some(name) = key.strip_prefix("screen:") {
+            return Destination::ALL.into_iter().find(|d| format!("{d:?}") == name).map(View::Screen);
+        }
+        key.parse::<IntentId>().ok().map(View::Intent)
+    }
 }
 
 pub struct Workspace {
@@ -261,6 +301,12 @@ pub struct Workspace {
     seen_saved_at: u64,
     /// Tu reviens : ce qui s'est passé dans ce projet pendant ton absence, montré en tête de « Maintenant ».
     pub(crate) away: Option<Away>,
+    /// Les brouillons des projets qui ne sont pas à l'écran (celui à l'écran les a dans son champ).
+    pub(crate) drafts: HashMap<PathBuf, HashMap<View, String>>,
+    /// Le dernier enregistrement des brouillons demandé : seul lui s'écrit.
+    pub(crate) drafts_seq: u64,
+    /// Les notes de revue commencées, par tâche, pour les retrouver en rouvrant la revue.
+    pub(crate) review_notes: HashMap<TaskId, String>,
 }
 
 /// Une réponse à confirmer avant de l'envoyer.
@@ -374,6 +420,9 @@ impl Workspace {
             seen: crate::projects::remembered().seen,
             seen_saved_at: 0,
             away: None,
+            drafts: crate::projects::drafts_at_launch(&crate::projects::remembered()),
+            drafts_seq: 0,
+            review_notes: HashMap::new(),
         };
         ws.snapshot = ws.build_snapshot();
         ws.view = ws.default_view();
@@ -426,6 +475,7 @@ impl Workspace {
 
     /// Change ce que montre la zone principale.
     pub(crate) fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        self.stash_review_note(cx);
         self.review = None;
         if view != self.view {
             // Un autre écran s'ouvre en haut, pas là où le précédent était descendu.
@@ -436,21 +486,27 @@ impl Workspace {
             View::Intent(id) => self.load_archived(id, cx),
             _ => self.archived = None,
         }
-        // Relu depuis le moteur à chaque visite ; rien n'est gardé ailleurs.
+        // Les écrans gardent ce qu'on y a laissé (recherche, onglet, formulaire en cours)
+        // jusqu'au changement de projet ; leurs champs, eux, ne gardent pas le clavier.
+        // Les vérifications sont relues depuis le moteur, sauf si tu les modifiais.
         if view == View::Screen(Destination::Settings) {
             self.open_checks_form(window, cx);
-        } else {
-            self.checks_form = None;
+        } else if self.checks_form.is_some() {
+            if self.checks_form_dirty(cx) {
+                self.set_focused(None);
+            } else {
+                self.checks_form = None;
+            }
         }
         if view == View::Screen(Destination::Knowledge) {
             self.open_knowledge_view(window, cx);
-        } else {
-            self.knowledge_view = None;
+        } else if let Some(v) = self.knowledge_view.as_mut() {
+            v.focused = None;
         }
         if view == View::Screen(Destination::Roadmap) {
             self.open_roadmap_view();
-        } else {
-            self.roadmap_view = None;
+        } else if let Some(v) = self.roadmap_view.as_mut() {
+            v.focused = None;
         }
         self.ensure_composer(window, cx);
         cx.notify();
@@ -691,6 +747,10 @@ impl Workspace {
             return;
         }
         let Some(target) = self.slots[index].held.take() else { return };
+        // Ce qui était écrit dans ce projet l'attend, pour son retour.
+        if let Some(composer) = self.composer.take() {
+            self.drafts.insert(self.engine.root().to_path_buf(), composer.drafts_now(cx));
+        }
         let crate::projects::Opened { engine, mcp, agents, view } = target;
         let previous = crate::projects::Opened {
             engine: std::mem::replace(&mut self.engine, engine),
@@ -702,6 +762,7 @@ impl Workspace {
         self.active_project = index;
         // Ce qui appartenait à l'autre projet ne suit pas.
         self.review = None;
+        self.review_notes.clear();
         self.archived = None;
         self.confirm_revert = None;
         self.thread_seen = None;
@@ -1168,10 +1229,16 @@ impl Workspace {
             && now.saturating_sub(last) >= zyvro_core::report::AWAY_MS
         {
             let rates = self.agents.rates();
-            let empty = self.engine.read(|s| zyvro_core::report::report(s, last, now, &rates).is_empty());
-            if !empty {
+            let report = self.engine.read(|s| zyvro_core::report::report(s, last, now, &rates));
+            if !report.is_empty() {
+                // Le résumé attend en tête de « Maintenant » ; ce que tu faisais reste à l'écran.
                 self.away = Some(Away { root: root.clone(), since: last, until: now });
-                self.set_view(View::Screen(Destination::Atelier), window, cx);
+                if self.view == View::Screen(Destination::Atelier) {
+                    cx.notify();
+                } else {
+                    let action = ToastAction::Open("Voir le résumé", View::Screen(Destination::Atelier));
+                    self.push_toast_with(ToastTone::Info, "Pendant ton absence", &report.headline(), Some(action), cx);
+                }
             }
         }
         self.seen.insert(root, now);
@@ -1207,6 +1274,7 @@ impl Workspace {
 
     fn shut_down(&mut self, cx: &mut Context<Self>) {
         crate::projects::remember_seen(&self.seen);
+        self.save_drafts(cx);
         self.agents.stop_all();
         for opened in self.slots.iter().filter_map(|s| s.held.as_ref()) {
             opened.agents.stop_all();
@@ -1247,18 +1315,38 @@ impl Workspace {
     }
 
     fn push_toast(&mut self, tone: ToastTone, title: &str, text: &str, cx: &mut Context<Self>) {
+        self.push_toast_with(tone, title, text, None, cx);
+    }
+
+    /// Un toast avec un bouton (aller voir…).
+    pub(crate) fn push_toast_with(&mut self, tone: ToastTone, title: &str, text: &str, action: Option<ToastAction>, cx: &mut Context<Self>) {
         self.toast_seq += 1;
         let id = self.toast_seq;
-        self.toasts.push(Toast { id, tone, title: title.into(), text: text.into() });
+        let lifetime = tone.lifetime(action.is_some());
+        self.toasts.push(Toast { id, tone, title: title.into(), text: text.into(), action });
+        // Trop de toasts : le plus ancien part, une erreur en dernier (elle attend d'être lue).
         if self.toasts.len() > TOASTS_MAX {
-            self.toasts.remove(0);
+            let oldest = self.toasts.iter().position(|t| t.tone != ToastTone::Error).unwrap_or(0);
+            self.toasts.remove(oldest);
         }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(tone.lifetime()).await;
-            this.update(cx, |this, cx| this.close_toast(id, cx)).ok();
-        })
-        .detach();
+        if let Some(lifetime) = lifetime {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(lifetime).await;
+                this.update(cx, |this, cx| this.close_toast(id, cx)).ok();
+            })
+            .detach();
+        }
         cx.notify();
+    }
+
+    /// Le bouton d'un toast : il fait son action, et le toast part.
+    pub(crate) fn run_toast_action(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(action) = self.toasts.iter().find(|t| t.id == id).and_then(|t| t.action.clone()) else { return };
+        self.close_toast(id, cx);
+        match action {
+            ToastAction::Open(_, View::Intent(intent)) => self.select_intent(intent, window, cx),
+            ToastAction::Open(_, view) => self.set_view(view, window, cx),
+        }
     }
 
     pub(crate) fn close_toast(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -1443,6 +1531,12 @@ impl Workspace {
             if self.review_key(&key, window, cx) {
                 cx.stop_propagation();
             }
+            return;
+        }
+        // « / » ou Entrée : retour au champ, avec son brouillon.
+        if (key == "/" || key == "enter") && matches!(self.view, View::Intent(_) | View::NewIntent) && self.composer.is_some() {
+            cx.stop_propagation();
+            self.focus_composer(window, cx);
             return;
         }
         // Les flèches passent d'un fil à l'autre ; sur un écran, elles le font défiler.

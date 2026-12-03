@@ -80,7 +80,7 @@ impl Workspace {
         self.checks_form = Some(ChecksForm { fields, focused: None, removing: None, _subscriptions: subscriptions });
     }
 
-    fn set_focused(&mut self, gate: Option<GateKind>) {
+    pub(crate) fn set_focused(&mut self, gate: Option<GateKind>) {
         if let Some(form) = self.checks_form.as_mut() {
             form.focused = gate;
         }
@@ -92,6 +92,12 @@ impl Workspace {
             form.removing = command;
         }
         cx.notify();
+    }
+
+    /// Le formulaire diffère de ce qui est enregistré : le quitter ne doit pas le perdre.
+    pub(crate) fn checks_form_dirty(&self, cx: &Context<Self>) -> bool {
+        let saved = self.engine.read(|s| s.checks.clone().unwrap_or_default().normalized());
+        self.form_checks(cx).is_some_and(|form| form != saved)
     }
 
     /// Les commandes telles qu'écrites dans le formulaire.

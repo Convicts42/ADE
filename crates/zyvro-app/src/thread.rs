@@ -68,8 +68,8 @@ const SEG_W: f32 = 22.;
 const SEG_H: f32 = 4.;
 /// Le fondu au bas de la zone qui défile.
 const FADE_H: f32 = 28.;
-/// Le temps qu'a un second Échap pour effacer le brouillon.
-const CLEAR_WINDOW: Duration = Duration::from_secs(3);
+/// Un brouillon est écrit sur le disque après ce temps sans frappe.
+const DRAFT_SAVE: Duration = Duration::from_millis(600);
 
 /// Le champ pour écrire au manager, et ce que le fil retient entre deux
 /// images : brouillons par vue, renommage, menus, recherche, décision montrée.
@@ -80,8 +80,8 @@ pub(crate) struct Composer {
     /// Le clavier est dans un champ du fil (message, titre, recherche) : les touches sont des lettres.
     pub(crate) focused: bool,
     field_focused: bool,
-    /// Ce qui était écrit dans chaque fil quitté, retrouvé au retour.
-    drafts: HashMap<View, String>,
+    /// Ce qui était écrit dans chaque fil quitté, retrouvé au retour (et au lancement suivant).
+    pub(crate) drafts: HashMap<View, String>,
     rename: Option<Rename>,
     /// Le menu « … » de l'en-tête est ouvert.
     menu: bool,
@@ -101,8 +101,6 @@ pub(crate) struct Composer {
     turn: HashMap<IntentId, DecisionId>,
     /// Le menu « @ » (mentionner une tâche) est ouvert.
     mention: bool,
-    /// Un premier Échap sur un brouillon : un second, tout de suite, l'efface.
-    clear_armed: Option<Instant>,
     /// La recherche dans le fil (Ctrl+F).
     find: Option<Find>,
 }
@@ -133,13 +131,13 @@ struct Find {
 }
 
 impl Composer {
-    fn new(view: View) -> Self {
+    fn new(view: View, drafts: HashMap<View, String>) -> Self {
         Self {
             view,
             field: None,
             focused: false,
             field_focused: false,
-            drafts: HashMap::new(),
+            drafts,
             rename: None,
             menu: false,
             menu_closed_at: None,
@@ -151,9 +149,22 @@ impl Composer {
             expanded: HashSet::new(),
             turn: HashMap::new(),
             mention: false,
-            clear_armed: None,
             find: None,
         }
+    }
+
+    /// Les brouillons de ce projet, y compris ce qui est dans le champ en ce moment.
+    pub(crate) fn drafts_now(&self, cx: &gpui_kit::App) -> HashMap<View, String> {
+        let mut drafts = self.drafts.clone();
+        if let Some(field) = &self.field {
+            let text = field.input.read(cx).value().to_string();
+            if text.trim().is_empty() {
+                drafts.remove(&self.view);
+            } else {
+                drafts.insert(self.view, text);
+            }
+        }
+        drafts
     }
 
     /// Range le brouillon de la vue servie et lâche le champ.
@@ -386,17 +397,23 @@ impl Workspace {
     pub(crate) fn ensure_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = self.view;
         let wanted = matches!(view, View::Intent(_) | View::NewIntent);
-        let composer = self.composer.get_or_insert_with(|| Composer::new(view));
+        if self.composer.is_none() {
+            let root = self.engine.root().to_path_buf();
+            let drafts = self.drafts.remove(&root).unwrap_or_default();
+            self.composer = Some(Composer::new(view, drafts));
+        }
+        let Some(composer) = self.composer.as_mut() else { return };
         if composer.view == view && composer.field.is_some() == wanted {
             return;
         }
+        // On écrivait dans le fil quitté : on écrit encore dans celui qu'on ouvre.
+        let was_typing = composer.field_focused;
         composer.park(cx);
         composer.view = view;
         composer.rename = None;
         composer.menu = false;
         composer.mention = false;
         composer.confirm_drop = None;
-        composer.clear_armed = None;
         composer.find = None;
         composer.field_focused = false;
         composer.refresh_focus();
@@ -417,11 +434,7 @@ impl Workspace {
                 InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
                 InputEvent::Focus => this.set_field_focus(true),
                 InputEvent::Blur => this.set_field_focus(false),
-                InputEvent::Change => {
-                    if let Some(c) = this.composer.as_mut() {
-                        c.clear_armed = None;
-                    }
-                }
+                InputEvent::Change => this.save_drafts_soon(cx),
                 _ => {}
             }
             cx.notify();
@@ -430,7 +443,7 @@ impl Workspace {
             c.field = Some(Field { input: input.clone(), _subscription: subscription });
         }
         // L'accueil n'a qu'un sujet, son champ : le clavier y va d'emblée.
-        if view == View::NewIntent {
+        if view == View::NewIntent || was_typing {
             input.update(cx, |i, cx| i.focus(window, cx));
             self.set_field_focus(true);
         }
@@ -450,8 +463,13 @@ impl Workspace {
     }
 
     /// Remplit le champ (un exemple de l'accueil) et y met le curseur, à la fin.
+    /// Ce qui est déjà écrit n'est jamais remplacé : le texte s'ajoute au curseur.
     fn prefill(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(input) = self.composer.as_ref().and_then(Composer::input).cloned() else { return };
+        if !input.read(cx).value().trim().is_empty() {
+            self.insert_in_composer(text, window, cx);
+            return;
+        }
         let text = text.to_owned();
         input.update(cx, |i, cx| {
             let len = text.len();
@@ -460,6 +478,31 @@ impl Workspace {
             i.focus(window, cx);
         });
         cx.notify();
+    }
+
+    /// Écrit les brouillons de tous les projets sur le disque, un instant après la dernière frappe.
+    pub(crate) fn save_drafts_soon(&mut self, cx: &mut Context<Self>) {
+        self.drafts_seq += 1;
+        let seq = self.drafts_seq;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DRAFT_SAVE).await;
+            this.update(cx, |ws, cx| {
+                if ws.drafts_seq == seq {
+                    ws.save_drafts(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Écrit tout de suite les brouillons de tous les projets.
+    pub(crate) fn save_drafts(&mut self, cx: &mut Context<Self>) {
+        let mut all = self.drafts.clone();
+        if let Some(c) = &self.composer {
+            all.insert(self.engine.root().to_path_buf(), c.drafts_now(cx));
+        }
+        crate::projects::remember_drafts(&all);
     }
 
     /// Insère du texte au curseur (une tâche mentionnée, un fichier joint), séparé de ce qui précède.
@@ -512,10 +555,13 @@ impl Workspace {
         input.update(cx, |i, cx| i.set_value("", window, cx));
         if let Some(c) = self.composer.as_mut() {
             c.drafts.remove(&view);
-            c.clear_armed = None;
         }
+        self.save_drafts_soon(cx);
         if let Some(id) = sent {
             self.select_intent(id, window, cx);
+            // La suite se dit dans son fil : le clavier y reste.
+            self.ensure_composer(window, cx);
+            self.focus_composer(window, cx);
         }
         cx.notify();
     }
@@ -536,30 +582,14 @@ impl Workspace {
         }
     }
 
-    /// Échap dans le champ : ferme le menu « @ », sinon un premier appui arme
-    /// l'effacement du brouillon et un second l'efface ; un champ vide rend le clavier.
+    /// Échap dans le champ : ferme le menu « @ », sinon rend le clavier au fil ;
+    /// le brouillon reste (« / » ou Entrée y reviennent).
     fn composer_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.composer.as_mut() else { return };
         if c.mention {
             c.mention = false;
-            cx.notify();
-            return;
-        }
-        let Some(input) = c.input().cloned() else { return };
-        if input.read(cx).value().trim().is_empty() {
-            c.clear_armed = None;
-            window.focus(&self.focus, cx);
-        } else if c.clear_armed.is_some_and(|at| at.elapsed() < CLEAR_WINDOW) {
-            c.clear_armed = None;
-            c.drafts.remove(&c.view);
-            input.update(cx, |i, cx| i.set_value("", window, cx));
         } else {
-            c.clear_armed = Some(Instant::now());
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(CLEAR_WINDOW).await;
-                this.update(cx, |_, cx| cx.notify()).ok();
-            })
-            .detach();
+            window.focus(&self.focus, cx);
         }
         cx.notify();
     }
@@ -1644,7 +1674,6 @@ impl Workspace {
         let Some(composer) = &self.composer else { return div().into_any_element() };
         let Some(input) = composer.input() else { return div().into_any_element() };
         let empty = input.read(cx).value().trim().is_empty();
-        let armed = composer.clear_armed.is_some_and(|at| at.elapsed() < CLEAR_WINDOW);
 
         let glyph_button = |id: &'static str, path: &'static str, hint: &'static str| {
             ui::icon_button_frame(id, hint)
@@ -1750,19 +1779,6 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(u(sp::S3))
-            .when(armed, |c| {
-                c.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(u(sp::S3))
-                        .px(u(sp::S2))
-                        .text_size(u(text::XS))
-                        .text_color(theme::text_tertiary())
-                        .child(ui::kbd("Échap"))
-                        .child("encore pour effacer ton brouillon"),
-                )
-            })
             .child(frame)
             .into_any_element()
     }

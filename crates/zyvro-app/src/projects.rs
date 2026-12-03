@@ -68,6 +68,9 @@ pub(crate) struct Remembered {
     /// au retour, ce qui s'est passé depuis t'est résumé.
     #[serde(default)]
     pub(crate) seen: std::collections::BTreeMap<PathBuf, u64>,
+    /// Ce qui était écrit et pas encore envoyé, par projet puis par fil (« I-3 », « new »).
+    #[serde(default)]
+    pub(crate) drafts: std::collections::BTreeMap<PathBuf, std::collections::BTreeMap<String, String>>,
 }
 
 /// La place de la fenêtre (px logiques) ; `maximized` : agrandie, les
@@ -138,6 +141,25 @@ pub(crate) fn remember_seen(seen: &std::collections::BTreeMap<PathBuf, u64>) {
     }
 }
 
+/// Retient les brouillons de tous les projets, sans toucher au reste.
+pub(crate) fn remember_drafts(drafts: &std::collections::HashMap<PathBuf, std::collections::HashMap<View, String>>) {
+    let kept: std::collections::BTreeMap<PathBuf, std::collections::BTreeMap<String, String>> = drafts
+        .iter()
+        .map(|(root, views)| (root.clone(), views.iter().filter(|(_, t)| !t.trim().is_empty()).filter_map(|(v, t)| Some((v.key()?, t.clone()))).collect()))
+        .filter(|(_, views): &(PathBuf, std::collections::BTreeMap<String, String>)| !views.is_empty())
+        .collect();
+    let mut data = remembered();
+    if data.drafts != kept {
+        data.drafts = kept;
+        write(&data);
+    }
+}
+
+/// Les brouillons retenus, prêts pour les champs.
+pub(crate) fn drafts_at_launch(data: &Remembered) -> std::collections::HashMap<PathBuf, std::collections::HashMap<View, String>> {
+    data.drafts.iter().map(|(root, views)| (root.clone(), views.iter().filter_map(|(k, t)| Some((View::from_key(k)?, t.clone()))).collect())).collect()
+}
+
 /// Retient les largeurs des panneaux, sans toucher à la liste des projets.
 pub(crate) fn remember_widths(widths: Widths) {
     let mut data = remembered();
@@ -187,6 +209,22 @@ pub(crate) fn at_launch(argument: Option<PathBuf>, last: Remembered) -> (Vec<Pat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drafts_keep_their_thread_from_one_launch_to_the_next() {
+        use zyvro_core::Destination;
+        for view in [View::NewIntent, View::Intent("I-12".parse().unwrap()), View::Screen(Destination::Costs)] {
+            assert_eq!(View::from_key(&view.key().unwrap()), Some(view));
+        }
+        assert_eq!(View::from_key("n'importe quoi"), None);
+        let data = Remembered {
+            drafts: [(PathBuf::from("p"), [("I-3".to_owned(), "à finir".to_owned()), ("??".to_owned(), "perdu".to_owned())].into())].into(),
+            ..Remembered::default()
+        };
+        let back = drafts_at_launch(&data);
+        assert_eq!(back[&PathBuf::from("p")].get(&View::Intent("I-3".parse().unwrap())).map(String::as_str), Some("à finir"));
+        assert_eq!(back[&PathBuf::from("p")].len(), 1, "une clé illisible est ignorée");
+    }
 
     #[test]
     fn the_projects_of_last_time_come_back() {
