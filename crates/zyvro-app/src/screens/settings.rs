@@ -125,6 +125,19 @@ impl Workspace {
         let roadmap = ui::switch("policy-roadmap", chain_roadmap)
             .tooltip(ui::tooltip(if chain_roadmap { "Activé" } else { "Désactivé" }))
             .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "chain_roadmap": !chain_roadmap }), cx)));
+        let publish = policy.publish;
+        let push = ui::switch("policy-publish", publish)
+            .tooltip(ui::tooltip(if publish { "Activé" } else { "Désactivé" }))
+            .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "publish": !publish }), cx)));
+        let push_hint = match self.agents.upstream() {
+            Some(up) => format!(
+                "Quand toutes les tâches d’une intention sont fusionnées, Zyvro pousse vers {}/{}{}, et en donne le résultat au manager pour son bilan.",
+                up.remote,
+                up.branch,
+                if up.on_github() { " et suit la CI (GitHub Actions, avec le GitHub CLI connecté)" } else { "" }
+            ),
+            None => "Ta branche n’a pas de dépôt distant (git push -u origin main) : rien ne part.".to_owned(),
+        };
         let merge = ui::switch("policy-merge", auto_merge)
             .tooltip(ui::tooltip(if auto_merge { "Activé" } else { "Désactivé" }))
             .on_click(cx.listener(move |this, _, _, cx| this.set_policy(json!({ "auto_merge": !auto_merge }), cx)));
@@ -234,6 +247,7 @@ impl Workspace {
                     roadmap,
                 ),
                 setting("Fusionner les tâches vertes", Some("Vérifications passées et relecture croisée approuvée ; sinon tu relis chaque tâche.".into()), merge),
+                setting("Pousser et suivre la CI", Some(push_hint.into()), push),
                 setting("Sessions en même temps", Some(sessions_hint.into()), sessions),
                 setting("Mettre les agents en pause", Some("Quand un abonnement atteint ce seuil, jusqu’à sa réinitialisation.".into()), pause),
                 setting("Commandes autorisées", Some("Lancées sans te demander ; « Toujours dans ce projet » en ajoute une.".into()), allowed),

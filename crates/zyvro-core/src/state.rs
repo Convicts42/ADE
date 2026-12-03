@@ -16,6 +16,7 @@ use crate::history::{CHAPTERS_KEPT, Chapter, ChapterTask};
 use crate::ids::{DecisionId, IntentId, KnowledgeId, MilestoneId, TaskId};
 use crate::knowledge::{Knowledge, ProjectMap};
 use crate::policy::Policy;
+use crate::remote::Publication;
 use crate::review::AgentReview;
 use crate::roadmap::{self as rm, Closing, Criterion, Milestone, MilestoneStatus, PROGRESS_KEPT, Progress};
 use crate::decision::DecisionKind;
@@ -75,6 +76,8 @@ pub struct ProjectState {
     pub check_runs: BTreeMap<TaskId, Vec<CheckRun>>,
     /// La dernière vérification de la branche principale après une fusion.
     pub main_check: Option<MainCheck>,
+    /// Le dernier push de Zyvro pour chaque intention, avec sa CI.
+    pub publications: BTreeMap<IntentId, Publication>,
     pub archived: Archived,
     /// Ce qui reste des intentions et des tâches archivées : l'histoire du projet.
     pub chapters: BTreeMap<IntentId, Chapter>,
@@ -295,6 +298,9 @@ impl ProjectState {
             EventKind::ReviewSubmitted { task, review } => self.reviews.entry(*task).or_default().push(review.clone()),
             EventKind::ChecksConfigured { checks } => self.checks = Some(checks.clone()),
             EventKind::MainChecked { check } => self.main_check = Some(check.clone()),
+            EventKind::Published { publication } => {
+                self.publications.insert(publication.intent, publication.clone());
+            }
             EventKind::ProjectMapUpdated { map } => self.project_map = Some(map.clone()),
             EventKind::MilestoneAdded { milestone } => {
                 self.last_milestone = self.last_milestone.max(milestone.id.0);

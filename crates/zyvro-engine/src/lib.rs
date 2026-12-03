@@ -5,6 +5,7 @@
 //! seulement en mémoire, l'historique sur disque.
 
 pub mod checks;
+pub mod ci;
 pub mod codex_limits;
 pub mod engine;
 pub mod git;

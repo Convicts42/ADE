@@ -33,6 +33,7 @@ use zyvro_core::review::{AgentReview, MAX_REVIEW_ROUNDS, Verdict};
 use zyvro_core::roadmap::{self as rm, Horizon, Milestone, MilestoneStatus};
 use zyvro_core::models::{self, Effort, ModelTier};
 use zyvro_core::policy::Policy;
+use zyvro_core::remote::{CiReport, CiVerdict, Publication};
 use zyvro_core::text::{format_duration, format_moment};
 use crate::steps::{self, STEPS_KEPT, Step};
 use zyvro_core::tools;
@@ -40,6 +41,7 @@ use zyvro_core::work::{Flag, GateKind, GateState, Intent, IntentStatus, Lane, Ro
 use zyvro_core::{Actor, ProjectState};
 
 use crate::checks::{self as check_runner, CHECK_TIMEOUT};
+use crate::ci;
 use crate::engine::{DATA_DIR, Engine, local_offset_minutes, now_ms};
 use crate::git::{self, MergeOutcome};
 use crate::memory;
@@ -184,6 +186,12 @@ struct Book {
     /// couvertes : leur intention n'est pas livrée, la branche du projet ne
     /// les suit pas.
     unchecked: HashSet<TaskId>,
+    /// Le dépôt distant que suit la branche du projet, relu toutes les 30 s.
+    upstream: Option<git::Upstream>,
+    /// L'amont a été lu au moins une fois depuis le démarrage.
+    upstream_read: bool,
+    /// Intentions dont Zyvro pousse le travail ou attend la CI.
+    publishing: HashSet<IntentId>,
 }
 
 struct Inner {
@@ -309,6 +317,16 @@ impl Orchestrator {
         self.inner.book().follow.clone()
     }
 
+    /// Le dépôt distant de la branche du projet, s'il en a un.
+    pub fn upstream(&self) -> Option<git::Upstream> {
+        self.inner.book().upstream.clone()
+    }
+
+    /// Intentions dont le travail est en train de partir, ou dont la CI tourne.
+    pub fn publishing(&self) -> Vec<IntentId> {
+        self.inner.book().publishing.iter().copied().collect()
+    }
+
     /// Fait suivre la branche de Zyvro maintenant, si le dossier le permet.
     pub fn follow_now(&self) {
         self.runtime.spawn(self.inner.clone().sync_main());
@@ -421,10 +439,172 @@ impl Inner {
             this.unchecked().await;
             // La branche du projet suit celle de Zyvro dès que le dossier est propre.
             loop {
+                this.refresh_upstream().await;
                 this.clone().sync_main().await;
                 tokio::time::sleep(FOLLOW_EVERY).await;
             }
         });
+    }
+
+    /// Relit l'amont de la branche du projet : l'humain peut en ajouter un
+    /// (`git push -u`) ou changer de branche pendant que Zyvro tourne.
+    async fn refresh_upstream(&self) {
+        let root = self.engine.root().to_path_buf();
+        let up = tokio::task::spawn_blocking(move || git::upstream(&root)).await.unwrap_or(None);
+        let changed = {
+            let mut book = self.book();
+            let changed = book.upstream != up || !book.upstream_read;
+            book.upstream = up;
+            book.upstream_read = true;
+            changed
+        };
+        if changed {
+            self.engine.poke();
+        }
+    }
+
+    /// Une intention prête doit d'abord partir vers le dépôt distant, et sa
+    /// CI finir : lance le push s'il le faut. Vrai tant que ce n'est pas fait.
+    fn publication_pending(self: &Arc<Self>, intent: IntentId) -> bool {
+        if !self.git() || !self.engine.read(|s| s.policy.publish) {
+            return false;
+        }
+        let up = {
+            let book = self.book();
+            if book.publishing.contains(&intent) || !book.upstream_read {
+                return true;
+            }
+            book.upstream.clone()
+        };
+        let Some(up) = up else { return false };
+        if !self.engine.read(|s| s.intents.get(&intent).is_some_and(|i| needs_publication(s, i))) {
+            return false;
+        }
+        self.book().publishing.insert(intent);
+        tokio::spawn(self.clone().publish(intent, up));
+        true
+    }
+
+    fn say(&self, intent: IntentId, text: String) {
+        let _ = self.engine.call(&Actor::System, tools::INTENT_MESSAGE, json!({ "intent": intent, "text": text }));
+    }
+
+    /// Pousse la branche de Zyvro vers l'amont du projet pour une intention
+    /// prête (sous le verrou des fusions), puis suit la CI de ce commit jusqu'au
+    /// bout. Le résultat est journalisé et dit dans le fil ; le bilan du
+    /// manager vient ensuite, avec lui.
+    async fn publish(self: Arc<Self>, intent: IntentId, up: git::Upstream) {
+        let at = now_ms();
+        let first = self.engine.read(|s| s.publications.is_empty());
+        let pushed = {
+            let _turn = self.merging.lock().await;
+            let (root, up) = (self.engine.root().to_path_buf(), up.clone());
+            tokio::task::spawn_blocking(move || git::publish(&root, &up)).await.unwrap_or_else(|e| Err(e.to_string()))
+        };
+        let target = format!("{}/{}", up.remote, up.branch);
+        let publication = match pushed {
+            Err(e) => {
+                let why: Vec<&str> = e.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("hint:")).collect();
+                let why = truncate(&why.join(" "), 400);
+                Publication { intent, remote: up.remote.clone(), branch: up.branch.clone(), commit: String::new(), error: Some(why), ci: CiReport::without(CiVerdict::Unavailable, "rien n’a été poussé"), at }
+            }
+            Ok(commit) => {
+                // Le même commit déjà poussé pour une autre intention : sa CI vaut pour celle-ci.
+                let known = self.engine.read(|s| {
+                    s.publications.values().find(|p| p.commit == commit && p.error.is_none() && p.ci.verdict != CiVerdict::TimedOut).map(|p| p.ci.clone())
+                });
+                let ci = match known {
+                    Some(ci) => ci,
+                    None => self.watch_ci(intent, &up, &commit).await,
+                };
+                Publication { intent, remote: up.remote.clone(), branch: up.branch.clone(), commit, error: None, ci, at }
+            }
+        };
+        let link = |r: &zyvro_core::remote::CiRun| format!("[{}]({})", r.name, r.url);
+        let links = publication.ci.runs.iter().map(link).collect::<Vec<_>>().join(", ");
+        let short = publication.short_commit().to_owned();
+        let mut text = match (&publication.error, publication.ci.verdict) {
+            (Some(why), _) => format!("Je n’ai pas pu pousser sur {target} : {why}. Ta branche locale a tout le travail ; la livraison le signale."),
+            (None, CiVerdict::Passed) => format!("Poussé sur {target} ({short}) : CI réussie, {links}."),
+            (None, CiVerdict::Failed) => format!("Poussé sur {target} ({short}) : {}, {links}. Le manager planifie la correction.", publication.ci.summary()),
+            (None, CiVerdict::None) => format!("Poussé sur {target} ({short}) ; aucune CI n’a démarré pour ce commit."),
+            (None, CiVerdict::Unavailable) => format!("Poussé sur {target} ({short}) ; {}.", publication.ci.summary()),
+            (None, CiVerdict::TimedOut) => format!("Poussé sur {target} ({short}) ; la CI tourne encore après {}, je ne l’attends plus : {links}.", format_duration(CI_TIMEOUT.as_millis() as u64)),
+        };
+        if first {
+            text.push_str(" Zyvro pousse désormais seul quand une intention est prête, et suit la CI ; ça se coupe dans les Réglages (« Pousser et suivre la CI »).");
+        }
+        self.say(intent, text);
+        let _ = self.engine.record(vec![EventKind::Published { publication }]);
+        self.book().publishing.remove(&intent);
+        self.engine.poke();
+    }
+
+    /// Attend les workflows que le push a lancés pour ce commit, puis rend leur
+    /// verdict, avec les jobs en échec et la fin de leur journal.
+    async fn watch_ci(&self, intent: IntentId, up: &git::Upstream, commit: &str) -> CiReport {
+        if !up.on_github() {
+            return CiReport::without(CiVerdict::Unavailable, "le dépôt distant n’est pas sur GitHub");
+        }
+        let root = self.engine.root().to_path_buf();
+        let ready = {
+            let root = root.clone();
+            tokio::task::spawn_blocking(move || ci::ready(&root)).await.unwrap_or_else(|e| Err(e.to_string()))
+        };
+        if let Err(why) = ready {
+            return CiReport::without(CiVerdict::Unavailable, why);
+        }
+        let started = std::time::Instant::now();
+        let (mut announced, mut errors) = (false, 0);
+        loop {
+            if self.engine.read(|s| s.intents.get(&intent).is_none_or(|i| i.status == IntentStatus::Dropped)) {
+                return CiReport::without(CiVerdict::Unavailable, "intention abandonnée pendant la CI");
+            }
+            let listed = {
+                let (root, commit) = (root.clone(), commit.to_owned());
+                tokio::task::spawn_blocking(move || ci::runs(&root, &commit)).await.unwrap_or_else(|e| Err(e.to_string()))
+            };
+            match listed {
+                Err(e) => {
+                    errors += 1;
+                    if errors >= CI_ERRORS {
+                        return CiReport::without(CiVerdict::Unavailable, truncate(e.trim(), 300));
+                    }
+                }
+                Ok(runs) if runs.is_empty() => {
+                    errors = 0;
+                    if started.elapsed() > CI_APPEAR {
+                        return CiReport::of(Vec::new(), None);
+                    }
+                }
+                Ok(mut runs) => {
+                    errors = 0;
+                    if !announced {
+                        announced = true;
+                        let links: Vec<String> = runs.iter().map(|r| format!("[{}]({})", r.name, r.url)).collect();
+                        self.say(intent, format!("Poussé sur {}/{} ({}). La CI tourne : {} ; le bilan attend son résultat.", up.remote, up.branch, &commit[..commit.len().min(7)], links.join(", ")));
+                    }
+                    let done = runs.iter().all(|r| !r.conclusion.is_empty());
+                    if done || started.elapsed() > CI_TIMEOUT {
+                        let root2 = root.clone();
+                        let (runs, log) = tokio::task::spawn_blocking(move || {
+                            for run in runs.iter_mut().filter(|r| !r.conclusion.is_empty()) {
+                                ci::add_jobs(&root2, run);
+                            }
+                            let log = runs.iter().find(|r| !r.conclusion.is_empty() && !r.passed()).and_then(|r| ci::failed_log(&root2, r.id));
+                            (runs, log)
+                        })
+                        .await
+                        .unwrap_or_default();
+                        if !done {
+                            return CiReport { verdict: CiVerdict::TimedOut, runs, note: None };
+                        }
+                        return CiReport::of(runs, log);
+                    }
+                }
+            }
+            tokio::time::sleep(CI_POLL).await;
+        }
     }
 
     /// Le projet a commité `.zyvro/` : l'humain choisit, une fois, de l'en
@@ -1147,6 +1327,10 @@ impl Inner {
                 (book.reverting.contains(&intent), book.unchecked.clone())
             };
             if reverting || self.engine.read(|s| unchecked.iter().any(|t| s.tasks.get(t).is_some_and(|t| t.intent == intent))) {
+                continue;
+            }
+            // Puis elle part vers le dépôt distant, et sa CI finit : le bilan en a besoin.
+            if self.publication_pending(intent) {
                 continue;
             }
             // Avant de te la présenter, le manager fait le bilan : une exploration
@@ -2009,6 +2193,9 @@ impl Inner {
         if !self.git() {
             prompt.push_str("\n\n");
             prompt.push_str(NO_GIT_NOTE);
+        } else if let Some(up) = self.book().upstream.clone().filter(|_| self.engine.read(|s| s.policy.publish)) {
+            prompt.push_str("\n\n");
+            prompt.push_str(&remote_note(&up));
         }
         let outcome = self.run_reader(provider, AgentKind::Manager, None, effort, &at, &token, &format!("manager-{}", intent.id), prompt, &log, stop).await;
         self.mcp.revoke(&token);
@@ -2936,6 +3123,18 @@ fn deliveries(s: &ProjectState, busy: Option<&str>) -> (Vec<IntentId>, Vec<(Deci
     (ready, stale)
 }
 
+/// Quand une tâche de cette intention a été fusionnée pour la dernière fois.
+fn last_merge_at(s: &ProjectState, intent: &Intent) -> Option<u64> {
+    intent.tasks.iter().filter_map(|t| s.tasks.get(t)).filter(|t| t.stage == Stage::Merged).map(|t| t.updated_at).max()
+}
+
+/// Le travail fusionné de cette intention n'est pas encore parti vers le
+/// dépôt distant : rien de poussé depuis sa dernière fusion.
+fn needs_publication(s: &ProjectState, intent: &Intent) -> bool {
+    let Some(merged) = last_merge_at(s, intent) else { return false };
+    s.publications.get(&intent.id).is_none_or(|p| p.at < merged)
+}
+
 /// Le manager n'a rien dit depuis la dernière fusion de cette intention : il
 /// en fait le bilan avant qu'elle soit présentée à l'humain.
 fn needs_bilan(s: &ProjectState, intent: &Intent) -> bool {
@@ -2993,6 +3192,10 @@ Ne t’arrête sans plan que si ce qui manque revient à l’humain (une décisi
             title = m.title,
             intent = intent.id,
         ));
+    }
+    if let Some(p) = s.publications.get(&intent.id) {
+        note.push_str("\n\n");
+        note.push_str(&p.for_manager());
     }
     let mut used = 0;
     let mut reports: Vec<String> = Vec::new();
@@ -3053,6 +3256,11 @@ fn delivery_ask(s: &ProjectState, intent: &Intent) -> Value {
         .collect();
     if !decided.is_empty() {
         facts.push(json!({ "label": "Tes décisions", "text": decided.join(" · ") }));
+    }
+    if let Some(p) = s.publications.get(&intent.id) {
+        let runs: Vec<&str> = p.ci.runs.iter().map(|r| r.url.as_str()).collect();
+        let text = if runs.is_empty() { p.summary() } else { format!("{} · {}", p.summary(), runs.join(" · ")) };
+        facts.push(json!({ "label": "Dépôt distant", "text": text }));
     }
     if let Some(text) = roadmap_fact(s, intent) {
         facts.push(json!({ "label": "Feuille de route", "text": text }));
@@ -3686,6 +3894,26 @@ fn teaches(known: Option<&UsageLimit>, seen: &UsageLimit) -> bool {
 /// Toutes les combien la branche du projet essaie de suivre celle de Zyvro.
 const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Après un push : le temps laissé à GitHub pour lancer un workflow, la
+/// cadence de lecture, l'attente au plus, et les erreurs de gh tolérées d'affilée.
+const CI_APPEAR: std::time::Duration = std::time::Duration::from_secs(180);
+const CI_POLL: std::time::Duration = std::time::Duration::from_secs(20);
+const CI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3 * 3600);
+const CI_ERRORS: u32 = 5;
+
+/// Ce que le manager sait de Git quand Zyvro pousse lui-même : sur AGE, il
+/// demandait à l'humain l'adresse de chaque run de CI.
+fn remote_note(up: &git::Upstream) -> String {
+    format!(
+        "Git et le dépôt distant sont l’affaire de Zyvro : il fusionne les tâches vérifiées, fait suivre la branche de l’humain, la pousse vers {}/{} quand toutes les tâches de l’intention sont fusionnées, et suit la CI que ce push lance{}. \
+Son résultat (adresses des runs, jobs en échec, fin du journal) t’est donné au bilan : c’est la preuve à citer pour un critère qui demande la CI. \
+Ne demande jamais à l’humain de pousser, de lancer la CI ni de te donner l’adresse d’un run, et ne planifie pas de tâche pour ça ; si la CI échoue, planifie la correction.",
+        up.remote,
+        up.branch,
+        if up.on_github() { " (GitHub Actions)" } else { "" }
+    )
+}
+
 /// Les tâches encore en vie : pas fusionnées, d'une intention pas abandonnée.
 /// Leur emplacement de travail leur reste.
 fn alive_tasks(s: &ProjectState) -> HashSet<TaskId> {
@@ -3879,6 +4107,29 @@ mod tests {
         j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-3", "stage": "merged", "activity": "Fusionnée dans main (abc)" }));
         assert_eq!(deliveries(&s, Some("I-1")).0, Vec::<IntentId>::new(), "le manager travaille encore dessus");
         assert_eq!(deliveries(&s, None).0, vec![IntentId(1)]);
+        // Fusionnée : elle part d'abord vers le dépôt distant, et le bilan attend la CI.
+        assert!(needs_publication(&s, &s.intents[&IntentId(1)]));
+        let merged_at = s.tasks[&TaskId(3)].updated_at;
+        let run = zyvro_core::remote::CiRun {
+            id: 7,
+            name: "CI".into(),
+            url: "https://github.com/o/r/actions/runs/7".into(),
+            conclusion: "success".into(),
+            jobs: 6,
+            failed_jobs: vec![],
+        };
+        let publication = Publication {
+            intent: IntentId(1),
+            remote: "origin".into(),
+            branch: "main".into(),
+            commit: "abcdef0123".into(),
+            error: None,
+            ci: CiReport::of(vec![run], None),
+            at: merged_at,
+        };
+        j.record(&mut s, EventKind::Published { publication });
+        assert!(!needs_publication(&s, &s.intents[&IntentId(1)]), "poussée après sa dernière fusion");
+        assert!(bilan_note(&s, &s.intents[&IntentId(1)]).contains("https://github.com/o/r/actions/runs/7"), "le manager a la preuve de la CI");
         // Avant la livraison, le bilan du manager, avec le compte rendu complet.
         j.call(&mut s, Actor::System, tools::TASK_UPDATE, json!({ "task": "T-3", "report": "## Audit
 Trois lacunes, feuille de route en 2 incréments." }));
@@ -3889,6 +4140,8 @@ Trois lacunes, feuille de route en 2 incréments." }));
         let ask = delivery_ask(&s, &s.intents[&IntentId(1)]);
         assert_eq!(ask["facts"][0]["text"], json!("Pluriels ajoutés, tests verts."), "le compte rendu de la session, pas la fusion");
         assert_eq!(ask["actions"][0]["id"], json!("accept/I-1"));
+        let remote = ask["facts"].as_array().unwrap().iter().find(|f| f["label"] == json!("Dépôt distant")).expect("la livraison dit ce qui est parti");
+        assert_eq!(remote["text"], json!("Poussé sur origin/main (abcdef0) · CI réussie (CI : 6 jobs) · https://github.com/o/r/actions/runs/7"));
         assert!(!main_is_broken(&s), "une livraison qui propose de revenir sur l’intention ne bloque rien");
 
         // Une suite proposée rouvre l'intention : la livraison n'a plus d'objet.

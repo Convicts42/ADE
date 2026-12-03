@@ -45,6 +45,11 @@ pub struct Policy {
     /// Tu lances toujours son premier plan.
     #[serde(default)]
     pub chain_roadmap: bool,
+    /// Quand une intention est prête, Zyvro pousse la branche du projet vers
+    /// son amont (origin/main) et suit la CI ; son résultat entre dans le bilan
+    /// et la livraison. Sans amont configuré, rien ne part.
+    #[serde(default = "yes")]
+    pub publish: bool,
     /// L'agent qui tient le rôle de manager : Codex (forfait ChatGPT) ou
     /// Claude Code (abonnement Claude, le même que les sessions).
     #[serde(default = "codex")]
@@ -96,7 +101,7 @@ fn pause_at() -> u8 {
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true, chain_roadmap: false, manager: Provider::Codex, reviewer: Provider::Codex, max_model: DEFAULT_MAX_MODEL, max_effort: DEFAULT_MAX_EFFORT }
+        Self { auto_merge: true, pause_at: DEFAULT_PAUSE_AT, allowed_commands: Vec::new(), max_sessions: DEFAULT_MAX_SESSIONS, autonomous: true, chain_plans: true, chain_roadmap: false, publish: true, manager: Provider::Codex, reviewer: Provider::Codex, max_model: DEFAULT_MAX_MODEL, max_effort: DEFAULT_MAX_EFFORT }
     }
 }
 
@@ -367,6 +372,7 @@ mod tests {
         assert_eq!(old.max_sessions, DEFAULT_MAX_SESSIONS);
         assert!(old.autonomous, "autonomes par défaut");
         assert!(old.chain_plans, "les plans suivants partent seuls par défaut");
+        assert!(old.publish, "Zyvro pousse et suit la CI par défaut");
         assert_eq!(policy.allowed_commands, vec!["cargo clippy".to_owned()]);
         assert_eq!(policy.allowing("rg").allowed_commands.len(), 2);
     }

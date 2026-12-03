@@ -160,6 +160,61 @@ pub fn follow(root: &Path) -> Follow {
     }
 }
 
+/// Le dépôt distant que suit la branche courante du projet : `origin` et `main`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Upstream {
+    pub remote: String,
+    pub branch: String,
+    /// Son adresse (`https://github.com/o/r.git`).
+    pub url: String,
+}
+
+impl Upstream {
+    /// Un dépôt GitHub, dont la CI se lit avec le GitHub CLI.
+    pub fn on_github(&self) -> bool {
+        self.url.contains("github.com")
+    }
+}
+
+/// L'amont de la branche courante du projet, s'il en a un (`git push -u` ou un clone).
+pub fn upstream(root: &Path) -> Option<Upstream> {
+    let branch = current_branch(root).filter(|b| !b.starts_with("zyvro/"))?;
+    let config = |key: String| git_text(root, &["config", "--get", &key]).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+    let remote = config(format!("branch.{branch}.remote")).filter(|r| r != ".")?;
+    let merge = config(format!("branch.{branch}.merge"))?;
+    let url = config(format!("remote.{remote}.url"))?;
+    Some(Upstream { remote, branch: merge.trim_start_matches("refs/heads/").to_owned(), url })
+}
+
+/// Pousse la branche de Zyvro vers l'amont du projet. Ce que l'amont a reçu
+/// d'ailleurs (une PR fusionnée sur GitHub, un push d'une autre machine) est
+/// intégré d'abord ; s'il modifie les mêmes lignes, rien ne part. Rend le
+/// commit poussé, en entier.
+pub fn publish(root: &Path, up: &Upstream) -> Result<String, String> {
+    let dir = integration(root)?;
+    git_text(&dir, &["fetch", "--quiet", &up.remote, &up.branch])?;
+    let theirs = format!("refs/remotes/{}/{}", up.remote, up.branch);
+    let known = git_text(&dir, &["rev-parse", "--verify", "--quiet", &theirs]).is_ok();
+    if known && !is_ancestor(&dir, &theirs, "HEAD") {
+        if is_ancestor(&dir, "HEAD", &theirs) {
+            git_text(&dir, &["merge", "--ff-only", "--quiet", &theirs])?;
+        } else {
+            let message = format!("Intègre {}/{}", up.remote, up.branch);
+            if let Err(e) = git_text(&dir, &["merge", "--no-edit", "-m", &message, &theirs]) {
+                let files = conflicted(&dir);
+                let _ = git(&dir, &["merge", "--abort"]);
+                return Err(if files.is_empty() {
+                    e
+                } else {
+                    format!("{}/{} et la branche de Zyvro modifient les mêmes lignes ({})", up.remote, up.branch, files.join(", "))
+                });
+            }
+        }
+    }
+    git_text(&dir, &["push", "--quiet", &up.remote, &format!("HEAD:refs/heads/{}", up.branch)])?;
+    git_text(&dir, &["rev-parse", "HEAD"]).map(|s| s.trim().to_owned())
+}
+
 /// L'emplacement de travail n° `n`.
 pub fn slot_dir(root: &Path, n: usize) -> PathBuf {
     root.join(DATA_DIR).join("worktrees").join(format!("{SLOT_PREFIX}{n}"))
@@ -285,6 +340,11 @@ fn git(root: &Path, args: &[&str]) -> std::io::Result<Output> {
         for (key, value) in identity_env(&name, &email) {
             cmd.env(key, value);
         }
+    }
+    // Le réseau : jamais d'invite, ni dans un terminal qu'il n'y a pas, ni en
+    // fenêtre ; sans accès enregistré, la commande échoue et le dit.
+    if args.first().is_some_and(|c| matches!(*c, "fetch" | "push" | "ls-remote")) {
+        cmd.env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never");
     }
     cmd.output()
 }
@@ -1062,5 +1122,56 @@ En cours d'écriture.
         assert!(tracks_data_dir(&other));
         std::fs::remove_dir_all(dir).ok();
         std::fs::remove_dir_all(other).ok();
+    }
+
+    /// Le dépôt d'AGE : origin/main suivi, et l'humain poussait à la main
+    /// après chaque intention. Zyvro pousse lui-même, et intègre d'abord ce que
+    /// l'amont a reçu d'ailleurs.
+    #[test]
+    fn zyvro_pushes_to_the_upstream_and_takes_in_what_arrived_there() {
+        let dir = repo("publish");
+        assert_eq!(upstream(&dir), None, "pas d'amont : rien à pousser");
+        let remote = dir.with_extension("remote.git");
+        assert!(git(&dir, &["init", "-q", "--bare", "-b", "main", &remote.display().to_string()]).unwrap().status.success());
+        git_text(&dir, &["remote", "add", "origin", &remote.display().to_string()]).unwrap();
+        git_text(&dir, &["push", "-q", "-u", "origin", "main"]).unwrap();
+        let up = upstream(&dir).expect("amont");
+        assert_eq!((up.remote.as_str(), up.branch.as_str()), ("origin", "main"));
+        assert!(!up.on_github());
+
+        commit_on_branch(&dir, "zyvro/T-1", "HELLO.md", "Bienvenue !\n");
+        assert!(matches!(merge_task(&dir, TaskId(1), "Ajouter HELLO.md"), MergeOutcome::Merged { .. }));
+        // Pendant ce temps, l'amont reçoit un commit d'ailleurs (une PR fusionnée sur GitHub).
+        let elsewhere = dir.with_extension("elsewhere");
+        git_text(&dir, &["clone", "-q", &remote.display().to_string(), &elsewhere.display().to_string()]).unwrap();
+        for args in [&["config", "user.name", "x"][..], &["config", "user.email", "x@x"], &["config", "core.autocrlf", "false"]] {
+            git_text(&elsewhere, args).unwrap();
+        }
+        std::fs::write(elsewhere.join("CI.md"), "ci\n").unwrap();
+        git_text(&elsewhere, &["add", "."]).unwrap();
+        git_text(&elsewhere, &["commit", "-q", "-m", "Ajoute la CI"]).unwrap();
+        git_text(&elsewhere, &["push", "-q"]).unwrap();
+
+        let pushed = publish(&dir, &up).expect("push");
+        let remote_head = git_text(&remote, &["rev-parse", "refs/heads/main"]).unwrap();
+        assert_eq!(remote_head.trim(), pushed);
+        let files = git_text(&remote, &["ls-tree", "--name-only", "refs/heads/main"]).unwrap();
+        assert!(files.contains("HELLO.md") && files.contains("CI.md"), "{files}");
+        assert_eq!(follow(&dir), Follow::Advanced(4), "main suit : la tâche, sa fusion, le commit d'ailleurs et son intégration");
+        assert_eq!(publish(&dir, &up).unwrap(), pushed, "rien de neuf : le même commit");
+
+        // Un amont qui modifie les mêmes lignes : rien ne part, et la branche de Zyvro reste propre.
+        git_text(&elsewhere, &["pull", "-q", "--ff-only"]).unwrap();
+        std::fs::write(elsewhere.join("README.md"), "ailleurs\n").unwrap();
+        git_text(&elsewhere, &["commit", "-q", "-am", "Change le README"]).unwrap();
+        git_text(&elsewhere, &["push", "-q"]).unwrap();
+        commit_on_branch(&dir, "zyvro/T-2", "README.md", "ici\n");
+        assert!(matches!(merge_task(&dir, TaskId(2), "Changer le README"), MergeOutcome::Merged { .. }));
+        let err = publish(&dir, &up).unwrap_err();
+        assert!(err.contains("README.md"), "{err}");
+        assert!(!is_dirty(&integration_dir(&dir)));
+        for d in [dir, remote, elsewhere] {
+            std::fs::remove_dir_all(d).ok();
+        }
     }
 }

@@ -20,6 +20,7 @@ pub mod knowledge;
 pub mod model;
 pub mod models;
 pub mod policy;
+pub mod remote;
 pub mod review;
 pub mod roadmap;
 pub mod state;

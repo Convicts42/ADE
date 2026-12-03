@@ -7530,6 +7530,7 @@ dependencies = [
  "axum",
  "http",
  "rmcp",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-util",

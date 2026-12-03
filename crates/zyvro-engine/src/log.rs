@@ -118,6 +118,7 @@ impl EventLog {
                 EventKind::DecisionResolved { decision, .. } => decisions.contains(decision),
                 EventKind::RunRecorded { run } => run.intent_id() == Some(id),
                 EventKind::MainChecked { check } => tasks.contains(&check.task),
+                EventKind::Published { publication } => publication.intent == id,
                 _ => false,
             };
             if ours {

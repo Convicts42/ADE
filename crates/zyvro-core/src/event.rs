@@ -11,6 +11,7 @@ use crate::ids::{DecisionId, IntentId, KnowledgeId, MilestoneId, TaskId};
 use crate::knowledge::{Knowledge, ProjectMap, Retirement};
 use crate::review::AgentReview;
 use crate::policy::Policy;
+use crate::remote::Publication;
 use crate::roadmap::{CriterionCheck, Horizon, Milestone, MilestoneStatus};
 use crate::work::{Flag, GateKind, GateState, Intent, IntentStatus, Message, Stage, Task};
 
@@ -82,6 +83,8 @@ pub enum EventKind {
     ChecksRan { task: TaskId, run: CheckRun },
     /// La vérification de la branche principale après une fusion (constatée par Zyvro).
     MainChecked { check: MainCheck },
+    /// Un push de Zyvro vers le dépôt distant pour une intention, et la CI qui a suivi.
+    Published { publication: Publication },
     /// La carte du projet, réécrite en entier.
     ProjectMapUpdated { map: ProjectMap },
     /// Une étape ajoutée à la feuille de route (proposée, si c'est le manager).
@@ -266,6 +269,7 @@ impl EventKind {
             }
             EventKind::ChecksRan { task, run } => format!("Vérifications de {task} : {}", run.summary()),
             EventKind::MainChecked { check } => format!("{} après la fusion de {} : {}", check.into, check.task, check.run.summary()),
+            EventKind::Published { publication } => format!("{} · {}", publication.intent, publication.summary()),
             EventKind::ProjectMapUpdated { map } => match &map.note {
                 Some(note) => format!("Carte du projet, version {} : {note}", map.version),
                 None => format!("Carte du projet, version {}", map.version),

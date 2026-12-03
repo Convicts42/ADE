@@ -144,6 +144,9 @@ pub struct PolicySet {
     /// Quand rien n'est en cours, ouvrir seul l'intention de la prochaine étape « Maintenant » de la feuille de route.
     #[serde(default)]
     pub chain_roadmap: Option<bool>,
+    /// Pousser la branche du projet vers son amont quand une intention est prête, et suivre la CI.
+    #[serde(default)]
+    pub publish: Option<bool>,
     /// L'agent manager : « codex » ou « claude ».
     #[serde(default)]
     pub manager: Option<crate::cost::Provider>,
@@ -1059,6 +1062,9 @@ fn policy_set(state: &ProjectState, actor: &Actor, input: PolicySet) -> Result<O
     }
     if let Some(chain) = input.chain_roadmap {
         policy.chain_roadmap = chain;
+    }
+    if let Some(publish) = input.publish {
+        policy.publish = publish;
     }
     if let Some(manager) = input.manager {
         policy.manager = manager;

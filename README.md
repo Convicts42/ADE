@@ -192,6 +192,21 @@ tâche a été vérifiée, relue, fusionnée sur la branche de Zyvro et livrée,
 touché ; la modification retirée, `main` a suivi (« main a suivi la branche de Zyvro : 2 commits
 de plus »).
 
+**Le dépôt distant et la CI.** Quand toutes les tâches d'une intention sont fusionnées et
+vérifiées, Zyvro pousse sa branche vers l'amont de ta branche (`origin/main`), sans attendre que
+ton dossier soit propre ; ce que l'amont a reçu d'ailleurs (une PR fusionnée sur GitHub, un push
+d'une autre machine) est intégré d'abord (« Intègre origin/main »), et si ça modifie les mêmes
+lignes, rien ne part et la livraison le dit. Sur GitHub, Zyvro suit ensuite les workflows lancés
+pour ce commit avec le GitHub CLI déjà connecté (`gh run list --commit`, toutes les 20 s, jusqu'à
+3 h) : « La CI tourne… » puis « CI réussie » ou les jobs en échec arrivent dans le fil, avec leurs
+liens. Le résultat (adresses des runs, jobs en échec, fin de leur journal) entre dans le **bilan**
+du manager, qui le cite comme preuve d'un critère de jalon ou planifie la correction, puis dans la
+livraison (« Dépôt distant »). Le manager sait que Git est l'affaire de Zyvro : il ne demande plus
+à l'humain de pousser ni l'adresse d'un run. Sur AGE, avant cela, l'humain poussait à la main
+après chaque intention et le manager lui a réclamé quatre fois l'URL d'un run. Réglage « Pousser
+et suivre la CI » (oui ; sans amont configuré, rien ne part). `ci_probe` lit la CI d'un commit
+déjà poussé, `publish_live` rejoue une fin d'intention sur un dépôt jetable avec un amont local.
+
 **Après fusion.** Une commande à part (« Après fusion » dans les Réglages) se lance sur la branche
 de Zyvro, dans son dossier, après chaque fusion : pour kage, `cargo xtask gate --workspace`, comme
 le veut son guide. Les fusions attendent leur tour ; la branche de la tâche n'est nettoyée, et ta
@@ -249,6 +264,15 @@ chaque commande soumise à permission échouait. « Pour la session » accorde u
 projet (T) » ajoute le début de la commande (« cargo clippy », « npm run ») aux réglages, et plus
 aucune session ne le demande (refusé pour une commande qui en enchaîne plusieurs). Une nouvelle
 demande d'une session remplace celles qu'elle a abandonnées.
+
+Sessions autonomes (par défaut), seules les actions à risque te reviennent : publier (`git push`,
+ouvrir ou fusionner une PR, lancer un workflow), installer sur la machine, arrêter des programmes,
+changer un remote ou la configuration Git, écrire hors de l'emplacement. Lire le dépôt distant
+(`git remote -v`, `gh repo view`, `gh run list`) n'est pas publier. Un chemin d'emplacement se
+reconnaît sous toutes ses formes : Windows, Git Bash (`/d/…`), WSL (`/mnt/d/…`), `$env:TEMP` ; les
+options de `cmd` (`//c`, `/E:ON`) et les caractères échappés (`\$x`, `\r`) ne sont pas des
+chemins. Sur AGE, les onze demandes posées les 2 et 3 décembre étaient toutes du travail dans
+l'emplacement ; elles servent de test (`the_age_requests_needed_no_one`).
 
 Si quelque chose bloque, Zyvro pose la question lui-même : manager qui n'a pas pu répondre
 (« Relancer / Abandonner »), session en échec (« Relancer / Laisser »), budget atteint
@@ -469,7 +493,7 @@ fait aussi tourner l'orchestrateur (manager, sessions, relectures, fusions).
 Les **réglages du projet** sont dans son journal (`zyvro_policy_set`) : fusion automatique des
 tâches vertes (oui par défaut), seuil d'usage où Zyvro arrête de lancer des agents sur un
 abonnement (95 %), commandes que les sessions lancent sans demander, enchaînement des plans (oui)
-et de la feuille de route (non).
+et de la feuille de route (non), push et suivi de la CI quand une intention est prête (oui).
 
 ## L'interface
 
