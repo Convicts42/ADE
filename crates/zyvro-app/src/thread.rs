@@ -94,7 +94,7 @@ pub(crate) struct Composer {
     cap_menu: bool,
     cap_menu_closed_at: Option<Instant>,
     /// « Abandonner » attend ta confirmation.
-    confirm_drop: Option<IntentId>,
+    pub(crate) confirm_drop: Option<IntentId>,
     /// Les messages longs dépliés, par intention et date.
     expanded: HashSet<(IntentId, u64)>,
     /// La décision que montre la carte « Ton tour », par intention.
@@ -166,6 +166,35 @@ impl Composer {
                 self.drafts.insert(self.view, text);
             }
         }
+    }
+
+    /// Un menu ou une bannière du fil est ouvert : Échap le ferme d'abord, les touches de décision se taisent.
+    pub(crate) fn has_popup(&self) -> bool {
+        self.menu || self.link_menu || self.cap_menu || self.confirm_drop.is_some() || self.mention
+    }
+
+    /// Ferme le menu ou la bannière ouverts ; `false` s'il n'y en avait pas.
+    pub(crate) fn close_popup(&mut self) -> bool {
+        let now = Some(Instant::now());
+        if self.confirm_drop.take().is_some() {
+            return true;
+        }
+        if self.mention {
+            self.mention = false;
+            return true;
+        }
+        for (open, closed_at) in [
+            (&mut self.menu, &mut self.menu_closed_at),
+            (&mut self.link_menu, &mut self.link_menu_closed_at),
+            (&mut self.cap_menu, &mut self.cap_menu_closed_at),
+        ] {
+            if *open {
+                *open = false;
+                *closed_at = now;
+                return true;
+            }
+        }
+        false
     }
 
     fn input(&self) -> Option<&Entity<TextareaState>> {
@@ -559,13 +588,13 @@ impl Workspace {
         .detach();
     }
 
-    fn revert_intent(&mut self, id: IntentId, cx: &mut Context<Self>) {
+    pub(crate) fn revert_intent(&mut self, id: IntentId, cx: &mut Context<Self>) {
         self.confirm_revert = None;
         self.agents.revert_intent(id);
         self.notify("Annulation des fusions", "Atlas Editor annule les fusions de cette intention dans la branche principale ; le résultat arrive dans le fil.", cx);
     }
 
-    fn drop_intent(&mut self, id: IntentId, cx: &mut Context<Self>) {
+    pub(crate) fn drop_intent(&mut self, id: IntentId, cx: &mut Context<Self>) {
         if let Some(c) = self.composer.as_mut() {
             c.confirm_drop = None;
         }
@@ -1140,11 +1169,13 @@ impl Workspace {
         // « Ton tour » : la décision choisie (ou la plus importante), ancrée au-dessus du champ.
         let picked = self.turn_decision(id);
         let at = picked.and_then(|p| turn.iter().position(|d| d.id == p)).unwrap_or(0);
+        // Pendant qu'on écrit, les lettres vont au champ : les touches des réponses ne s'affichent pas.
+        let keys = !self.typing();
         let turn_card = (!archived).then(|| turn.get(at)).flatten().map(|d| {
             let compact = hosts.rows.get(&d.id).copied();
             let ctx = TurnCtx {
                 anchored: true,
-                keys: true,
+                keys,
                 pager: (turn.len() > 1).then_some((at, turn.len(), id)),
                 compact,
                 task_title: d.task.and_then(|t| titles.get(&t).cloned()),

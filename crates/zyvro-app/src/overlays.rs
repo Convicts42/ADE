@@ -477,6 +477,64 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// Quitter pendant que des agents travaillent : ils s'arrêtent, on demande.
+    pub(crate) fn render_confirm_quit(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let working: usize = (0..self.slots.len()).map(|i| self.agents_in(i)).sum();
+        let body = format!(
+            "{} : {} avec Atlas Editor et {} au prochain lancement. Fermer la fenêtre, elle, les laisse travailler en arrière-plan.",
+            if working > 1 { format!("{working} agents travaillent") } else { "Un agent travaille".to_owned() },
+            if working > 1 { "ils s’arrêtent" } else { "il s’arrête" },
+            if working > 1 { "reprennent" } else { "reprend" },
+        );
+        confirm_dialog(
+            "confirm-quit",
+            "Quitter Atlas Editor ?".to_owned(),
+            body,
+            "Quitter",
+            cx.listener(|this, _, _, cx| {
+                this.confirm_quit = false;
+                cx.notify();
+            }),
+            cx.listener(|this, _, _, cx| this.quit(true, cx)),
+        )
+    }
+
+    /// Une réponse sans retour, demandée d'une touche ou d'un clic : on la fait confirmer.
+    pub(crate) fn render_confirm_answer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let pending = self.confirm_answer.clone();
+        let (label, intent_title) = pending
+            .as_ref()
+            .and_then(|p| {
+                self.engine.read(|s| {
+                    let d = s.decisions.get(&p.decision)?;
+                    let label = d.answer_label(&p.answer).unwrap_or(&p.answer).to_owned();
+                    let title = s.intent_of(d).and_then(|i| s.intents.get(&i)).map(|i| i.title());
+                    Some((label, title))
+                })
+            })
+            .unwrap_or_else(|| ("Confirmer".to_owned(), None));
+        let named = intent_title.map(|t| format!("« {t} » : ")).unwrap_or_default();
+        let body = match pending.as_ref().map(|p| p.answer.split('/').next().unwrap_or_default()) {
+            Some("revert") => format!(
+                "{named}ses fusions sont annulées par un commit sur la branche d’intégration, et ta branche suit. Les branches des tâches restent, pour reprendre plus tard."
+            ),
+            _ => format!("{named}ses tâches ne seront pas lancées et ses agents s’arrêtent. Son fil reste lisible."),
+        };
+        confirm_dialog(
+            "confirm-answer",
+            format!("{label} ?"),
+            body,
+            label,
+            cx.listener(|this, _, _, cx| {
+                this.confirm_answer = None;
+                cx.notify();
+            }),
+            cx.listener(|this, _, w, cx| this.confirm_pending_answer(w, cx)),
+        )
+    }
+}
+
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static>;
 
 /// Un dialogue de confirmation : voile, carte en relief (ombre 3), titre en
@@ -485,7 +543,7 @@ fn confirm_dialog(
     id: &'static str,
     title: String,
     body: String,
-    confirm: &'static str,
+    confirm: impl Into<SharedString>,
     on_cancel: impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
     on_confirm: impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 ) -> AnyElement {

@@ -41,6 +41,12 @@ pub enum DecisionKind {
 /// projet, et les sessions la lancent ensuite sans demander.
 pub const ALWAYS: &str = "always";
 
+/// Une réponse qu'on ne reprend pas d'un clic : abandonner une intention,
+/// annuler ses fusions. L'interface la fait confirmer, au clavier comme à la souris.
+pub fn irreversible(answer: &str) -> bool {
+    matches!(answer.split_once('/').map_or(answer, |(verb, _)| verb), "drop" | "revert")
+}
+
 impl DecisionKind {
     pub fn label(self) -> &'static str {
         match self {
@@ -207,5 +213,21 @@ impl Decision {
             .find(|c| c.key == answer)
             .map(|c| c.label.as_str())
             .or_else(|| self.actions.iter().find(|a| a.id == answer).map(|a| a.label.as_str()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seules_les_reponses_sans_retour_se_confirment() {
+        assert!(irreversible("drop/I-3"));
+        assert!(irreversible("revert/I-12"));
+        assert!(irreversible("drop"));
+        assert!(!irreversible("stop/T-4"));
+        assert!(!irreversible("deny"));
+        assert!(!irreversible("launch/I-3"));
+        assert!(!irreversible("dropped"));
     }
 }

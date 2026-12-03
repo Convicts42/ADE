@@ -89,6 +89,10 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("cmd-v", ShellPaste, Some(crate::terminal::CONTEXT)),
         ]);
     }
+    if !cfg!(target_os = "macos") {
+        // Ctrl Q quitte (après confirmation si des agents travaillent) ; fermer la fenêtre la cache.
+        cx.bind_keys([KeyBinding::new("ctrl-q", QuitApp, None)]);
+    }
     cx.bind_keys([
         // Ctrl+` (Ctrl+ù sur un clavier français) : les shells du projet.
         KeyBinding::new("ctrl-`", ToggleShells, None),

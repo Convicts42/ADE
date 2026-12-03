@@ -453,6 +453,13 @@ impl Workspace {
     /// Répond à une décision. « Demander des changements » ouvre la revue
     /// avec la note : un retour sans explication n'aide pas la session.
     pub(crate) fn answer(&mut self, decision: DecisionId, answer: &str, task: Option<TaskId>, window: &mut Window, cx: &mut Context<Self>) {
+        // Abandonner, annuler des fusions : on ne revient pas dessus, on demande d'abord.
+        if zyvro_core::decision::irreversible(answer) {
+            self.confirm_answer = Some(crate::workspace::PendingAnswer { decision, answer: answer.to_owned(), task });
+            window.focus(&self.focus, cx);
+            cx.notify();
+            return;
+        }
         match (answer.split_once('/'), task) {
             (Some(("changes", _)), Some(task)) => {
                 if self.review.as_ref().is_some_and(|r| r.task == task) {
@@ -463,6 +470,14 @@ impl Workspace {
             }
             _ => self.resolve(decision, answer, cx),
         }
+    }
+
+    /// La réponse confirmée part.
+    pub(crate) fn confirm_pending_answer(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pending) = self.confirm_answer.take() {
+            self.resolve(pending.decision, &pending.answer, cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn resolve_with_note(&mut self, decision: DecisionId, answer: &str, note: Option<String>, cx: &mut Context<Self>) {

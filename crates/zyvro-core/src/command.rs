@@ -275,9 +275,9 @@ pub fn registry() -> Vec<Command> {
             "zyvro_quit",
             Window,
             "Quitter Atlas Editor",
-            "les agents s’arrêtent proprement",
+            "les agents s’arrêtent ; fermer la fenêtre les laisse travailler",
             IconName::Close,
-            &["Alt", "F4"],
+            &["Ctrl", "Q"],
             Quit,
         ),
     ]);

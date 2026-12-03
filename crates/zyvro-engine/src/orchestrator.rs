@@ -654,7 +654,7 @@ impl Inner {
                 "facts": [{ "label": "Commit", "text": "git rm -r --cached .zyvro, puis « Retire .zyvro du suivi Git »" }],
                 "actions": [
                     { "id": untrack, "label": "Le retirer du suivi", "key": "R", "variant": "primary" },
-                    { "id": action_id("keep", DATA_TARGET), "label": "Le garder", "key": "G", "variant": "secondary" }
+                    { "id": action_id("keep", DATA_TARGET), "label": "Le garder", "key": "L", "variant": "secondary" }
                 ]
             }),
         );
@@ -2219,7 +2219,7 @@ impl Inner {
         let ask = |title: String, body: String, facts: Vec<Value>, rework: bool| -> Option<Value> {
             let mut actions = Vec::new();
             if rework {
-                actions.push(json!({ "id": action_id("rework", task), "label": "Confier le conflit à une session", "key": "G", "variant": "primary" }));
+                actions.push(json!({ "id": action_id("rework", task), "label": "Confier le conflit à une session", "key": "C", "variant": "primary" }));
             }
             actions.push(json!({
                 "id": action_id("merge", task),

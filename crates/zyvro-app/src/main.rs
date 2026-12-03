@@ -244,7 +244,7 @@ fn main() {
                         let quit = event == TrayEvent::Quit;
                         let _ = window_handle.update(cx, |_, window, cx| {
                             workspace.update(cx, |ws, cx| match event {
-                                TrayEvent::Quit => ws.run(zyvro_core::Action::Quit, window, cx),
+                                TrayEvent::Quit => ws.quit(true, cx),
                                 TrayEvent::Open => ws.reopen(false, window, cx),
                                 TrayEvent::NotificationClicked => ws.reopen(true, window, cx),
                             })

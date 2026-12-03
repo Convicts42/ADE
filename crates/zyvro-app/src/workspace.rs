@@ -16,7 +16,7 @@ use gpui_kit::{
 use serde_json::json;
 use zyvro_core::command::{self, Command};
 use zyvro_core::decision::DecisionKind;
-use zyvro_core::ids::{DecisionId, IntentId};
+use zyvro_core::ids::{DecisionId, IntentId, TaskId};
 use zyvro_core::model::{Activity, Human, Project, Usage};
 use zyvro_core::tools;
 use zyvro_core::{Action, Actor, Destination, IconName, ShellSnapshot, Zoom};
@@ -237,6 +237,12 @@ pub struct Workspace {
     pub(crate) sidebar_rename: Option<crate::sidebar::SidebarRename>,
     /// L'abandon de cette intention attend ta confirmation.
     pub(crate) confirm_abandon: Option<IntentId>,
+    /// Une réponse sans retour (abandon, annulation des fusions) attend ta confirmation.
+    pub(crate) confirm_answer: Option<PendingAnswer>,
+    /// Quitter arrêterait des agents au travail : on demande.
+    pub(crate) confirm_quit: bool,
+    /// La dernière réponse donnée : la touche suivante, trop vite, ne répond pas à la décision d'après.
+    pub(crate) answered_at: Option<std::time::Instant>,
     /// Le menu de la cloche (ce qui t'attend, partout) est ouvert.
     pub(crate) bell_open: bool,
     /// La place de la fenêtre change : seul le dernier changement est retenu.
@@ -256,6 +262,18 @@ pub struct Workspace {
     /// Tu reviens : ce qui s'est passé dans ce projet pendant ton absence, montré en tête de « Maintenant ».
     pub(crate) away: Option<Away>,
 }
+
+/// Une réponse à confirmer avant de l'envoyer.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PendingAnswer {
+    pub(crate) decision: DecisionId,
+    pub(crate) answer: String,
+    pub(crate) task: Option<TaskId>,
+}
+
+/// Après une réponse, les touches de décision se taisent ce temps-là : un
+/// double appui ne répond pas à la décision qui prend la place.
+const ANSWER_COOLDOWN: std::time::Duration = std::time::Duration::from_millis(350);
 
 /// Une absence : le projet, et de quand à quand.
 #[derive(Clone, Debug, PartialEq)]
@@ -343,6 +361,9 @@ impl Workspace {
             context_menu: None,
             sidebar_rename: None,
             confirm_abandon: None,
+            confirm_answer: None,
+            confirm_quit: false,
+            answered_at: None,
             bell_open: false,
             window_seq: 0,
             window_watch: None,
@@ -691,6 +712,7 @@ impl Workspace {
         self.show_all_done = false;
         self.sidebar_rename = None;
         self.confirm_abandon = None;
+        self.confirm_answer = None;
         let root = self.engine.root().to_path_buf();
         self.shells.update(cx, |s, _| s.show_project(&root));
         let view = view.unwrap_or_else(|| self.default_view());
@@ -848,6 +870,7 @@ impl Workspace {
 
     /// Répond à une décision, en tant qu'humain.
     pub(crate) fn resolve(&mut self, decision: DecisionId, answer: &str, cx: &mut Context<Self>) {
+        self.answered_at = Some(std::time::Instant::now());
         let result = self.engine.call(
             &Actor::Human,
             tools::DECISION_RESOLVE,
@@ -887,10 +910,17 @@ impl Workspace {
                 self.menu_open = !self.menu_open;
             }
             Action::Dismiss => {
-                if self.confirm_close.is_some() {
+                if self.confirm_quit {
+                    self.confirm_quit = false;
+                } else if self.confirm_close.is_some() {
                     self.confirm_close = None;
+                } else if self.confirm_answer.is_some() {
+                    self.confirm_answer = None;
                 } else if self.confirm_abandon.is_some() {
                     self.confirm_abandon = None;
+                } else if self.confirm_revert.is_some() {
+                    self.confirm_revert = None;
+                } else if self.composer.as_mut().is_some_and(|c| c.close_popup()) {
                 } else if self.context_menu.is_some() {
                     self.context_menu = None;
                 } else if self.bell_open {
@@ -942,13 +972,7 @@ impl Workspace {
                 cx.write_to_clipboard(ClipboardItem::new_string(root.clone()));
                 self.notify_success("Chemin copié", &root, cx);
             }
-            Action::Quit => {
-                // Une mise à jour prête s'installe en quittant : la prochaine ouverture est à jour.
-                if let Err(e) = crate::updater::apply(false) {
-                    eprintln!("mise à jour non installée : {e}");
-                }
-                self.shut_down(cx);
-            }
+            Action::Quit => self.quit(false, cx),
         }
         cx.notify();
     }
@@ -1164,6 +1188,23 @@ impl Workspace {
     }
 
     /// Arrête les agents de tous les projets et quitte.
+    /// Quitter : les agents s'arrêtent avec Atlas Editor. S'il en travaille et
+    /// que rien ne l'a encore confirmé, on demande d'abord.
+    pub(crate) fn quit(&mut self, confirmed: bool, cx: &mut Context<Self>) {
+        let working: usize = (0..self.slots.len()).map(|i| self.agents_in(i)).sum();
+        if !confirmed && working > 0 {
+            self.confirm_quit = true;
+            cx.notify();
+            return;
+        }
+        self.confirm_quit = false;
+        // Une mise à jour prête s'installe en quittant : la prochaine ouverture est à jour.
+        if let Err(e) = crate::updater::apply(false) {
+            eprintln!("mise à jour non installée : {e}");
+        }
+        self.shut_down(cx);
+    }
+
     fn shut_down(&mut self, cx: &mut Context<Self>) {
         crate::projects::remember_seen(&self.seen);
         self.agents.stop_all();
@@ -1266,7 +1307,7 @@ impl Workspace {
     }
 
     /// Une saisie a le clavier : les lettres et les flèches lui reviennent.
-    fn typing(&self) -> bool {
+    pub(crate) fn typing(&self) -> bool {
         self.sidebar_rename.is_some()
             || self.review.as_ref().is_some_and(|r| r.writing())
             || self.composer.as_ref().is_some_and(|c| c.focused)
@@ -1368,6 +1409,32 @@ impl Workspace {
             self.abandon_intent(id, cx);
             return;
         }
+        if self.confirm_quit && event.keystroke.key == "enter" {
+            cx.stop_propagation();
+            self.quit(true, cx);
+            return;
+        }
+        if self.confirm_answer.is_some() && event.keystroke.key == "enter" {
+            cx.stop_propagation();
+            self.confirm_pending_answer(window, cx);
+            return;
+        }
+        if let Some(id) = self.confirm_revert
+            && event.keystroke.key == "enter"
+            && !self.typing()
+        {
+            cx.stop_propagation();
+            self.revert_intent(id, cx);
+            return;
+        }
+        if let Some(id) = self.composer.as_ref().and_then(|c| c.confirm_drop)
+            && event.keystroke.key == "enter"
+            && !self.typing()
+        {
+            cx.stop_propagation();
+            self.drop_intent(id, cx);
+            return;
+        }
         if self.has_overlay() || m.control || m.alt || m.platform || self.typing() {
             return;
         }
@@ -1378,7 +1445,8 @@ impl Workspace {
             }
             return;
         }
-        if !m.shift && (key == "up" || key == "down") {
+        // Les flèches passent d'un fil à l'autre ; sur un écran, elles le font défiler.
+        if !m.shift && (key == "up" || key == "down") && matches!(self.view, View::Intent(_) | View::NewIntent) {
             cx.stop_propagation();
             self.step_intent(if key == "up" { -1 } else { 1 }, window, cx);
             return;
@@ -1388,6 +1456,10 @@ impl Workspace {
             View::Screen(Destination::Atelier) => None,
             _ => return,
         };
+        // Juste après une réponse, la touche ne répond pas à la décision qui prend la place.
+        if self.answered_at.is_some_and(|at| at.elapsed() < ANSWER_COOLDOWN) {
+            return;
+        }
         // Dans un fil, les touches vont à la décision que montre la carte « Ton tour ».
         let shown = scope.and_then(|id| self.turn_decision(id));
         let hit = self.engine.read(|s| {
@@ -1423,6 +1495,10 @@ impl Workspace {
             || self.context_menu.is_some()
             || self.confirm_close.is_some()
             || self.confirm_abandon.is_some()
+            || self.confirm_answer.is_some()
+            || self.confirm_quit
+            || self.confirm_revert.is_some()
+            || self.composer.as_ref().is_some_and(|c| c.has_popup())
     }
 }
 
@@ -1568,6 +1644,8 @@ impl Render for Workspace {
             .when(self.context_menu.is_some(), |root| root.child(self.render_context_menu(cx)))
             .when(self.confirm_close.is_some(), |root| root.child(self.render_confirm_close(cx)))
             .when(self.confirm_abandon.is_some(), |root| root.child(self.render_confirm_abandon(cx)))
+            .when(self.confirm_answer.is_some(), |root| root.child(self.render_confirm_answer(cx)))
+            .when(self.confirm_quit, |root| root.child(self.render_confirm_quit(cx)))
             .child(crate::overlays::file_drop_hint())
     }
 }
