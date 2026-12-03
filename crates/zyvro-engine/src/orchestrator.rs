@@ -3599,6 +3599,17 @@ Ne t’arrête sans plan que si ce qui manque revient à l’humain (une décisi
             intent = intent.id,
         ));
     }
+    // Le dernier jalon ouvert vient d'être livré : la suite se propose dans le même tour.
+    if let Some(m) = intent.milestone.filter(|m| rm::runs_dry(&s.roadmap, Some(*m))) {
+        let later: Vec<String> = s.roadmap.iter().filter(|o| o.status == MilestoneStatus::Active && o.horizon == Horizon::Later).map(|o| format!("{} « {} »", o.id, o.title)).collect();
+        note.push_str(&format!(
+            "\n- {m} est le dernier jalon ouvert de « Maintenant » et « Ensuite » : propose aussi la suite de la feuille de route, 2 à 4 jalons (zyvro_roadmap_add), \
+d’après ce qui vient d’être livré, le dépôt, sa carte et ce que l’humain a dit vouloir. Chacun est ce qu’une intention livrera en entier, avec objectif, périmètre, \
+critères de sortie vérifiables et dépendances ; le prochain en « Maintenant ». Ne reprends pas ce qui est atteint{}. L’humain gardera ou écartera tes propositions : \
+ne planifie aucune tâche pour elles.",
+            if later.is_empty() { String::new() } else { format!(" ni ce qui attend en « Plus tard » ({})", later.join(", ")) }
+        ));
+    }
     if let Some(p) = s.publications.get(&intent.id) {
         note.push_str("\n\n");
         note.push_str(&p.for_manager());
@@ -4581,6 +4592,22 @@ mod tests {
         // Relevé : elle repart.
         j.call(&mut s, Actor::Human, tools::INTENT_BUDGET, json!({ "intent": "I-1", "cap": 15 }));
         assert!(startable(&s, &task));
+    }
+
+    #[test]
+    fn the_last_milestone_bilan_asks_the_manager_for_what_comes_next() {
+        let mut s = ProjectState::default();
+        let mut j = Journal { seq: 0, at: 1_000 };
+        let add = |title: &str, horizon: &str| json!({ "title": title, "goal": "…", "criteria": ["ça marche"], "horizon": horizon });
+        j.call(&mut s, Actor::Human, tools::ROADMAP_ADD, add("Plugins dynamiques", "now"));
+        j.call(&mut s, Actor::Human, tools::ROADMAP_ADD, add("Éditeur visuel", "later"));
+        j.call(&mut s, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "Plugins", "milestone": "R-1" }));
+        let note = bilan_note(&s, &s.intents[&IntentId(1)]);
+        assert!(note.contains("R-1 est le dernier jalon ouvert"), "{note}");
+        assert!(note.contains("ni ce qui attend en « Plus tard » (R-2 « Éditeur visuel »)"), "{note}");
+        // Un autre jalon ouvert en « Maintenant » : rien à proposer.
+        j.call(&mut s, Actor::Human, tools::ROADMAP_ADD, add("Rendu", "now"));
+        assert!(!bilan_note(&s, &s.intents[&IntentId(1)]).contains("dernier jalon ouvert"));
     }
 
     #[test]

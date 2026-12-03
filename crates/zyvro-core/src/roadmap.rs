@@ -194,6 +194,15 @@ pub fn unmet_deps(roadmap: &[Milestone], m: &Milestone) -> Vec<MilestoneId> {
     m.depends_on.iter().copied().filter(|d| roadmap.iter().find(|o| o.id == *d).is_none_or(|o| o.status != MilestoneStatus::Reached)).collect()
 }
 
+/// La feuille de route s'épuise : hors `except`, plus aucun jalon ouvert en
+/// « Maintenant » ni en « Ensuite », et aucune proposition en attente.
+/// (Une feuille de route vide ne s'épuise pas : elle n'a jamais commencé.)
+pub fn runs_dry(roadmap: &[Milestone], except: Option<MilestoneId>) -> bool {
+    !roadmap.is_empty()
+        && !roadmap.iter().any(|m| m.status == MilestoneStatus::Proposed)
+        && !roadmap.iter().any(|m| Some(m.id) != except && m.status == MilestoneStatus::Active && m.horizon != Horizon::Later)
+}
+
 /// Faire dépendre `id` de `deps` créerait un cycle.
 pub fn would_cycle(roadmap: &[Milestone], id: MilestoneId, deps: &[MilestoneId]) -> bool {
     let mut stack: Vec<MilestoneId> = deps.to_vec();

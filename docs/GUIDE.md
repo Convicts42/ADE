@@ -456,6 +456,8 @@ passées, « Maintenant » s'ouvre sur **« Pendant ton absence »** (de 23:10 �
 
 Un clic mène au fil, « Vu » le referme. Les agents lisent le même rapport par `zyvro_report`.
 
+**La suite de la feuille de route.** « Proposer la suite », dans la Feuille de route, demande au manager les prochains jalons d'après le dépôt, sa carte et ce qui est livré (sur une feuille de route vide, il en propose une entière). Quand une intention livre le dernier jalon ouvert de « Maintenant » et « Ensuite », le manager propose la suite dans le même tour que son bilan, sans lancement de plus. Ses propositions attendent ton « Garder » ou ton « Écarter ».
+
 **Le pilote automatique.** « Pilote automatique », dans la Feuille de route, lance le pilote avec
 un budget (5, 10, 15 ou 25 % de la semaine Claude, pour tout le projet) et une heure d'arrêt
 facultative (7, 8 ou 9 h). Tant qu'il tourne :
@@ -470,7 +472,7 @@ facultative (7, 8 ou 9 h). Tant qu'il tourne :
 - le manager sait que tu es absent : il ne te pose une question que si elle bloque vraiment ;
   sinon il choisit l'option la plus prudente et réversible, et le dit.
 
-Il s'arrête à son budget, à l'heure dite, ou quand plus aucun jalon n'est prêt. Les intentions
+Il s'arrête à son budget, à l'heure dite, ou quand plus aucun jalon n'est prêt (il dit alors quoi faire : monter un jalon de « Plus tard », garder les propositions du manager). Il ne part pas s'il n'aurait rien à faire. Les intentions
 en cours continuent alors sous leur propre plafond. La barre d'état montre « Pilote · 6 % /
 15 % » ; un clic mène à la Feuille de route, où « Arrêter » le coupe.
 

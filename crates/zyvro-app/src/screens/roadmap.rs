@@ -246,6 +246,11 @@ impl Workspace {
             Some(i) => page.action(i),
             None => page,
         };
+        let page = page.action(
+            ui::button_icon("rm-suggest", IconName::Sparkle, "Proposer la suite", ButtonKind::Secondary, false)
+                .tooltip(ui::tooltip("Le manager propose les prochains jalons d’après le dépôt et ce qui est livré ; tu les gardes ou les écartes"))
+                .on_click(cx.listener(|this, _, w, cx| this.ask_manager_for_roadmap(w, cx))),
+        );
         let piloting = self.engine.read(|s| s.autopilot.is_some());
         let form_open = self.roadmap_view.as_ref().is_some_and(|v| v.pilot_form.is_some());
         let page = if piloting || form_open {

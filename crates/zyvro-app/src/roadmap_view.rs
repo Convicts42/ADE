@@ -297,7 +297,17 @@ impl Workspace {
     }
 
     /// Demande au manager une première feuille de route : ses jalons arrivent proposés.
+    /// Le manager propose la feuille de route du projet, ou sa suite quand elle
+    /// a déjà des jalons (il la reçoit avec sa consigne).
     pub(crate) fn ask_manager_for_roadmap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.engine.read(|s| !s.roadmap.is_empty()) {
+            let text = "Propose la suite de la feuille de route de ce projet : 2 à 5 jalons (zyvro_roadmap_add), d’après le dépôt, sa carte, ce qui est déjà livré et ce qui reste ouvert \
+(la feuille de route t’est donnée plus bas). Chacun est ce qu’une intention livrera en entier, avec son objectif, son périmètre, ses critères de sortie vérifiables \
+et les jalons dont il dépend, rangés en Maintenant, Ensuite et Plus tard. Ne reprends ni ce qui est atteint ni ce qui est déjà ouvert. \
+Pas de tâche isolée ni de reste de tâche comme jalon. Ne planifie aucune tâche : je garderai ou écarterai tes propositions.";
+            self.submit_roadmap_intent(text, window, cx);
+            return;
+        }
         let text = "Propose une feuille de route pour ce projet, d’après le dépôt, sa carte et ce que tu sais : des jalons (zyvro_roadmap_add), \
 chacun ce qu’une intention livrera en entier, avec son objectif, son périmètre, ses critères de sortie vérifiables et les jalons dont il dépend, \
 rangés en Maintenant, Ensuite et Plus tard. Pas de tâche isolée ni de reste de tâche comme jalon : rattache-les au jalon qu’ils complètent. \
