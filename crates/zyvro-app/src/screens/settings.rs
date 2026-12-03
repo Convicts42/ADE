@@ -148,7 +148,7 @@ impl Workspace {
             SettingsTab::Autonomy => body.child(self.render_policy(SettingsTab::Autonomy, cx)),
             SettingsTab::Git => body.child(self.render_policy(SettingsTab::Git, cx)).child(self.render_checks_form(cx)),
             SettingsTab::Appearance => body.child(self.render_appearance(cx)).child(shortcuts()),
-            SettingsTab::Project => body.child(self.render_project_info()).child(self.render_agents_info()),
+            SettingsTab::Project => body.child(self.render_project_info()).child(self.render_updates(cx)).child(self.render_agents_info()),
         };
         Page::new(div().flex().flex_col().gap(u(sp::S9)).child(tabs).child(body)).summary(current.summary())
     }
@@ -504,6 +504,34 @@ impl Workspace {
                     "Serveur MCP",
                     div().flex().flex_col().gap(u(sp::S2)).child(ui::copy_path("copy-mcp", url)).child(plain("Un agent extérieur s’y branche pour travailler avec Zyvro.")),
                 ),
+            ]),
+        )
+    }
+
+    /// La version de Zyvro et ses mises à jour, depuis les releases GitHub.
+    fn render_updates(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let state = crate::updater::state();
+        let action = match &state {
+            crate::updater::UpdateState::Ready(v) => ui::button("update-restart", format!("Installer {v} et redémarrer"), ButtonKind::Primary, None, true)
+                .on_click(cx.listener(|this, _, _, cx| this.restart_for_update(cx)))
+                .into_any_element(),
+            crate::updater::UpdateState::Off(_) | crate::updater::UpdateState::Checking | crate::updater::UpdateState::Downloading(_) => {
+                ui::button_disabled("update-check", "Vérifier maintenant", ButtonKind::Secondary, true).into_any_element()
+            }
+            _ => ui::button("update-check", "Vérifier maintenant", ButtonKind::Secondary, None, true)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    crate::updater::check_now();
+                    this.notify("Vérification lancée", "Zyvro regarde la dernière release sur GitHub.", cx);
+                }))
+                .into_any_element(),
+        };
+        section(
+            "Mises à jour",
+            None,
+            None,
+            rows_card([
+                info("Version", plain(format!("Zyvro {} · releases de {}", crate::updater::CURRENT, crate::updater::REPO))),
+                setting("État", Some(state.label().into()), action),
             ]),
         )
     }

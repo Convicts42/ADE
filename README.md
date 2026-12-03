@@ -82,6 +82,30 @@ ses shaders au lancement, Xcode complet n'est donc pas nécessaire. Ce qui chang
   l'équivalent du Job Object de Windows. L'heure locale et la mémoire libre (pages libres,
   inactives, purgeables) sont lues sur le système.
 
+**Mises à jour automatiques.** Une version se publie avec
+`powershell -ExecutionPolicy Bypass -File tools\release.ps1 0.2.0`. Le script part de `main`
+propre, passe la version du workspace (Cargo.toml et Cargo.lock) à la nouvelle, la commite, pose le tag `v0.2.0`
+et pousse (`-NoPush` : tout sauf pousser). Le tag déclenche `.github/workflows/release.yml` :
+- il vérifie que le tag et Cargo.toml disent la même version ;
+- il construit Windows (`tools\dist.ps1`) et macOS universel (`tools/dist-macos.sh --universal`,
+  Apple Silicon et Intel réunis par `lipo`) ;
+- il publie la release avec les deux archives et la liste des commits depuis la précédente.
+
+Les Zyvro installés regardent la dernière release toutes les 6 heures avec le GitHub CLI déjà
+connecté. Le dépôt est privé, et aucun jeton n'est rangé dans l'app. Une version plus récente est
+téléchargée et dépliée en arrière-plan, puis Zyvro l'annonce (toast, et notification si la fenêtre
+est cachée). Elle s'installe **quand tu quittes Zyvro**, ou tout de suite avec « Zyvro x.y.z ·
+Redémarrer » dans la barre d'état :
+- sous Windows, les .exe en place sont renommés en `.old`, effacés au lancement suivant ;
+- sous macOS, le `Zyvro.app` est remplacé.
+
+La nouvelle version attend que l'ancienne ait rendu ses projets (`--wait-pid`), et les sessions
+coupées reprennent leur conversation. Réglages › Projet › Mises à jour montre la version, l'état
+et « Vérifier maintenant ». Seules les versions installées se mettent à jour, les builds de
+développement jamais. Le dépôt des releases est celui où le workflow tourne (`ZYVRO_UPDATE_REPO`,
+au build). Sur un dépôt privé, une release coûte environ 20 minutes de runner Windows et 25 de
+runner macOS, comptées ×2 et ×10 sur le quota gratuit de GitHub Actions.
+
 Vérifié depuis Windows par compilation croisée (`cargo check --target aarch64-apple-darwin` et
 `x86_64-apple-darwin`, sans erreur ni avertissement), pas encore exécuté sur un Mac.
 

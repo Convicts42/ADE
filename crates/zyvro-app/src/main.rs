@@ -34,6 +34,7 @@ mod thread;
 mod title_bar;
 mod tray;
 mod ui;
+mod updater;
 mod workspace;
 
 use gpui_kit::base::{Theme, ThemeAppearance};
@@ -55,7 +56,19 @@ fn main() {
     platform::adopt_login_environment();
     // Les projets de la dernière fois, plus celui de la ligne de commande
     // (macOS ajoutait autrefois « -psn_… » aux apps lancées du Finder).
-    let argument = std::env::args().skip(1).find(|a| !a.starts_with("-psn")).map(std::path::PathBuf::from);
+    let mut argument = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--wait-pid" {
+            // Relancé par une mise à jour : l'ancienne version rend d'abord ses projets.
+            if let Some(pid) = args.next().and_then(|p| p.parse().ok()) {
+                zyvro_engine::job::wait_for_exit(pid, Duration::from_secs(30));
+            }
+        } else if !arg.starts_with("-psn") && !arg.starts_with("--") && argument.is_none() {
+            argument = Some(std::path::PathBuf::from(arg));
+        }
+    }
+    updater::clean_up();
     // Zyvro tourne déjà : il ouvre ce dossier dans un onglet, celle-ci s'arrête.
     if instance::hand_over(argument.clone()) {
         return;
@@ -93,6 +106,7 @@ fn main() {
     }
     projects::remember(&slots, active);
     instance::listen();
+    updater::start();
     let name = if slots.len() > 1 { format!("{} projets", slots.len()) } else { slots[0].name.clone() };
 
     let application = gpui_kit::application().with_assets(assets::Assets);
@@ -200,6 +214,12 @@ fn main() {
             cx.spawn(async move |cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_millis(250)).await;
+                    // Une mise à jour vient d'être téléchargée : on l'annonce une fois.
+                    if let Some(version) = updater::take_news() {
+                        let _ = window_handle.update(cx, |_, _, cx| {
+                            workspace.update(cx, |ws, cx| ws.announce_update(&version, cx));
+                        });
+                    }
                     for request in instance::take() {
                         let _ = window_handle.update(cx, |_, window, cx| {
                             workspace.update(cx, |ws, cx| {

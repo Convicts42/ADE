@@ -920,13 +920,11 @@ impl Workspace {
                 self.notify_success("Chemin copié", &root, cx);
             }
             Action::Quit => {
-                self.agents.stop_all();
-                for opened in self.slots.iter().filter_map(|s| s.held.as_ref()) {
-                    opened.agents.stop_all();
+                // Une mise à jour prête s'installe en quittant : la prochaine ouverture est à jour.
+                if let Err(e) = crate::updater::apply(false) {
+                    eprintln!("mise à jour non installée : {e}");
                 }
-                crate::tray::remove();
-                crate::instance::forget();
-                cx.quit();
+                self.shut_down(cx);
             }
         }
         cx.notify();
@@ -1108,6 +1106,38 @@ impl Workspace {
     }
 
     /// Un message éphémère qui dit que c'est fait.
+    /// Arrête les agents de tous les projets et quitte.
+    fn shut_down(&mut self, cx: &mut Context<Self>) {
+        self.agents.stop_all();
+        for opened in self.slots.iter().filter_map(|s| s.held.as_ref()) {
+            opened.agents.stop_all();
+        }
+        crate::tray::remove();
+        crate::instance::forget();
+        cx.quit();
+    }
+
+    /// « Redémarrer » : installe la version prête, la lance, et quitte. Les
+    /// sessions coupées reprennent leur conversation au démarrage suivant.
+    pub(crate) fn restart_for_update(&mut self, cx: &mut Context<Self>) {
+        match crate::updater::apply(true) {
+            Ok(Some(_)) => self.shut_down(cx),
+            Ok(None) => self.notify("Rien à installer", "Aucune mise à jour n’est prête.", cx),
+            Err(e) => self.notify_error("La mise à jour ne s’est pas installée", &e, cx),
+        }
+    }
+
+    /// Une nouvelle version est téléchargée : un toast, et une notification si
+    /// la fenêtre n'est pas sous les yeux.
+    pub(crate) fn announce_update(&mut self, version: &str, cx: &mut Context<Self>) {
+        let text = "Elle s’installe quand tu quittes Zyvro ; « Redémarrer », dans la barre d’état, l’installe tout de suite.";
+        self.notify_success(&format!("Zyvro {version} est prête"), text, cx);
+        if !self.window_active {
+            crate::tray::notify(&format!("Zyvro {version} est prête"), text);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn notify_success(&mut self, title: &str, text: &str, cx: &mut Context<Self>) {
         self.push_toast(ToastTone::Success, title, text, cx);
     }

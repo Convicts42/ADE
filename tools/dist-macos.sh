@@ -5,6 +5,8 @@
 #
 #   ./tools/dist-macos.sh            # dist/Zyvro.app et dist/Zyvro-<version>-macos-<arch>.zip
 #   ./tools/dist-macos.sh --install  # puis /Applications/Zyvro.app
+#   ./tools/dist-macos.sh --universal  # Apple Silicon et Intel dans la même app
+#                                      # (Zyvro-<version>-macos-universal.zip, celle des releases)
 #
 # Il faut les outils en ligne de commande d'Apple (xcode-select --install) et
 # Rust (rustup). GPUI compile ses shaders au lancement : Xcode complet n'est
@@ -14,7 +16,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 install=false
-[[ "${1:-}" == "--install" ]] && install=true
+universal=false
+for arg in "$@"; do
+    case "$arg" in
+        --install) install=true ;;
+        --universal) universal=true ;;
+        *) echo "Option inconnue : $arg" >&2; exit 2 ;;
+    esac
+done
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
@@ -25,12 +34,24 @@ command -v cargo >/dev/null 2>&1 || fail "Rust manque : installe-le avec « curl
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 arch=$(uname -m)
+$universal && arch=universal
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo "?")
 app=dist/Zyvro.app
 
 say "Zyvro $version ($arch, commit $commit) : compilation (profil dist, LTO complète)…"
 started=$(date +%s)
-cargo build --profile dist -p zyvro -p zyvro-engine --bin zyvro --bin zyvro-serve
+if $universal; then
+    rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
+    for target in aarch64-apple-darwin x86_64-apple-darwin; do
+        cargo build --profile dist --target "$target" -p zyvro -p zyvro-engine --bin zyvro --bin zyvro-serve
+    done
+    mkdir -p target/dist
+    for bin in zyvro zyvro-serve; do
+        lipo -create "target/aarch64-apple-darwin/dist/$bin" "target/x86_64-apple-darwin/dist/$bin" -output "target/dist/$bin"
+    done
+else
+    cargo build --profile dist -p zyvro -p zyvro-engine --bin zyvro --bin zyvro-serve
+fi
 took=$(( $(date +%s) - started ))
 
 say "Assemblage de $app…"

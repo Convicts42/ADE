@@ -143,6 +143,45 @@ pub fn forget(pid: Option<u32>) {
     let _ = pid;
 }
 
+/// Attend que le processus `pid` soit terminé, au plus `timeout` ; vrai s'il
+/// l'est. Sert au redémarrage après une mise à jour : le nouveau Zyvro attend
+/// que l'ancien ait rendu ses projets.
+pub fn wait_for_exit(pid: u32, timeout: std::time::Duration) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+        // SAFETY : poignée ouverte puis refermée ici ; une poignée nulle veut dire
+        // que le processus n'existe plus (ou plus pour nous).
+        unsafe {
+            let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if handle.is_null() {
+                return true;
+            }
+            let waited = WaitForSingleObject(handle, timeout.as_millis().min(u32::MAX as u128) as u32);
+            CloseHandle(handle);
+            waited == WAIT_OBJECT_0
+        }
+    }
+    #[cfg(unix)]
+    {
+        let started = std::time::Instant::now();
+        // SAFETY : le signal 0 ne fait que demander si le processus existe.
+        while unsafe { libc::kill(pid as i32, 0) } == 0 {
+            if started.elapsed() > timeout {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        true
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = (pid, timeout);
+        true
+    }
+}
+
 /// Zyvro quitte : sous macOS et Linux, les agents encore en vie s'arrêtent
 /// avec lui (sous Windows, le job s'en charge).
 pub fn stop_all() {
