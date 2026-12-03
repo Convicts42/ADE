@@ -5,7 +5,7 @@ use gpui_kit::base::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, EventEmitter, FontWeight, ScrollHandle, SharedString, Subscription, Window, div};
 use zyvro_core::command::{self, Command, Group};
-use zyvro_core::ids::IntentId;
+use zyvro_core::ids::{IntentId, TaskId};
 use zyvro_core::text::fold;
 use zyvro_core::{Action, IconName};
 
@@ -26,6 +26,8 @@ const SEARCH_H: f32 = 52.0;
 pub enum PaletteEvent {
     Run(Action),
     OpenIntent(IntentId),
+    /// « T-3 » tapé : la revue de cette tâche, dans le fil de son intention.
+    OpenTask(IntentId, TaskId),
     Close,
 }
 
@@ -35,6 +37,9 @@ pub struct PaletteIntent {
     pub title: String,
     pub note: String,
     pub tone: Option<Tone>,
+    /// Ce où l'on cherche, sans accents : son identifiant, son titre, son texte, ses tâches.
+    pub hay: String,
+    pub tasks: Vec<TaskId>,
 }
 
 /// Les groupes de la palette, dans l'ordre d'affichage.
@@ -100,10 +105,7 @@ impl Palette {
             .intents
             .iter()
             .enumerate()
-            .filter(|(_, i)| {
-                let title = fold(&i.title);
-                words.iter().all(|w| title.contains(w.as_str()))
-            })
+            .filter(|(_, i)| words.iter().all(|w| i.hay.contains(w.as_str())))
             .take(limit)
             .map(|(i, _)| (Section::Intents, Entry::Intent(i)))
             .collect();
@@ -133,7 +135,13 @@ impl Palette {
 
     fn confirm(&mut self, cx: &mut Context<Self>) {
         match self.shown().get(self.selected).map(|(_, e)| *e) {
-            Some(Entry::Intent(i)) => cx.emit(PaletteEvent::OpenIntent(self.intents[i].id)),
+            Some(Entry::Intent(i)) => {
+                let intent = &self.intents[i];
+                match self.query.trim().parse::<TaskId>().ok().filter(|t| self.query.contains('-') && intent.tasks.contains(t)) {
+                    Some(task) => cx.emit(PaletteEvent::OpenTask(intent.id, task)),
+                    None => cx.emit(PaletteEvent::OpenIntent(intent.id)),
+                }
+            }
             Some(Entry::Command(i)) => cx.emit(PaletteEvent::Run(self.commands[i].action)),
             None => {}
         }

@@ -17,6 +17,11 @@ pub enum TrayEvent {
     Open,
     /// Un clic sur la dernière notification.
     NotificationClicked,
+    /// « Ton tour » : la prochaine décision qui t'attend.
+    NextDecision,
+    ToggleDoNotDisturb,
+    /// Suspendre ou reprendre les agents du projet à l'écran.
+    ToggleAgents,
     Quit,
 }
 
@@ -38,6 +43,8 @@ mod fallback {
         crate::platform::notify(title, text);
     }
     pub fn set_status(_tooltip: &str, _waiting: bool) {}
+    pub fn set_menu_state(_waiting: u32, _dnd: bool, _paused: bool) {}
+    pub fn flash() {}
     pub fn hide_main() {}
     pub fn show_main() {}
     pub fn hidden() -> bool {
@@ -83,6 +90,9 @@ mod imp {
     const NIN_BALLOONUSERCLICK: u32 = 0x405;
     const MENU_OPEN: usize = 1;
     const MENU_QUIT: usize = 2;
+    const MENU_NEXT: usize = 3;
+    const MENU_DND: usize = 4;
+    const MENU_AGENTS: usize = 5;
     const ICON_ID: u32 = 1;
 
     struct Tray {
@@ -97,6 +107,17 @@ mod imp {
     static MAIN: AtomicIsize = AtomicIsize::new(0);
     static HIDDEN: AtomicBool = AtomicBool::new(false);
     static WAITING: AtomicBool = AtomicBool::new(false);
+    /// Ce que le menu de l'icône montre : décisions qui t'attendent, ne pas déranger, agents suspendus.
+    static MENU_WAITING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static MENU_DND_ON: AtomicBool = AtomicBool::new(false);
+    static MENU_PAUSED: AtomicBool = AtomicBool::new(false);
+
+    /// L'état que le menu de l'icône reflète.
+    pub fn set_menu_state(waiting: u32, dnd: bool, paused: bool) {
+        MENU_WAITING.store(waiting, Ordering::Relaxed);
+        MENU_DND_ON.store(dnd, Ordering::Relaxed);
+        MENU_PAUSED.store(paused, Ordering::Relaxed);
+    }
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -134,9 +155,18 @@ mod imp {
             if menu.is_null() {
                 return;
             }
+            use windows_sys::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_GRAYED};
+            let waiting = MENU_WAITING.load(Ordering::Relaxed);
             let open = wide("Ouvrir Atlas Editor");
+            let next = wide(&if waiting > 0 { format!("Ton tour ({waiting})") } else { "Ton tour : rien ne t’attend".to_owned() });
+            let dnd = wide("Ne pas déranger");
+            let agents = wide(if MENU_PAUSED.load(Ordering::Relaxed) { "Reprendre les agents" } else { "Suspendre les agents" });
             let quit = wide("Quitter Atlas Editor (les agents s’arrêtent)");
             AppendMenuW(menu, MF_STRING, MENU_OPEN, open.as_ptr());
+            AppendMenuW(menu, MF_STRING | if waiting == 0 { MF_GRAYED } else { 0 }, MENU_NEXT, next.as_ptr());
+            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            AppendMenuW(menu, MF_STRING | if MENU_DND_ON.load(Ordering::Relaxed) { MF_CHECKED } else { 0 }, MENU_DND, dnd.as_ptr());
+            AppendMenuW(menu, MF_STRING, MENU_AGENTS, agents.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             AppendMenuW(menu, MF_STRING, MENU_QUIT, quit.as_ptr());
             let mut at = POINT { x: 0, y: 0 };
@@ -148,6 +178,9 @@ mod imp {
             DestroyMenu(menu);
             match chosen as usize {
                 MENU_OPEN => send(TrayEvent::Open),
+                MENU_NEXT => send(TrayEvent::NextDecision),
+                MENU_DND => send(TrayEvent::ToggleDoNotDisturb),
+                MENU_AGENTS => send(TrayEvent::ToggleAgents),
                 MENU_QUIT => send(TrayEvent::Quit),
                 _ => {}
             }
@@ -309,6 +342,17 @@ mod imp {
             nid.hIcon = (if waiting { tray.waiting_icon } else { tray.icon }) as _;
         }
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
+    }
+
+    /// Le bouton de la barre des tâches clignote jusqu'à ce que tu reviennes à la fenêtre.
+    pub fn flash() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx};
+        let hwnd = MAIN.load(Ordering::Relaxed);
+        if hwnd == 0 || HIDDEN.load(Ordering::Relaxed) {
+            return;
+        }
+        let info = FLASHWINFO { cbSize: std::mem::size_of::<FLASHWINFO>() as u32, hwnd: hwnd as HWND, dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG, uCount: 0, dwTimeout: 0 };
+        unsafe { FlashWindowEx(&info) };
     }
 
     pub fn hide_main() {

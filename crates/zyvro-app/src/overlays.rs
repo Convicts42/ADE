@@ -24,6 +24,7 @@ use crate::workspace::{MenuTarget, View, Workspace};
 const MENU: &[Option<&str>] = &[
     Some("zyvro_intent_new"),
     Some("zyvro_project_open"),
+    Some("zyvro_project_reopen"),
     Some("zyvro_palette"),
     Some("zyvro_decision_next"),
     None,
@@ -115,6 +116,31 @@ impl Workspace {
                 }),
             })
             .collect();
+        // Les projets fermés récemment : un clic les rouvre.
+        let recent: Vec<AnyElement> = self
+            .recent_projects()
+            .into_iter()
+            .take(5)
+            .enumerate()
+            .map(|(i, root)| {
+                let name = root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
+                entry(("menu-recent", i), IconName::Folder, name, &[], false)
+                    .tooltip(ui::tooltip(root.display().to_string()))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.menu_open = false;
+                        this.reopen_recent(Some(root.clone()), w, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let recent = (!recent.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .child(separator())
+                .child(div().px(u(sp::S4)).pt(u(sp::S3)).pb(u(sp::S2)).text_size(u(text::XS)).text_color(theme::text_tertiary()).child("Récents"))
+                .children(recent)
+        });
 
         div().absolute().inset_0().child(backdrop("menu-backdrop", cx)).child(ui::fade_in(
             "app-menu-fade",
@@ -136,7 +162,8 @@ impl Workspace {
                         .child(ui::display("Atlas Editor", text::LG))
                         .child(div().text_size(u(text::XS)).text_color(theme::text_tertiary()).child(format!("version {}", env!("CARGO_PKG_VERSION")))),
                 )
-                .children(items),
+                .children(items)
+                .children(recent),
         ))
     }
 
@@ -262,10 +289,12 @@ impl Workspace {
                 let info = self.engine.read(|s| {
                     s.intents.get(&id).map(|i| {
                         let merged = i.tasks.iter().filter_map(|t| s.tasks.get(t)).any(|t| t.stage == Stage::Merged) || i.tasks.iter().any(|t| !s.tasks.contains_key(t));
-                        (i.title(), i.may_rename(&Actor::Human), !i.status.is_closed() && i.status != IntentStatus::Dropped && !merged)
+                        // La revue qui t'attend dans ce fil, s'il y en a une.
+                        let review = s.open_decisions().filter(|d| d.kind == zyvro_core::decision::DecisionKind::Review && s.intent_of(d) == Some(i.id)).find_map(|d| d.task);
+                        (i.title(), i.may_rename(&Actor::Human), !i.status.is_closed() && i.status != IntentStatus::Dropped && !merged, review)
                     })
                 });
-                let Some((title, renamable, droppable)) = info else { return div().into_any_element() };
+                let Some((title, renamable, droppable, review)) = info else { return div().into_any_element() };
                 let mut v = vec![
                     entry("ctx-open", IconName::Message, "Ouvrir le fil", &[], false)
                         .on_click(cx.listener(move |this, _, w, cx| {
@@ -284,6 +313,26 @@ impl Workspace {
                             .into_any_element(),
                     );
                 }
+                if let Some(task) = review {
+                    v.push(
+                        entry("ctx-review", IconName::Eye, format!("Ouvrir la revue de {task}"), &[], false)
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.context_menu = None;
+                                this.select_intent(id, w, cx);
+                                this.go_review(task, w, cx);
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                v.push(
+                    entry("ctx-copy-id", IconName::Copy, format!("Copier l’identifiant ({id})"), &[], false)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.context_menu = None;
+                            cx.write_to_clipboard(ClipboardItem::new_string(id.to_string()));
+                            this.notify_success("Identifiant copié", &id.to_string(), cx);
+                        }))
+                        .into_any_element(),
+                );
                 v.push(
                     entry("ctx-copy-title", IconName::Copy, "Copier le titre", &[], false)
                         .on_click(cx.listener(move |this, _, _, cx| {

@@ -24,6 +24,7 @@ actions!(
         Dismiss,
         NewIntent,
         OpenProject,
+        ReopenProject,
         ToggleDoNotDisturb,
         ZoomIn,
         ZoomOut,
@@ -46,6 +47,9 @@ actions!(
         Project8,
         Project9,
         NextDecision,
+        NavBack,
+        NavForward,
+        FilterIntents,
         PrevIntent,
         NextIntent,
         RenameIntent,
@@ -73,8 +77,9 @@ const PALETTE_INPUT: &str = "Palette > Input";
 /// Dans un shell, ces touches sont au shell (Ctrl+K efface la ligne, Échap
 /// annule…) : les raccourcis d'Atlas Editor sur les mêmes touches s'y taisent.
 /// Sur Mac, les raccourcis de l'app sont sur ⌘ : seuls ceux qui ne le sont pas se taisent.
-const SHELL_KEYS: [&str; 12] = ["ctrl-k", "ctrl-n", "ctrl-o", "ctrl-j", "ctrl-f", "ctrl-,", "f2", "alt-up", "alt-down", "escape", "ctrl-tab", "ctrl-shift-tab"];
-const SHELL_KEYS_MAC: [&str; 6] = ["f2", "alt-up", "alt-down", "escape", "ctrl-tab", "ctrl-shift-tab"];
+const SHELL_KEYS: [&str; 15] =
+    ["ctrl-k", "ctrl-n", "ctrl-o", "ctrl-j", "ctrl-f", "ctrl-,", "ctrl-q", "f2", "alt-up", "alt-down", "alt-left", "alt-right", "escape", "ctrl-tab", "ctrl-shift-tab"];
+const SHELL_KEYS_MAC: [&str; 8] = ["f2", "alt-up", "alt-down", "alt-left", "alt-right", "escape", "ctrl-tab", "ctrl-shift-tab"];
 
 pub fn bind_keys(cx: &mut App) {
     let muted: &[&'static str] = if cfg!(target_os = "macos") { &SHELL_KEYS_MAC } else { &SHELL_KEYS };
@@ -106,6 +111,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!(","), GoSettings, None),
         KeyBinding::new(primary!("n"), NewIntent, None),
         KeyBinding::new(primary!("o"), OpenProject, None),
+        KeyBinding::new(primary!("shift-t"), ReopenProject, None),
         KeyBinding::new(primary!("="), ZoomIn, None),
         KeyBinding::new(primary!("+"), ZoomIn, None),
         KeyBinding::new(primary!("-"), ZoomOut, None),
@@ -126,6 +132,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!("9"), Project9, None),
         // « Ton tour » : la prochaine décision qui t'attend.
         KeyBinding::new(primary!("j"), NextDecision, None),
+        KeyBinding::new(primary!("shift-f"), FilterIntents, None),
+        KeyBinding::new("escape", Close, Some("SidebarFilter > Input")),
+        KeyBinding::new("alt-left", NavBack, None),
+        KeyBinding::new("alt-right", NavForward, None),
         KeyBinding::new("alt-up", PrevIntent, None),
         KeyBinding::new("alt-down", NextIntent, None),
         KeyBinding::new("f2", RenameIntent, None),

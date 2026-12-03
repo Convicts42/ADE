@@ -45,12 +45,15 @@ pub struct Toast {
 pub(crate) enum ToastAction {
     /// Ouvre une vue du projet à l'écran (libellé, vue).
     Open(&'static str, View),
+    /// Rouvre un projet qu'on vient de fermer.
+    Reopen(PathBuf),
 }
 
 impl ToastAction {
     pub(crate) fn label(&self) -> &'static str {
         match self {
             ToastAction::Open(label, _) => label,
+            ToastAction::Reopen(_) => "Rouvrir",
         }
     }
 }
@@ -309,7 +312,21 @@ pub struct Workspace {
     pub(crate) review_notes: HashMap<TaskId, String>,
     /// La précision qui accompagnera la réponse à une question.
     pub(crate) nuance: Option<Nuance>,
+    /// Les vues quittées (Alt ←), et celles d'où l'on est revenu (Alt →), dans ce projet.
+    nav_back: Vec<View>,
+    nav_fwd: Vec<View>,
+    /// Un retour en arrière en cours : la vue quittée ne s'empile pas.
+    navigating: bool,
+    /// Le filtre des intentions de la barre latérale, ouvert.
+    pub(crate) sidebar_filter: Option<crate::sidebar::SidebarFilter>,
+    /// Réponses du manager déjà vues, par intention du projet à l'écran.
+    pub(crate) seen_replies: HashMap<IntentId, usize>,
+    /// Le titre de la fenêtre (barre des tâches, Alt Tab) : changé seulement s'il diffère.
+    window_title: String,
 }
+
+/// Vues retenues pour « Revenir », au plus.
+const NAV_MAX: usize = 50;
 
 /// Une précision en cours d'écriture pour une question.
 pub(crate) struct Nuance {
@@ -434,13 +451,53 @@ impl Workspace {
             drafts_seq: 0,
             review_notes: HashMap::new(),
             nuance: None,
+            nav_back: Vec::new(),
+            nav_fwd: Vec::new(),
+            navigating: false,
+            sidebar_filter: None,
+            seen_replies: HashMap::new(),
+            window_title: String::new(),
         };
         ws.snapshot = ws.build_snapshot();
-        ws.view = ws.default_view();
+        // Tes préférences de la dernière fois, et la vue que montrait ce projet.
+        let saved = crate::projects::remembered();
+        ws.dnd = saved.prefs.dnd;
+        ws.zoom = saved.prefs.zoom.map(Zoom::from_percent).unwrap_or_default();
+        ws.shells_h = saved.prefs.shells_h.unwrap_or(widths::SHELLS).max(widths::SHELLS_MIN);
+        ws.settings_tab = saved.prefs.settings_tab.as_deref().and_then(crate::screens::SettingsTab::from_name).unwrap_or_default();
+        crate::ui::set_reduce_motion(saved.prefs.reduce_motion);
+        ws.view = ws.remembered_view().unwrap_or_else(|| ws.default_view());
         ws
     }
 
     /// À l'ouverture : ce qui t'attend, sinon ce qui avance, sinon une nouvelle intention.
+    /// La vue que montrait ce projet la dernière fois, si elle a encore un sens.
+    fn remembered_view(&self) -> Option<View> {
+        let root = self.engine.root().to_path_buf();
+        let view = crate::projects::remembered().last_view.get(&root).and_then(|k| View::from_key(k))?;
+        match view {
+            View::Intent(id) => self.engine.read(|s| s.intents.contains_key(&id)).then_some(view),
+            other => Some(other),
+        }
+    }
+
+    /// Le zoom retenu, appliqué à la fenêtre (au lancement).
+    pub(crate) fn apply_zoom(&mut self, window: &mut Window) {
+        let zoom = self.zoom;
+        self.set_zoom(zoom, window);
+    }
+
+    /// Alt ← : la vue d'avant ; Alt → : celle qu'on vient de quitter en revenant.
+    pub(crate) fn navigate_history(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (from, to) = if back { (&mut self.nav_back, &mut self.nav_fwd) } else { (&mut self.nav_fwd, &mut self.nav_back) };
+        let Some(view) = from.pop() else { return };
+        to.push(self.view);
+        self.navigating = true;
+        self.close_overlays(window, cx);
+        self.set_view(view, window, cx);
+        self.navigating = false;
+    }
+
     fn default_view(&self) -> View {
         self.engine.read(|s| {
             let (waiting, active, _) = crate::sidebar::sidebar_rows(s, None, None);
@@ -491,6 +548,22 @@ impl Workspace {
         if view != self.view {
             // Un autre écran s'ouvre en haut, pas là où le précédent était descendu.
             self.main_scroll.set_offset(point(px(0.), px(0.)));
+        }
+        if view != self.view && !self.navigating {
+            self.nav_back.retain(|v| *v != self.view);
+            self.nav_back.push(self.view);
+            if self.nav_back.len() > NAV_MAX {
+                self.nav_back.remove(0);
+            }
+            self.nav_fwd.clear();
+        }
+        if view != self.view
+            && let Some(key) = view.key()
+        {
+            let root = self.engine.root().to_path_buf();
+            crate::projects::change(|d| {
+                d.last_view.insert(root, key);
+            });
         }
         self.view = view;
         match view {
@@ -652,6 +725,7 @@ impl Workspace {
             (n, _) => format!("Atlas Editor · {place} · {n} décisions t’attendent"),
         };
         crate::tray::set_status(&tooltip, waiting_total > 0);
+        crate::tray::set_menu_state(waiting_total as u32, self.dnd, self.agents.paused());
         // Ce qui arrive dans le projet à l'écran, fenêtre visible, se voit déjà.
         let in_sight = self.in_sight();
         fresh.retain(|(root, _)| !(in_sight && *root == shown));
@@ -718,6 +792,7 @@ impl Workspace {
             println!("notification  {title} — {text}");
         }
         crate::tray::notify(&title, &text);
+        crate::tray::flash();
     }
 
     /// La fenêtre revient (icône ou notification) : après un clic sur une
@@ -786,12 +861,37 @@ impl Workspace {
         self.confirm_abandon = None;
         self.confirm_answer = None;
         self.nuance = None;
+        self.nav_back.clear();
+        self.nav_fwd.clear();
+        self.sidebar_filter = None;
+        self.seen_replies.clear();
         let root = self.engine.root().to_path_buf();
         self.shells.update(cx, |s, _| s.show_project(&root));
-        let view = view.unwrap_or_else(|| self.default_view());
+        let view = view.or_else(|| self.remembered_view()).unwrap_or_else(|| self.default_view());
+        // La vue de l'autre projet ne s'empile pas dans l'historique de celui-ci.
+        self.navigating = true;
         self.set_view(view, window, cx);
+        self.navigating = false;
         crate::projects::remember(&self.slots, self.active_project);
         self.refresh(cx);
+    }
+
+    /// Les projets fermés récemment qui existent encore et ne sont pas ouverts.
+    pub(crate) fn recent_projects(&self) -> Vec<PathBuf> {
+        crate::projects::remembered()
+            .recent
+            .into_iter()
+            .filter(|p| p.join(".zyvro").exists() || p.join(".git").exists())
+            .filter(|p| !self.slots.iter().any(|s| crate::projects::same(&s.root, p)))
+            .collect()
+    }
+
+    /// Rouvre un projet récent (`None` : le dernier fermé).
+    pub(crate) fn reopen_recent(&mut self, root: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        match root.or_else(|| self.recent_projects().into_iter().next()) {
+            Some(root) => self.add_project(root, window, cx),
+            None => self.notify("Aucun projet récent", "Les projets que tu fermes apparaissent ici, pour les rouvrir d’un geste.", cx),
+        }
     }
 
     /// « + » ou Ctrl O : choisir un dossier à ouvrir comme projet.
@@ -818,6 +918,9 @@ impl Workspace {
     /// Ouvre un projet de plus (ou montre celui qui l'est déjà). Le journal se
     /// relit hors du thread de l'interface : un onglet « Ouverture… » en tient la place.
     pub(crate) fn add_project(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        // Rouvert : il quitte la liste des récents.
+        let reopened = root.clone();
+        crate::projects::change(|d| d.recent.retain(|p| !crate::projects::same(p, &reopened)));
         if let Some(i) = self.slots.iter().position(|s| crate::projects::same(&s.root, &root)) {
             self.switch_project(i, window, cx);
             return;
@@ -937,7 +1040,14 @@ impl Workspace {
             drop(opened);
         }
         crate::projects::remember(&self.slots, self.active_project);
-        self.notify(&format!("{} fermé", slot.name), "Son journal garde tout : « + » le rouvre.", cx);
+        let closed = slot.root.clone();
+        crate::projects::change(|d| {
+            d.recent.retain(|p| !crate::projects::same(p, &closed));
+            d.recent.insert(0, closed);
+            d.recent.truncate(crate::projects::RECENT_MAX);
+        });
+        let action = ToastAction::Reopen(slot.root.clone());
+        self.push_toast_with(ToastTone::Info, &format!("{} fermé", slot.name), "Son journal garde tout ; Ctrl Maj T le rouvre.", Some(action), cx);
         self.refresh(cx);
     }
 
@@ -1057,7 +1167,15 @@ impl Workspace {
                 }
             }
             Action::OpenProject => self.choose_project(cx),
-            Action::ToggleDoNotDisturb => self.dnd = !self.dnd,
+            Action::ReopenProject => self.reopen_recent(None, window, cx),
+            Action::ToggleDoNotDisturb => {
+                self.dnd = !self.dnd;
+                let dnd = self.dnd;
+                crate::projects::change(|d| d.prefs.dnd = dnd);
+            }
+            Action::FilterIntents => self.open_sidebar_filter(window, cx),
+            Action::Back => self.navigate_history(true, window, cx),
+            Action::Forward => self.navigate_history(false, window, cx),
             Action::ZoomIn => self.set_zoom(self.zoom.zoom_in(), window),
             Action::ZoomOut => self.set_zoom(self.zoom.zoom_out(), window),
             Action::ZoomReset => self.set_zoom(Zoom::default(), window),
@@ -1231,12 +1349,25 @@ impl Workspace {
         // Les intentions du projet, dans l'ordre de la barre latérale.
         let intents: Vec<PaletteIntent> = self.engine.read(|s| {
             let (w, a, d) = crate::sidebar::sidebar_rows(s, None, None);
-            w.into_iter().chain(a).chain(d).map(|r| PaletteIntent { id: r.id, title: r.title, note: r.note, tone: r.tone }).collect()
+            w.into_iter()
+                .chain(a)
+                .chain(d)
+                .map(|r| {
+                    let tasks: Vec<TaskId> = s.intents.get(&r.id).map(|i| i.tasks.clone()).unwrap_or_default();
+                    let task_text: Vec<String> = tasks.iter().filter_map(|t| s.tasks.get(t)).map(|t| format!("{} {}", t.id, t.title)).collect();
+                    let hay = zyvro_core::text::fold(&format!("{} {} {} {}", r.id, r.title, r.full, task_text.join(" ")));
+                    PaletteIntent { id: r.id, title: r.title, note: r.note, tone: r.tone, hay, tasks }
+                })
+                .collect()
         });
         let palette = cx.new(|cx| Palette::new(commands, intents, window, cx));
         let subscription = cx.subscribe_in(&palette, window, |this, _, event, window, cx| match event {
             PaletteEvent::Run(action) => this.run(*action, window, cx),
             PaletteEvent::OpenIntent(id) => this.select_intent(*id, window, cx),
+            PaletteEvent::OpenTask(intent, task) => {
+                this.select_intent(*intent, window, cx);
+                this.go_review(*task, window, cx);
+            }
             PaletteEvent::Close => {
                 this.close_palette(window, cx);
                 cx.notify();
@@ -1255,6 +1386,7 @@ impl Workspace {
     fn set_zoom(&mut self, zoom: Zoom, window: &mut Window) {
         self.zoom = zoom;
         window.set_rem_size(px(REM_PX * zoom.factor() as f32));
+        crate::projects::change(|d| d.prefs.zoom = (!zoom.is_default()).then_some(zoom.percent()));
     }
 
     /// Un message éphémère ; son ton se lit dans le titre (un refus est une erreur).
@@ -1395,6 +1527,7 @@ impl Workspace {
         match action {
             ToastAction::Open(_, View::Intent(intent)) => self.select_intent(intent, window, cx),
             ToastAction::Open(_, view) => self.set_view(view, window, cx),
+            ToastAction::Reopen(root) => self.reopen_recent(Some(root), window, cx),
         }
     }
 
@@ -1434,6 +1567,10 @@ impl Workspace {
 
     /// Le glisser est fini : les largeurs sont retenues pour la prochaine fois.
     fn end_resize(&mut self) {
+        if self.resizing == Some(Edge::Shells) {
+            let h = self.shells_h;
+            crate::projects::change(|d| d.prefs.shells_h = Some(h));
+        }
         if self.resizing.take().is_some() {
             crate::projects::remember_widths(crate::projects::Widths {
                 sidebar: Some(self.sidebar_w),
@@ -1453,6 +1590,7 @@ impl Workspace {
             || self.roadmap_view.as_ref().is_some_and(|v| v.typing())
             || self.shell_focused
             || self.nuance.as_ref().is_some_and(|n| n.focused)
+            || self.sidebar_filter.as_ref().is_some_and(|f| f.focused)
     }
 
     /// Montre les shells (un premier s'ouvre dans le dossier du projet) et leur
@@ -1657,6 +1795,17 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window_active = window.is_window_active();
+        // Le titre de la fenêtre dit le projet et ce qui t'attend, pour la barre des tâches et Alt Tab.
+        let waiting = self.snapshot.waiting;
+        let title = match waiting {
+            0 => format!("{} — Atlas Editor", self.engine.name()),
+            1 => format!("{} · 1 t’attend — Atlas Editor", self.engine.name()),
+            n => format!("{} · {n} t’attendent — Atlas Editor", self.engine.name()),
+        };
+        if title != self.window_title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
         // Le glisser d'un bord s'est fini (bouton relâché, où que ce soit).
         if self.resizing.is_some() && !cx.has_active_drag() {
             self.end_resize();
@@ -1687,8 +1836,15 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &act::Dismiss, w, cx| this.run(Action::Dismiss, w, cx)))
             .on_action(cx.listener(|this, _: &act::NewIntent, w, cx| this.run(Action::NewIntent, w, cx)))
             .on_action(cx.listener(|this, _: &act::QuitApp, w, cx| this.run(Action::Quit, w, cx)))
+            .on_action(cx.listener(|this, _: &act::NavBack, w, cx| this.run(Action::Back, w, cx)))
+            .on_action(cx.listener(|this, _: &act::FilterIntents, w, cx| this.run(Action::FilterIntents, w, cx)))
+            .on_action(cx.listener(|this, _: &act::NavForward, w, cx| this.run(Action::Forward, w, cx)))
+            // Les boutons « précédent » et « suivant » de la souris.
+            .on_mouse_down(gpui_kit::MouseButton::Navigate(gpui_kit::NavigationDirection::Back), cx.listener(|this, _, w, cx| this.run(Action::Back, w, cx)))
+            .on_mouse_down(gpui_kit::MouseButton::Navigate(gpui_kit::NavigationDirection::Forward), cx.listener(|this, _, w, cx| this.run(Action::Forward, w, cx)))
             .on_action(cx.listener(|_, _: &act::HideApp, _, cx| cx.hide()))
             .on_action(cx.listener(|this, _: &act::OpenProject, w, cx| this.run(Action::OpenProject, w, cx)))
+            .on_action(cx.listener(|this, _: &act::ReopenProject, w, cx| this.run(Action::ReopenProject, w, cx)))
             .on_action(cx.listener(|this, _: &act::ToggleDoNotDisturb, w, cx| this.run(Action::ToggleDoNotDisturb, w, cx)))
             .on_action(cx.listener(|this, _: &act::ZoomIn, w, cx| this.run(Action::ZoomIn, w, cx)))
             .on_action(cx.listener(|this, _: &act::ZoomOut, w, cx| this.run(Action::ZoomOut, w, cx)))

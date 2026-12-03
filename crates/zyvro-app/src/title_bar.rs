@@ -107,6 +107,14 @@ impl Workspace {
                             this.open_context_menu(MenuTarget::Project(i), e.position, w, cx);
                         }),
                     )
+                    // Le clic du milieu ferme l'onglet, comme dans un navigateur.
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _, w, cx| {
+                            cx.stop_propagation();
+                            this.request_close_project(i, w, cx);
+                        }),
+                    )
                     .when_some(tone, |d, t| d.child(ui::dot(Some(t), true)))
                     .child(div().min_w_0().truncate().child(p.name.clone()))
                     .when(p.waiting > 0, |d| {

@@ -51,8 +51,23 @@ pub(crate) fn same(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
+/// Tes préférences d'affichage, retenues d'un lancement à l'autre.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct Prefs {
+    #[serde(default)]
+    pub(crate) zoom: Option<u16>,
+    #[serde(default)]
+    pub(crate) dnd: bool,
+    #[serde(default)]
+    pub(crate) reduce_motion: bool,
+    #[serde(default)]
+    pub(crate) shells_h: Option<f32>,
+    #[serde(default)]
+    pub(crate) settings_tab: Option<String>,
+}
+
 /// Ce qui est retenu d'un lancement à l'autre.
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Remembered {
     #[serde(default)]
     pub(crate) open: Vec<PathBuf>,
@@ -71,6 +86,27 @@ pub(crate) struct Remembered {
     /// Ce qui était écrit et pas encore envoyé, par projet puis par fil (« I-3 », « new »).
     #[serde(default)]
     pub(crate) drafts: std::collections::BTreeMap<PathBuf, std::collections::BTreeMap<String, String>>,
+    #[serde(default)]
+    pub(crate) prefs: Prefs,
+    /// La vue que montrait chaque projet (« I-3 », « screen:Costs »…), rouverte au lancement.
+    #[serde(default)]
+    pub(crate) last_view: std::collections::BTreeMap<PathBuf, String>,
+    /// Les projets fermés récemment, le plus récent d'abord.
+    #[serde(default)]
+    pub(crate) recent: Vec<PathBuf>,
+}
+
+/// Projets récents retenus, au plus.
+pub(crate) const RECENT_MAX: usize = 10;
+
+/// Change ce qui est retenu, et l'écrit seulement si quelque chose a changé.
+pub(crate) fn change(f: impl FnOnce(&mut Remembered)) {
+    let before = remembered();
+    let mut data = before.clone();
+    f(&mut data);
+    if data != before {
+        write(&data);
+    }
 }
 
 /// La place de la fenêtre (px logiques) ; `maximized` : agrandie, les

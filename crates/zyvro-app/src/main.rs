@@ -202,6 +202,7 @@ fn main() {
             });
             // La place de la fenêtre est retenue pour le prochain lancement.
             workspace.update(cx, |ws, cx| ws.watch_window(window, cx));
+            workspace.update(cx, |ws, _| ws.apply_zoom(window));
             let focus = workspace.read(cx).focus.clone();
             window.focus(&focus, cx);
             workspace
@@ -247,6 +248,12 @@ fn main() {
                                 TrayEvent::Quit => ws.quit(true, cx),
                                 TrayEvent::Open => ws.reopen(false, window, cx),
                                 TrayEvent::NotificationClicked => ws.reopen(true, window, cx),
+                                TrayEvent::NextDecision => {
+                                    ws.reopen(false, window, cx);
+                                    ws.run(zyvro_core::Action::NextDecision, window, cx);
+                                }
+                                TrayEvent::ToggleDoNotDisturb => ws.run(zyvro_core::Action::ToggleDoNotDisturb, window, cx),
+                                TrayEvent::ToggleAgents => ws.run(zyvro_core::Action::ToggleAgents, window, cx),
                             })
                         });
                         if quit {

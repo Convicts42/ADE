@@ -270,6 +270,11 @@ impl Zoom {
     pub fn is_default(self) -> bool {
         self == Self::default()
     }
+
+    /// Le palier le plus proche d'un pourcentage retenu.
+    pub fn from_percent(percent: u16) -> Self {
+        Self(Self::STEPS.into_iter().min_by_key(|s| s.abs_diff(percent)).unwrap_or(100))
+    }
 }
 
 impl Default for Zoom {
@@ -281,6 +286,13 @@ impl Default for Zoom {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remembered_zoom_snaps_to_a_step() {
+        assert_eq!(Zoom::from_percent(125).percent(), 125);
+        assert_eq!(Zoom::from_percent(130).percent(), 125);
+        assert_eq!(Zoom::from_percent(9999).percent(), 200);
+    }
 
     #[test]
     fn chords_map_to_rail_destinations() {

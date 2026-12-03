@@ -18,6 +18,8 @@ pub enum Action {
     /// Suspendre ou reprendre le lancement des agents.
     ToggleAgents,
     OpenProject,
+    /// Rouvrir le dernier projet fermé.
+    ReopenProject,
     TogglePalette,
     ToggleAppMenu,
     /// Ferme ce qui est ouvert au-dessus (menu, puis palette).
@@ -31,6 +33,11 @@ pub enum Action {
     Quit,
     /// « Ton tour » : la prochaine décision qui t'attend, tous fils confondus.
     NextDecision,
+    /// Filtrer les intentions de la barre latérale.
+    FilterIntents,
+    /// Revenir à la vue d'avant, ou repartir vers celle qu'on vient de quitter.
+    Back,
+    Forward,
     /// L'intention précédente ou suivante de la barre latérale.
     PrevIntent,
     NextIntent,
@@ -131,6 +138,15 @@ pub fn registry() -> Vec<Command> {
             OpenProject,
         ),
         Command::new(
+            "zyvro_project_reopen",
+            Work,
+            "Rouvrir le dernier projet fermé",
+            "son journal a tout gardé",
+            IconName::Undo,
+            &["Ctrl", "Maj", "T"],
+            ReopenProject,
+        ),
+        Command::new(
             "zyvro_intent_rename",
             Work,
             "Renommer l’intention",
@@ -184,6 +200,9 @@ pub fn registry() -> Vec<Command> {
             &["Alt", "↓"],
             NextIntent,
         ),
+        Command::new("zyvro_intents_filter", Navigation, "Filtrer les intentions", "par un mot du titre, du texte ou I-12", IconName::Search, &["Ctrl", "Maj", "F"], FilterIntents),
+        Command::new("zyvro_back", Navigation, "Revenir", "à la vue d’avant", IconName::Undo, &["Alt", "←"], Back),
+        Command::new("zyvro_forward", Navigation, "Repartir", "vers la vue quittée", IconName::ChevronRight, &["Alt", "→"], Forward),
     ];
 
     all.extend(Destination::ALL.into_iter().map(|d| {

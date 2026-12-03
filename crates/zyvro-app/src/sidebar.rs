@@ -45,6 +45,29 @@ pub(crate) struct Row {
     pub(crate) kind: Option<DecisionKind>,
     /// Tâches au travail (code, vérifications, relecture).
     pub(crate) working: usize,
+    /// Sa dernière activité (message, tâche) : les plus vivantes en haut.
+    pub(crate) activity: u64,
+    /// Réponses du manager dans son fil.
+    pub(crate) replies: usize,
+    /// Une réponse du manager que tu n'as pas encore vue.
+    pub(crate) unread: bool,
+    /// Un brouillon t'y attend.
+    pub(crate) draft: bool,
+}
+
+impl Row {
+    /// Le filtre de la barre latérale garde cette ligne (mots sans accents, ou « I-12 »).
+    fn matches(&self, folded: &str) -> bool {
+        let hay = zyvro_core::text::fold(&format!("{} {} {}", self.id, self.title, self.full));
+        folded.split_whitespace().all(|w| hay.contains(w))
+    }
+}
+
+/// Le filtre des intentions de la barre latérale (Ctrl Maj F).
+pub(crate) struct SidebarFilter {
+    pub(crate) input: Entity<InputState>,
+    pub(crate) focused: bool,
+    _subscription: Subscription,
 }
 
 /// Une tâche prête qu'aucune session n'a prise et que rien de propre à elle ne retient.
@@ -62,7 +85,18 @@ pub(crate) fn sidebar_rows(s: &ProjectState, manager_on: Option<&str>, held: Opt
             continue;
         }
         let open: Vec<_> = s.open_decisions().filter(|d| s.intent_of(d) == Some(intent.id)).collect();
+        let activity = intent
+            .messages
+            .last()
+            .map_or(intent.created_at, |m| m.at)
+            .max(intent.tasks.iter().filter_map(|t| s.tasks.get(t)).map(|t| t.updated_at).max().unwrap_or(0))
+            .max(open.iter().map(|d| d.created_at).max().unwrap_or(0));
+        let replies = intent.messages.iter().filter(|m| m.from == Actor::Manager).count();
         let row = |note: String, tone: Option<Tone>, working: usize| Row {
+            activity,
+            replies,
+            unread: false,
+            draft: false,
             id: intent.id,
             title: intent.title(),
             full: intent.text.trim().chars().take(400).collect(),
@@ -107,6 +141,9 @@ pub(crate) fn sidebar_rows(s: &ProjectState, manager_on: Option<&str>, held: Opt
         };
         active.push(row(note, tone, working));
     }
+    // Ce qui bouge en dernier passe devant (les terminées restent dans leur ordre).
+    waiting.sort_by_key(|r| std::cmp::Reverse(r.activity));
+    active.sort_by_key(|r| std::cmp::Reverse(r.activity));
     (waiting, active, done)
 }
 
@@ -118,6 +155,35 @@ pub(crate) struct SidebarRename {
 }
 
 impl Workspace {
+    /// Ctrl Maj F : le filtre des intentions s'ouvre (ou reprend le clavier).
+    pub(crate) fn open_sidebar_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sidebar_filter.is_none() {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Filtrer : un mot, I-12…"));
+            let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
+                if let Some(f) = this.sidebar_filter.as_mut() {
+                    match event {
+                        InputEvent::Focus => f.focused = true,
+                        InputEvent::Blur => f.focused = false,
+                        _ => {}
+                    }
+                }
+                cx.notify();
+            });
+            self.sidebar_filter = Some(SidebarFilter { input, focused: true, _subscription: subscription });
+        }
+        if let Some(f) = &self.sidebar_filter {
+            f.input.update(cx, |i, cx| i.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Échap dans le filtre : il se vide et se referme.
+    pub(crate) fn close_sidebar_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_filter = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     /// F2, ou « Renommer » du menu contextuel : le titre devient un champ, dans sa ligne.
     pub(crate) fn rename_in_sidebar(&mut self, id: IntentId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(current) = self.engine.read(|s| s.intents.get(&id).filter(|i| i.may_rename(&Actor::Human)).map(|i| i.title())) else {
@@ -203,10 +269,38 @@ impl Workspace {
             _ => None,
         };
 
+        // Non lu : une réponse du manager arrivée depuis ta dernière visite du fil.
+        let drafts = self.composer.as_ref().map(|c| c.drafts.clone()).unwrap_or_default();
+        let mark = |rows: Vec<Row>, seen: &mut HashMap<IntentId, usize>| -> Vec<Row> {
+            rows.into_iter()
+                .map(|mut r| {
+                    let last = seen.entry(r.id).or_insert(r.replies);
+                    if view == View::Intent(r.id) {
+                        *last = r.replies;
+                    }
+                    r.unread = r.replies > *last;
+                    r.draft = view != View::Intent(r.id) && drafts.get(&View::Intent(r.id)).is_some_and(|t| !t.trim().is_empty());
+                    r
+                })
+                .collect()
+        };
+        let waiting = mark(waiting, &mut self.seen_replies);
+        let active = mark(active, &mut self.seen_replies);
+        // Le filtre : seules les intentions qui y répondent restent.
+        let filter = self.sidebar_filter.as_ref().map(|f| (f.input.clone(), f.focused));
+        let query = filter.as_ref().map(|(input, _)| zyvro_core::text::fold(input.read(cx).value().trim())).filter(|q| !q.is_empty());
+        let keep = |rows: Vec<Row>| -> Vec<Row> {
+            match &query {
+                Some(q) => rows.into_iter().filter(|r| r.matches(q)).collect(),
+                None => rows,
+            }
+        };
+        let (waiting, active, done) = (keep(waiting), keep(active), keep(done));
+
         let done_total = done.len();
-        let hidden = done_total.saturating_sub(DONE_SHOWN);
+        let hidden = if query.is_some() { 0 } else { done_total.saturating_sub(DONE_SHOWN) };
         let show_all = self.show_all_done;
-        let done: Vec<Row> = if show_all { done } else { done.into_iter().take(DONE_SHOWN).collect() };
+        let done: Vec<Row> = if show_all || query.is_some() { done } else { done.into_iter().take(DONE_SHOWN).collect() };
 
         let groups = [(Group::Waiting, waiting), (Group::Active, active), (Group::Done, done)];
         let mut sections: Vec<AnyElement> = Vec::new();
@@ -232,6 +326,24 @@ impl Workspace {
             );
         }
         let empty = sections.is_empty();
+        let filter_el = filter.map(|(input, focused)| {
+            div()
+                .px(u(PAD_X))
+                .pt(u(sp::S4))
+                .key_context("SidebarFilter")
+                .on_action(cx.listener(|this, _: &act::Close, w, cx| this.close_sidebar_filter(w, cx)))
+                .child(
+                    ui::input_frame(focused, false)
+                        .flex()
+                        .items_center()
+                        .gap(u(sp::S3))
+                        .px(u(sp::S4))
+                        .child(ui::icon(IconName::Search, 13., theme::text_tertiary()))
+                        .child(div().flex_1().min_w_0().text_size(u(text::SM)).child(Input::new(&input)))
+                        .child(ui::icon_button("sidebar-filter-close", IconName::Close, "Fermer le filtre (Échap)").on_click(cx.listener(|this, _, w, cx| this.close_sidebar_filter(w, cx)))),
+                )
+        });
+        let filtering = query.is_some();
 
         div()
             .relative()
@@ -253,7 +365,20 @@ impl Workspace {
                     .px(u(PAD_X + sp::S4))
                     .pt(u(22.))
                     .tooltip(ui::tooltip(root))
-                    .child(ui::display(name, PROJECT_NAME).truncate().line_height(relative(1.)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(u(sp::S3))
+                            .child(ui::display(name, PROJECT_NAME).flex_1().min_w_0().truncate().line_height(relative(1.)))
+                            .child(
+                                ui::icon_button("sidebar-filter-open", IconName::Search, crate::platform::keys_in_text("Filtrer les intentions (Ctrl Maj F)"))
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        cx.stop_propagation();
+                                        this.open_sidebar_filter(w, cx);
+                                    })),
+                            ),
+                    )
                     .when_some(branch, |d, branch| {
                         d.child(
                             div()
@@ -277,6 +402,7 @@ impl Workspace {
             // L'action principale : dire au manager ce que tu veux obtenir.
             .child(div().px(u(PAD_X)).pt(u(sp::S8)).pb(u(sp::S3)).child(new_intent_button(cx)))
             .child(div().px(u(PAD_X)).pt(u(sp::S2)).child(now_row(view == View::Screen(Destination::Atelier), busy, atelier as u32, cx)))
+            .children(filter_el)
             .child(ui::scroll_y(
                 "sidebar-scrollbar",
                 &self.sidebar_scroll,
@@ -295,7 +421,7 @@ impl Workspace {
                                 .text_size(u(text::SM))
                                 .line_height(relative(leading::NORMAL))
                                 .text_color(theme::text_tertiary())
-                                .child("Pas encore d’intention : dis au manager ce que tu veux obtenir."),
+                                .child(if filtering { "Aucune intention ne correspond à ce filtre." } else { "Pas encore d’intention : dis au manager ce que tu veux obtenir." }),
                         )
                     }),
             ))
@@ -457,6 +583,7 @@ fn intent_row(
     };
 
     let title_color = if group == Group::Done && !on { theme::text_secondary() } else { theme::text_primary() };
+    let (unread, draft) = (row.unread, row.draft);
     let body: AnyElement = match editing {
         // Le titre devient un champ, à la même place ; la sous-ligne reste.
         Some(input) => div()
@@ -488,12 +615,23 @@ fn intent_row(
             .min_w_0()
             .child(
                 div()
-                    .truncate()
-                    .text_size(u(text::CONTROL))
-                    .font_weight(FontWeight::MEDIUM)
-                    .line_height(relative(1.3))
-                    .text_color(title_color)
-                    .child(row.title.clone()),
+                    .flex()
+                    .items_center()
+                    .gap(u(sp::S3))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(u(text::CONTROL))
+                            .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                            .line_height(relative(1.3))
+                            .text_color(title_color)
+                            .child(row.title.clone()),
+                    )
+                    .when(draft, |d| d.child(ui::icon(IconName::Edit, 12., theme::text_tertiary())))
+                    .when(unread, |d| d.child(div().flex_none().size(u(7.)).rounded_full().bg(Tone::Accent.solid()))),
             )
             .children(detail)
             .into_any_element(),

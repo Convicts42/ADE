@@ -102,6 +102,21 @@ pub(crate) enum SettingsTab {
 impl SettingsTab {
     const ALL: [Self; 5] = [Self::Agents, Self::Autonomy, Self::Git, Self::Appearance, Self::Project];
 
+    /// Son nom sur le disque.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Agents => "agents",
+            Self::Autonomy => "autonomy",
+            Self::Git => "git",
+            Self::Appearance => "appearance",
+            Self::Project => "project",
+        }
+    }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.name() == name)
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Agents => "Agents",
@@ -139,6 +154,7 @@ impl Workspace {
         let tabs = div().flex().items_end().gap(u(sp::S9)).border_b_1().border_color(theme::edge_light()).children(SettingsTab::ALL.map(|tab| {
             ui::tab(tab.id(), tab.label(), current == tab, None).on_click(cx.listener(move |this, _, _, cx| {
                 this.settings_tab = tab;
+                crate::projects::change(|d| d.prefs.settings_tab = Some(tab.name().to_owned()));
                 cx.notify();
             }))
         }));
@@ -471,6 +487,7 @@ impl Workspace {
         let reduced = ui::reduce_motion();
         let motion = ui::switch("reduce-motion", reduced).tooltip(ui::tooltip(if reduced { "Activé" } else { "Désactivé" })).on_click(cx.listener(move |_, _, _, cx| {
             ui::set_reduce_motion(!reduced);
+            crate::projects::change(|d| d.prefs.reduce_motion = !reduced);
             cx.refresh_windows();
         }));
         section(
