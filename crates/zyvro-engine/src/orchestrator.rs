@@ -2004,7 +2004,7 @@ impl Inner {
         if self.book().manager.is_some() {
             return;
         }
-        let Some(intent) = self.engine.read(|s| s.intents.values().find(|i| i.awaits_manager()).cloned()) else { return };
+        let Some(intent) = self.engine.read(|s| s.intents.values().find(|i| i.awaits_manager() && !awaits_other_answers(s, i)).cloned()) else { return };
         // Le manager tourne sur l'abonnement de son fournisseur : même règle que les sessions.
         if self.quota(self.manager_provider()) != QuotaGate::Open {
             return;
@@ -3123,6 +3123,31 @@ fn deliveries(s: &ProjectState, busy: Option<&str>) -> (Vec<IntentId>, Vec<(Deci
     (ready, stale)
 }
 
+/// Le manager a posé plusieurs questions et l'humain n'a encore répondu qu'à
+/// une partie, sans rien écrire d'autre : le manager attend les autres
+/// réponses. Sur AGE, une réponse fermait les trois autres questions, que le
+/// manager reposait ensuite une à une, un tour chacune.
+fn awaits_other_answers(s: &ProjectState, intent: &Intent) -> bool {
+    let asked = |d: &&Decision| d.requested_by == Actor::Manager && d.intent == Some(intent.id) && d.kind == DecisionKind::Question;
+    if !s.open_decisions().any(|d| asked(&d)) {
+        return false;
+    }
+    let answers: Vec<String> = s
+        .decisions
+        .values()
+        .filter(asked)
+        .filter(|d| d.resolution.as_ref().is_some_and(|r| r.by == Actor::Human))
+        .map(|d| format!("{} → ", d.title))
+        .collect();
+    intent
+        .messages
+        .iter()
+        .enumerate()
+        .skip(intent.manager_read)
+        .filter(|(i, m)| Intent::asks(*i, m))
+        .all(|(_, m)| answers.iter().any(|a| m.text.starts_with(a.as_str())))
+}
+
 /// Quand une tâche de cette intention a été fusionnée pour la dernière fois.
 fn last_merge_at(s: &ProjectState, intent: &Intent) -> Option<u64> {
     intent.tasks.iter().filter_map(|t| s.tasks.get(t)).filter(|t| t.stage == Stage::Merged).map(|t| t.updated_at).max()
@@ -3947,6 +3972,33 @@ async fn exclude_data_dir(root: &Path) {
 mod tests {
     use super::*;
     use zyvro_core::ids::MilestoneId;
+
+    /// AGE, I-3 : quatre questions d'un coup (D-12 à D-15). Répondre à la
+    /// première ne relance pas le manager, qui fermerait les trois autres pour
+    /// les reposer une à une ; il reprend quand tout est répondu, ou dès que
+    /// l'humain écrit autre chose.
+    #[test]
+    fn the_manager_waits_for_every_answer_to_his_questions() {
+        let mut s = ProjectState::default();
+        let mut j = Journal { seq: 0, at: 1_000 };
+        j.call(&mut s, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "Occupe-toi du jalon 1" }));
+        j.record(&mut s, EventKind::IntentRead { intent: IntentId(1), upto: 1 });
+        let ask = |title: &str| json!({ "kind": "question", "intent": "I-1", "title": title, "choices": [{ "key": "a", "label": "A", "recommended": true }, { "key": "b", "label": "B" }] });
+        for title in ["Liaison des bibliothèques", "Modules chargés dynamiquement", "Exceptions et RTTI"] {
+            j.call(&mut s, Actor::Manager, tools::ASK_HUMAN, ask(title));
+        }
+        let i1 = |s: &ProjectState| s.intents[&IntentId(1)].clone();
+        assert!(!i1(&s).awaits_manager());
+        j.call(&mut s, Actor::Human, tools::DECISION_RESOLVE, json!({ "decision": "D-1", "answer": "a" }));
+        assert!(i1(&s).awaits_manager() && awaits_other_answers(&s, &i1(&s)), "deux questions restent : le manager attend");
+        j.call(&mut s, Actor::Human, tools::DECISION_RESOLVE, json!({ "decision": "D-2", "answer": "b" }));
+        assert!(awaits_other_answers(&s, &i1(&s)));
+        let mut wrote = s.clone();
+        j.call(&mut wrote, Actor::Human, tools::INTENT_MESSAGE, json!({ "intent": "I-1", "text": "Fais au plus simple pour le reste." }));
+        assert!(!awaits_other_answers(&wrote, &i1(&wrote)), "l'humain a écrit : le manager reprend");
+        j.call(&mut s, Actor::Human, tools::DECISION_RESOLVE, json!({ "decision": "D-3", "answer": "a" }));
+        assert!(!awaits_other_answers(&s, &i1(&s)), "tout est répondu : le manager reprend, avec les trois réponses");
+    }
 
     #[test]
     fn repeated_message_usage_is_counted_once() {
