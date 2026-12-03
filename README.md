@@ -46,6 +46,12 @@ L'interface est en français.
   garde une trace de chaque réponse.
 - **Coûts et abonnements suivis.** Jetons par tâche, limites Claude et ChatGPT, pause automatique
   avant la limite.
+- **Un budget par intention.** Chaque plan est estimé en part de ta semaine Claude avant que tu le
+  lances. Au plafond (10 % par défaut), plus rien ne part sans toi.
+- **Il tourne la nuit sans toi.** Un chien de garde arrête les agents muets et les boucles. Le
+  pilote automatique mène les jalons de la feuille de route dans le budget que tu lui donnes. À ton
+  retour, « Pendant ton absence » résume ce qui a été livré, ce qui s'est arrêté et ce que ça a
+  coûté.
 - **Sobre.** Une app native de quelques dizaines de Mo : la mémoire va aux agents, pas à l'interface.
 
 ## Installer

@@ -388,6 +388,92 @@ proposé la commande, l'a lancée une fois acceptée (0,6 s), a renvoyé la vers
 session avec la sortie du test, t'a passé la main au second échec, puis a laissé la version
 corrigée aller au relecteur Codex, qui l'a approuvée.
 
+### Sans toi : budget, chien de garde, rapport, pilote
+
+Atlas Editor est fait pour travailler des heures pendant que tu fais autre chose, une nuit
+entière s'il le faut, sans dépenser ta semaine ni tourner en rond.
+
+**Ce que vaut 1 % de ta semaine.** Les CLI donnent des jetons, les abonnements des pourcentages.
+Atlas Editor mesure le lien : entre deux observations de la limite hebdomadaire, elle a monté de
+tant de points pendant que ses lancements consommaient tant de jetons. Il compte les jetons hors
+relectures de cache, pondérés par le modèle (Haiku 0,05, Sonnet 1, Opus 2, Fable 4, Codex 1). Il ne
+croit une mesure qu'après une montée d'au moins 3 points, et garde la meilleure, toutes fenêtres
+et projets ouverts confondus. Ce qui consomme ailleurs (un autre projet, Claude Code à la main)
+ne peut que faire paraître le travail plus cher. Mesuré le 3 décembre 2026 sur un abonnement
+Max : 1 % de la semaine vaut environ 1,1 M de jetons de Sonnet. Codex se mesure de la même façon
+dans sa propre fenêtre (30 jours sur le forfait « go » : environ 75 k jetons le point). Avant la
+première mesure, ces valeurs servent d'estimation, signalée comme grossière.
+
+**Le budget d'une intention.** Chaque nouvelle intention reçoit un plafond en part de la semaine
+Claude (10 % par défaut, Réglages › Agents ; « Aucun » s'en passe). Une puce de l'en-tête du fil
+montre où elle en est (« 1,2 % / 10 % », orange dès 80 %, rouge au plafond), et son menu change
+le plafond. Le plafond compte tout ce que l'intention fait tourner : manager, sessions et
+relectures, y compris ce que les agents en cours ont consommé sans l'avoir encore rapporté.
+
+- **Avant le lancement**, la carte du plan donne une estimation (« ≈ 0,4 % de ta semaine
+  Claude »). Atlas Editor la calcule lui-même : le budget de chaque tâche, ramené à ce que les
+  sessions du projet en consomment vraiment (15 à 25 % sur les premiers projets, 30 % tant que ce
+  n'est pas mesuré), au poids de son modèle, plus une relecture par tâche et quatre tours de
+  manager. Un plan qui passerait le plafond le dit en orange.
+- **À 80 %**, une note dans « Maintenant ». Le manager connaît aussi le budget de l'intention et
+  découpe en conséquence.
+- **Au plafond**, plus aucune session ne part pour elle et la décision « Plafond atteint » te
+  fait le point, sans appeler le manager (ce serait consommer encore) : ce qui est fusionné, ce
+  qui reste, ce qui a été consommé. Tu choisis :
+  - « Relever à 15 % » (de moitié) : les sessions reprennent ;
+  - « Livrer ce qui est fait » : les tâches restantes sont closes, le bilan et la livraison
+    suivent ;
+  - « Abandonner l'intention ».
+- **Au-delà de 115 %**, ses sessions en cours sont arrêtées. Elles reprendront leur
+  conversation si tu relèves le plafond.
+
+Une intention d'avant les budgets n'a pas de plafond, sauf si tu lui en donnes un.
+
+**Le chien de garde.** Toujours actif, il vérifie toutes les 30 s ce qui ne avance plus :
+
+| Ce qu'il voit | Seuil | Ce qu'il fait |
+| --- | --- | --- |
+| Une session qui n'écrit plus rien (la sortie de l'agent fait foi : un build long n'est pas du silence) | 45 min | Arrêtée, retenue, décision « Chien de garde » : relancer (conversation neuve), clore, laisser |
+| Une session au travail depuis trop longtemps | 3 h | Pareil |
+| Un manager muet | 20 min | Arrêté, décision : le relancer depuis sa dernière réponse, ou abandonner |
+| Un relecteur muet | 30 min | Arrêté ; tu relis sans lui |
+| Une tâche relancée encore et encore depuis ta dernière réponse (retours, vérifications, limite) | 6 sessions | Retenue, décision |
+| Un plan qui refait une tâche déjà fusionnée (même titre), ou le 5e plan d'affilée sans geste de ta part | — | Il ne part plus seul : il attend que tu le lances (la carte dit « Déjà fait ? ») |
+
+Chaque intervention est notée dans « Maintenant ». `ZYVRO_WATCHDOG_SILENCE` (en secondes) règle le
+silence de tous les agents, pour les essais.
+
+**Le rapport du retour.** Atlas Editor retient la dernière fois que tu as eu chaque projet sous
+les yeux : fenêtre au premier plan, clavier ou souris touchés depuis moins de 5 min. Ce moment
+est gardé dans `projects.json`. Quand tu reviens après au moins 30 min et que des choses se sont
+passées, « Maintenant » s'ouvre sur **« Pendant ton absence »** (de 23:10 à 8:02) :
+
+- les intentions livrées à valider et les jalons atteints ;
+- les tâches fusionnées et les pushes avec leur CI ;
+- les arrêts (échecs, plafonds, chien de garde) ;
+- ce qui t'attend ;
+- ce que ça a coûté en part de ta semaine, et les intentions les plus chères.
+
+Un clic mène au fil, « Vu » le referme. Les agents lisent le même rapport par `zyvro_report`.
+
+**Le pilote automatique.** « Pilote automatique », dans la Feuille de route, lance le pilote avec
+un budget (5, 10, 15 ou 25 % de la semaine Claude, pour tout le projet) et une heure d'arrêt
+facultative (7, 8 ou 9 h). Tant qu'il tourne :
+
+- quand plus rien n'est en cours, il ouvre l'intention du premier jalon de « Maintenant » jamais
+  commencé dont les dépendances sont atteintes ;
+- il lance son plan si l'estimation tient sous le plafond de l'intention et dans ce qui reste de
+  son budget ; sinon le plan t'attend, et le rapport le dit ;
+- une intention livrée dont le jalon remplit tous ses critères ne retient plus la suite : son
+  jalon compte comme atteint pour ceux qui en dépendent. Il ne valide rien à ta place : la
+  livraison t'attend, et tu peux encore l'annuler ;
+- le manager sait que tu es absent : il ne te pose une question que si elle bloque vraiment ;
+  sinon il choisit l'option la plus prudente et réversible, et le dit.
+
+Il s'arrête à son budget, à l'heure dite, ou quand plus aucun jalon n'est prêt. Les intentions
+en cours continuent alors sous leur propre plafond. La barre d'état montre « Pilote · 6 % /
+15 % » ; un clic mène à la Feuille de route, où « Arrêter » le coupe.
+
 ## Architecture
 
 ```
@@ -485,7 +571,10 @@ entrée typée dont le schéma JSON est publié aux agents.
 | `zyvro_intent_update`     | humain, manager, Atlas Editor   | Clôt, abandonne ou rouvre une intention, la renomme, la rattache à une étape (`milestone`) |
 | `zyvro_plan_commit`       | manager                  | Propose un plan (dépendances, rôles, budgets, chemins touchés ; cycles et budgets écrits en milliers refusés) ; remplace les tâches proposées, et celles qu'il nomme (`replaces`) tant qu'aucune session ne les a prises |
 | `zyvro_plan_launch`       | humain, Atlas Editor sur ta réponse | Lance les tâches proposées d'une intention            |
-| `zyvro_policy_set`        | humain                   | Réglages : fusion automatique, seuil d'usage, commandes autorisées |
+| `zyvro_policy_set`        | humain                   | Réglages : fusion automatique, seuil d'usage, plafond des nouvelles intentions (`intent_cap`), commandes autorisées |
+| `zyvro_intent_budget`     | humain, Atlas Editor     | Plafond d'une intention en % de la semaine Claude (0 : sans plafond) ; lève un plafond atteint |
+| `zyvro_autopilot`         | humain (départ) ; humain, Atlas Editor (arrêt) | Lance (`budget`, `until`) ou arrête le pilote automatique |
+| `zyvro_report`            | tous                     | Ce qui s'est passé ces dernières heures : livré, fusionné, poussé, arrêts, attentes, coût |
 | `zyvro_task_update`       | agents, manager, humain  | Étape, barrières, consommation, activité, exception       |
 | `zyvro_ask_human`         | agents, manager, Atlas Editor   | Crée une décision, rattachée à son intention              |
 | `zyvro_decision_wait`     | tous                     | Attend la réponse (jusqu'à 10 min)                        |
@@ -493,7 +582,7 @@ entrée typée dont le schéma JSON est publié aux agents.
 | `zyvro_permission_request`| sessions (automatique)   | Outil de permission de Claude Code : la demande devient une décision |
 | `zyvro_knowledge_record` / `_search` | tous (décisions : humain) | Enregistre (doublons refusés) et cherche, par pertinence, dans le savoir du projet |
 | `zyvro_knowledge_update` / `_retire` | tous ; ce qui vient de l'humain : lui seul | Corrige ou retire une entrée du savoir |
-| `zyvro_costs`             | tous                     | Jetons consommés (jour, 7 et 30 jours, par tâche) et limites des abonnements |
+| `zyvro_costs`             | tous                     | Jetons consommés (jour, 7 et 30 jours, par tâche), limites des abonnements, et chaque intention ouverte en part de la semaine avec son plafond |
 | `zyvro_roadmap`           | tous                     | La feuille de route : jalons par horizon, contrat, critères cochés, dépendances, intentions |
 | `zyvro_roadmap_add`       | humain ; manager (proposé) | Ajoute un jalon : objectif, périmètre, critères de sortie, dépendances (doublons et cycles refusés) |
 | `zyvro_roadmap_update`    | humain ; manager (critères constatés, ses propositions) ; Atlas Editor (atteint, à la validation) | Constate les critères ; réécrit, range, garde, écarte, rouvre un jalon |
@@ -546,7 +635,8 @@ d'effort de plus à chaque retour de la tâche), `ZYVRO_MANAGER_MODEL` et
 `ZYVRO_REVIEWER_MODEL` (`opus`, quand le manager ou la relecture est Claude Code),
 `ZYVRO_AGENTS=off` (aucun lancement au démarrage), `ZYVRO_REVIEW=off` (pas de relecture croisée :
 tu relis seul), `ZYVRO_CHECK_TIMEOUT` (minutes par commande de vérification, 30),
-`ZYVRO_CODEX`, `ZYVRO_CLAUDE` (chemins des CLI). La palette propose aussi « Suspendre ou reprendre les agents ». Sans dépôt Git, les
+`ZYVRO_CODEX`, `ZYVRO_CLAUDE` (chemins des CLI), `ZYVRO_WATCHDOG_SILENCE` (secondes de silence
+avant que le chien de garde arrête un agent, pour les essais). La palette propose aussi « Suspendre ou reprendre les agents ». Sans dépôt Git, les
 sessions sont désactivées (chaque session a besoin de son emplacement) ; le manager fonctionne.
 
 En build de debug, `atlas-editor` affiche au démarrage l'URL MCP et des jetons (manager, agent, humain),
@@ -555,8 +645,9 @@ fait aussi tourner l'orchestrateur (manager, sessions, relectures, fusions).
 
 Les **réglages du projet** sont dans son journal (`zyvro_policy_set`), rangés en onglets dans l'écran (Agents, Autonomie, Git et vérifications, Apparence, Projet) : fusion automatique des
 tâches vertes (oui par défaut), seuil d'usage où Atlas Editor arrête de lancer des agents sur un
-abonnement (95 %), commandes que les sessions lancent sans demander, enchaînement des plans (oui)
-et de la feuille de route (non), push et suivi de la CI quand une intention est prête (oui).
+abonnement (95 %), plafond de chaque nouvelle intention (10 % de la semaine Claude), commandes
+que les sessions lancent sans demander, enchaînement des plans (oui) et de la feuille de route
+(non), push et suivi de la CI quand une intention est prête (oui).
 
 ## L'interface
 
