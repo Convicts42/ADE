@@ -307,6 +307,16 @@ pub struct Workspace {
     pub(crate) drafts_seq: u64,
     /// Les notes de revue commencées, par tâche, pour les retrouver en rouvrant la revue.
     pub(crate) review_notes: HashMap<TaskId, String>,
+    /// La précision qui accompagnera la réponse à une question.
+    pub(crate) nuance: Option<Nuance>,
+}
+
+/// Une précision en cours d'écriture pour une question.
+pub(crate) struct Nuance {
+    pub(crate) decision: DecisionId,
+    pub(crate) input: Entity<gpui_kit::base::input::InputState>,
+    pub(crate) focused: bool,
+    _subscription: Subscription,
 }
 
 /// Une réponse à confirmer avant de l'envoyer.
@@ -423,6 +433,7 @@ impl Workspace {
             drafts: crate::projects::drafts_at_launch(&crate::projects::remembered()),
             drafts_seq: 0,
             review_notes: HashMap::new(),
+            nuance: None,
         };
         ws.snapshot = ws.build_snapshot();
         ws.view = ws.default_view();
@@ -774,6 +785,7 @@ impl Workspace {
         self.sidebar_rename = None;
         self.confirm_abandon = None;
         self.confirm_answer = None;
+        self.nuance = None;
         let root = self.engine.root().to_path_buf();
         self.shells.update(cx, |s, _| s.show_project(&root));
         let view = view.unwrap_or_else(|| self.default_view());
@@ -929,6 +941,40 @@ impl Workspace {
         self.refresh(cx);
     }
 
+    /// « Ajouter une précision » sous une question : un champ, qui prend le clavier.
+    pub(crate) fn open_nuance(&mut self, decision: DecisionId, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::base::input::{InputEvent, InputState};
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Ta précision : une contrainte, une nuance, ce qui compte pour toi"));
+        let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
+            if let Some(n) = this.nuance.as_mut() {
+                match event {
+                    InputEvent::Focus => n.focused = true,
+                    InputEvent::Blur => n.focused = false,
+                    _ => {}
+                }
+            }
+            cx.notify();
+        });
+        input.update(cx, |i, cx| i.focus(window, cx));
+        self.nuance = Some(Nuance { decision, input, focused: true, _subscription: subscription });
+        cx.notify();
+    }
+
+    /// Une réponse choisie à une question, avec la précision écrite dessous s'il y en a une.
+    pub(crate) fn answer_choice(&mut self, decision: DecisionId, answer: &str, cx: &mut Context<Self>) {
+        let note = self.nuance.as_ref().filter(|n| n.decision == decision).map(|n| n.input.read(cx).value().trim().to_owned()).filter(|t| !t.is_empty());
+        match note {
+            Some(note) => {
+                self.answered_at = Some(std::time::Instant::now());
+                self.resolve_with_note(decision, answer, Some(note), cx);
+            }
+            None => self.resolve(decision, answer, cx),
+        }
+        if self.nuance.as_ref().is_some_and(|n| n.decision == decision) {
+            self.nuance = None;
+        }
+    }
+
     /// Répond à une décision, en tant qu'humain.
     pub(crate) fn resolve(&mut self, decision: DecisionId, answer: &str, cx: &mut Context<Self>) {
         self.answered_at = Some(std::time::Instant::now());
@@ -982,6 +1028,9 @@ impl Workspace {
                 } else if self.confirm_revert.is_some() {
                     self.confirm_revert = None;
                 } else if self.composer.as_mut().is_some_and(|c| c.close_popup()) {
+                } else if self.nuance.is_some() {
+                    self.nuance = None;
+                    window.focus(&self.focus, cx);
                 } else if self.context_menu.is_some() {
                     self.context_menu = None;
                 } else if self.bell_open {
@@ -1403,6 +1452,7 @@ impl Workspace {
             || self.knowledge_view.as_ref().is_some_and(|v| v.typing())
             || self.roadmap_view.as_ref().is_some_and(|v| v.typing())
             || self.shell_focused
+            || self.nuance.as_ref().is_some_and(|n| n.focused)
     }
 
     /// Montre les shells (un premier s'ouvre dans le dossier du projet) et leur
@@ -1552,6 +1602,14 @@ impl Workspace {
         };
         // Juste après une réponse, la touche ne répond pas à la décision qui prend la place.
         if self.answered_at.is_some_and(|at| at.elapsed() < ANSWER_COOLDOWN) {
+            return;
+        }
+        // [ et ] : la décision précédente ou suivante de la carte « Ton tour ».
+        if let View::Intent(intent) = self.view
+            && (key == "[" || key == "]")
+        {
+            cx.stop_propagation();
+            self.step_turn(intent, if key == "[" { -1 } else { 1 }, cx);
             return;
         }
         // Dans un fil, les touches vont à la décision que montre la carte « Ton tour ».

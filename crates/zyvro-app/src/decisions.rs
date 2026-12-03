@@ -375,7 +375,7 @@ impl Workspace {
                         }
                     })
                     .active(|s| s.bg(theme::bg_selected()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.resolve(id, &answer, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.answer_choice(id, &answer, cx)))
                     .child(
                         div()
                             .flex()
@@ -399,7 +399,7 @@ impl Workspace {
                 let (kind, icon) = if c.recommended { (ButtonKind::Primary, Some(IconName::Check)) } else { (ButtonKind::Secondary, None) };
                 buttons.push(
                     ui::button_wide(SharedString::from(format!("{id}-{}", c.key)), icon, c.label.clone(), kind, keys.then_some(c.key.as_str()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.resolve(id, &answer, cx)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.answer_choice(id, &answer, cx)))
                         .into_any_element(),
                 );
             }
@@ -440,7 +440,8 @@ impl Workspace {
             .child(title)
             .when(!details.is_empty(), |c| c.child(div().flex().flex_col().gap(u(sp::S2)).mt(u(sp::S3)).children(details)))
             .children(command)
-            .children(choice_tiles);
+            .children(choice_tiles)
+            .children((d.kind == DecisionKind::Question && !d.choices.is_empty()).then(|| self.nuance_row(id, cx)));
         let inner = if buttons.is_empty() {
             div().flex().child(left)
         } else {
@@ -452,6 +453,29 @@ impl Workspace {
                 .child(div().flex().flex_col().flex_none().w(u(ACTIONS_WIDTH)).gap(u(sp::S4)).children(top_right).children(buttons))
         };
         turn_frame(ctx.anchored).child(inner.pl(u(CARD_PAD_LEFT)).pr(u(sp::S7)).pt(u(sp::S7 - 2.)).pb(u(sp::S7))).into_any_element()
+    }
+
+    /// Sous les réponses d'une question : « Ajouter une précision », puis un
+    /// champ ; la précision part avec la réponse choisie (et entre au savoir).
+    fn nuance_row(&self, id: DecisionId, cx: &mut Context<Self>) -> AnyElement {
+        match self.nuance.as_ref().filter(|n| n.decision == id) {
+            Some(n) => div()
+                .mt(u(sp::S5))
+                .flex()
+                .flex_col()
+                .gap(u(sp::S2))
+                .child(ui::input_frame(n.focused, false).px(u(sp::S5)).py(u(sp::S3)).child(gpui_kit::base::input::Input::new(&n.input)))
+                .child(ui::meta("Choisis ta réponse ci-dessus : la précision part avec elle."))
+                .into_any_element(),
+            None => div()
+                .mt(u(sp::S4))
+                .flex()
+                .child(
+                    ui::button(SharedString::from(format!("{id}-nuance")), "Ajouter une précision", ButtonKind::Ghost, None, true)
+                        .on_click(cx.listener(move |this, _, w, cx| this.open_nuance(id, w, cx))),
+                )
+                .into_any_element(),
+        }
     }
 
     /// Une décision qu'une carte du fil porte déjà (plan, livraison) : une

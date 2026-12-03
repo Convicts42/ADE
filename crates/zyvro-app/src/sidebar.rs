@@ -82,10 +82,10 @@ pub(crate) fn sidebar_rows(s: &ProjectState, manager_on: Option<&str>, held: Opt
         }
         let tasks: Vec<_> = intent.tasks.iter().filter_map(|t| s.tasks.get(t)).collect();
         let archived = intent.tasks.len() - tasks.len();
-        let merged = archived + tasks.iter().filter(|t| t.done()).count();
+        let merged = archived + tasks.iter().filter(|t| t.done() && !t.withdrawn()).count();
         let working = tasks.iter().filter(|t| matches!(t.stage, Stage::Running | Stage::Verifying | Stage::Review | Stage::Approved)).count();
         let stuck = held.filter(|_| tasks.iter().any(|t| idle_ready(s, t)));
-        let total = intent.tasks.len();
+        let total = intent.tasks.len() - tasks.iter().filter(|t| t.withdrawn()).count();
         // Arrêtées ou en échec, sans décision ouverte : elles attendent « Relancer » ou « Clore ».
         let halted = tasks.iter().filter(|t| !t.done() && t.agent.is_none() && matches!(t.flag, Some(Flag::Failed | Flag::Interrupted))).count();
         let (note, tone) = if let Some(why) = stuck {

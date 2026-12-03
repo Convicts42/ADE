@@ -623,6 +623,15 @@ impl Workspace {
         .detach();
     }
 
+    /// Retire une tâche proposée du plan, avant son lancement : le plan se repropose sans elle.
+    fn remove_from_plan(&mut self, task: TaskId, cx: &mut Context<Self>) {
+        match self.engine.call(&Actor::Human, tools::TASK_UPDATE, json!({ "task": task, "close": "Retirée du plan par toi, avant son lancement" })) {
+            Ok(_) => self.notify_success(&format!("{task} retirée du plan"), "Le plan se lance sans elle ; écris au manager s’il faut la remplacer.", cx),
+            Err(e) => self.notify_error("Retrait refusé", &e.to_string(), cx),
+        }
+        cx.notify();
+    }
+
     pub(crate) fn revert_intent(&mut self, id: IntentId, cx: &mut Context<Self>) {
         self.confirm_revert = None;
         self.agents.revert_intent(id);
@@ -1039,7 +1048,8 @@ impl Workspace {
                 totals.merge(&c.totals);
             }
             let titles: BTreeMap<_, _> = s.tasks.values().map(|t| (t.id, t.title.clone())).collect();
-            let merged = intent.tasks.iter().filter(|t| s.tasks.get(t).is_none_or(Task::done)).count();
+            let merged = intent.tasks.iter().filter(|t| s.tasks.get(t).is_none_or(|t| t.done() && !t.withdrawn())).count();
+            let withdrawn = intent.tasks.iter().filter(|t| s.tasks.get(t).is_some_and(Task::withdrawn)).count();
             // Ce qui t'attend, dans l'ordre de « Ton tour ».
             let turn: Vec<Decision> = turn_order(s, intent.id).into_iter().filter_map(|d| s.decisions.get(&d).cloned()).collect();
             // Les plans lancés : leurs tâches et l'heure du lancement.
@@ -1051,7 +1061,7 @@ impl Workspace {
                 .collect();
             let stats = Stats {
                 merged,
-                total: intent.tasks.len(),
+                total: intent.tasks.len() - withdrawn,
                 tokens: totals.tokens.billable(),
                 duration: intent.finished_at.unwrap_or(now).saturating_sub(intent.created_at),
                 finished: intent.finished_at.is_some(),
@@ -2087,7 +2097,7 @@ impl Workspace {
         now: u64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let n = tasks.len();
+        let n = tasks.iter().filter(|r| !r.task.withdrawn()).count();
         let proposed = tasks.iter().all(|row| row.task.stage == Stage::Draft);
         let mut sub = match (launched, proposed) {
             (Some(l), _) => format!("lancé {}", at_time(l, now)),
@@ -2100,7 +2110,7 @@ impl Workspace {
         // Ce qu'il prendra probablement de ta semaine, et s'il passe le plafond.
         let estimate = proposed.then(|| {
             let rates = self.agents.rates();
-            let drafts: Vec<&Task> = tasks.iter().map(|r| &r.task).collect();
+            let drafts: Vec<&Task> = tasks.iter().map(|r| &r.task).filter(|t| t.closed.is_none()).collect();
             self.engine.read(|s| zyvro_core::budget::estimate(s, &drafts, &rates))
         });
         if let Some(e) = estimate {
@@ -2510,6 +2520,7 @@ fn task_state(row: &PlanRow, session: Option<&AgentInfo>) -> (String, Option<Ton
     let (task, flag) = (&row.task, row.flag);
     let after = |ids: &[TaskId]| ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
     match (task.stage, flag) {
+        _ if task.withdrawn() => ("Retirée".to_owned(), None, PillLead::Icon(IconName::Close)),
         _ if task.closed.is_some() => ("Close".to_owned(), None, PillLead::Icon(IconName::Check)),
         (Stage::Merged, _) if row.dropped => ("Fusion annulée".to_owned(), None, PillLead::Icon(IconName::Undo)),
         _ if row.dropped => ("Abandonnée".to_owned(), None, PillLead::None),
@@ -2642,7 +2653,14 @@ fn task_row(row: &PlanRow, rule: bool, session: Option<&AgentInfo>, selected: bo
                         .child(task.title.clone()),
                 )
                 .child(choice_tag(task, &row.choice))
-                .child(ui::state_pill(state, tone, lead)),
+                .child(ui::state_pill(state, tone, lead))
+                // Proposée : tu peux la retirer du plan avant de le lancer.
+                .when(task.stage == Stage::Draft && task.closed.is_none() && !row.dropped, |r| {
+                    r.child(ui::icon_button(SharedString::from(format!("unplan-{id}")), IconName::Close, "Retirer du plan").on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.remove_from_plan(id, cx);
+                    })))
+                }),
         )
         .when_some(live, |r, live| r.child(div().pl(u(TASK_ID_COL)).mt(u(sp::S3)).text_size(u(text::XS)).text_color(theme::text_tertiary()).child(live)))
 }

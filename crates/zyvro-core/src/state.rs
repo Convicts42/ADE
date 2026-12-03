@@ -588,7 +588,8 @@ impl ProjectState {
 
     /// Les tâches proposées d'une intention, pas encore lancées.
     pub fn proposed_tasks(&self, intent: crate::ids::IntentId) -> Vec<&Task> {
-        self.tasks.values().filter(|t| t.intent == intent && t.stage == Stage::Draft).collect()
+        // Une tâche retirée du plan (close) avant son lancement n'en fait plus partie.
+        self.tasks.values().filter(|t| t.intent == intent && t.stage == Stage::Draft && t.closed.is_none()).collect()
     }
 
     /// Intentions qui attendent d'être découpées.

@@ -32,7 +32,7 @@ use crate::actions as act;
 use crate::progress::{clock, trail, worker_mark};
 use crate::theme::{self, Identity, Tone, leading, radius, size, sp, text, u};
 use crate::ui::{self, ButtonKind};
-use crate::workspace::Workspace;
+use crate::workspace::{View, Workspace};
 
 /// Au-delà, les changements sont tronqués à l'écran (ils restent entiers dans
 /// Git) ; un fichier non affiché s'ouvre d'un clic.
@@ -508,7 +508,34 @@ impl Workspace {
                     self.open_review(task, true, window, cx);
                 }
             }
-            _ => self.resolve(decision, answer, cx),
+            _ => {
+                self.resolve(decision, answer, cx);
+                // Approuvée depuis sa revue : la revue suivante qui t'attend s'ouvre.
+                if let (Some(("approve", _)), Some(task)) = (answer.split_once('/'), task)
+                    && self.review.as_ref().is_some_and(|r| r.task == task)
+                {
+                    self.open_next_review(task, window, cx);
+                }
+            }
+        }
+    }
+
+    /// La prochaine revue ouverte du projet, après `done` ; sinon la revue se ferme.
+    fn open_next_review(&mut self, done: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        let next = self.engine.read(|s| {
+            s.open_decisions().filter(|d| d.kind == DecisionKind::Review).filter_map(|d| d.task).find(|t| *t != done).map(|t| (t, s.tasks.get(&t).map(|t| t.intent)))
+        });
+        match next {
+            Some((task, intent)) => {
+                if let Some(intent) = intent
+                    && self.view != View::Intent(intent)
+                {
+                    self.select_intent(intent, window, cx);
+                }
+                self.open_review(task, false, window, cx);
+                self.notify("Revue suivante", &format!("{task} attend aussi ta revue."), cx);
+            }
+            None => self.close_review(window, cx),
         }
     }
 

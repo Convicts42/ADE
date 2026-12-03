@@ -629,6 +629,11 @@ impl Task {
         self.touches.iter().find(|a| other.touches.iter().any(|b| paths_overlap(a, b))).map(String::as_str)
     }
 
+    /// Retirée du plan avant d'être lancée : elle ne compte dans aucun total.
+    pub fn withdrawn(&self) -> bool {
+        self.closed.is_some() && self.stage == Stage::Draft
+    }
+
     /// Finie : fusionnée, ou close sans rien à fusionner.
     pub fn done(&self) -> bool {
         self.stage == Stage::Merged || self.closed.is_some()

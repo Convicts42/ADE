@@ -3692,7 +3692,7 @@ pub fn pending_asks(s: &ProjectState) -> Vec<Value> {
 /// l'humain en a déjà lancé un (une de ses tâches a quitté l'état proposé).
 fn chains(s: &ProjectState, intent: IntentId) -> bool {
     s.policy.chain_plans
-        && s.intents.get(&intent).is_some_and(|i| i.tasks.iter().filter_map(|t| s.tasks.get(t)).any(|t| t.stage != Stage::Draft || t.closed.is_some()))
+        && s.intents.get(&intent).is_some_and(|i| i.tasks.iter().filter_map(|t| s.tasks.get(t)).any(|t| t.stage != Stage::Draft))
 }
 
 fn plan_proposals(s: &ProjectState, busy: Option<&str>, rates: &Rates) -> (Vec<Value>, Vec<(DecisionId, &'static str)>) {
@@ -5296,6 +5296,33 @@ Trois lacunes, feuille de route en 2 incréments." }));
         let (dropped, open) = dropped_leftovers(&s);
         assert!(dropped.contains(&IntentId(1)));
         assert_eq!(open.len(), 1, "l'échec de sa tâche n'attend plus personne");
+    }
+
+    #[test]
+    fn a_task_removed_from_the_plan_is_not_launched() {
+        let mut s = ProjectState::default();
+        let mut j = Journal { seq: 0, at: 1_000 };
+        let task = |key: &str| json!({ "key": key, "title": key, "brief": "…", "role": "implementer", "budget": 100000 });
+        j.call(&mut s, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "x" }));
+        j.record(&mut s, EventKind::IntentRead { intent: IntentId(1), upto: 1 });
+        j.call(&mut s, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("a"), task("b")] }));
+        let (asks, _) = plan_proposals(&s, None, &Rates::of(&s.costs));
+        j.call(&mut s, Actor::System, tools::ASK_HUMAN, asks[0].clone());
+        j.call(&mut s, Actor::Human, tools::TASK_UPDATE, json!({ "task": "T-2", "close": "Retirée du plan par toi" }));
+        let (asks, stale) = plan_proposals(&s, None, &Rates::of(&s.costs));
+        assert_eq!(stale.len(), 1, "l'ancienne version du plan se retire");
+        assert_eq!(asks[0]["facts"][0]["text"], json!("T-1"), "la nouvelle ne propose plus que T-1");
+        j.call(&mut s, Actor::Human, tools::PLAN_LAUNCH, json!({ "intent": "I-1" }));
+        assert!(startable(&s, &s.tasks[&TaskId(1)]));
+        assert!(!startable(&s, &s.tasks[&TaskId(2)]), "retirée : jamais lancée");
+        // Retirer une tâche n'est pas lancer le plan : le suivant attend toujours l'humain.
+        let mut fresh = ProjectState::default();
+        let mut k = Journal { seq: 0, at: 1_000 };
+        k.call(&mut fresh, Actor::Human, tools::INTENT_SUBMIT, json!({ "text": "y" }));
+        k.record(&mut fresh, EventKind::IntentRead { intent: IntentId(1), upto: 1 });
+        k.call(&mut fresh, Actor::Manager, tools::PLAN_COMMIT, json!({ "intent": "I-1", "tasks": [task("a"), task("b")] }));
+        k.call(&mut fresh, Actor::Human, tools::TASK_UPDATE, json!({ "task": "T-2", "close": "Retirée du plan par toi" }));
+        assert!(!chains(&fresh, IntentId(1)), "rien n'est lancé : le plan attend toujours ton feu vert");
     }
 
     #[test]

@@ -523,8 +523,9 @@ impl Workspace {
             return before_plan(status, manager_live).into_any_element();
         }
 
-        let total = rows.len() + archived;
-        let merged = archived + rows.iter().filter(|r| r.task.done()).count();
+        let withdrawn = rows.iter().filter(|r| r.task.withdrawn()).count();
+        let total = rows.len() + archived - withdrawn;
+        let merged = archived + rows.iter().filter(|r| r.task.done() && !r.task.withdrawn()).count();
         let at_work: Vec<&AgentInfo> = rows.iter().filter_map(|r| agent_on(&agents, r.task.id)).collect();
         let live = !at_work.is_empty() || manager_live;
         if live {
