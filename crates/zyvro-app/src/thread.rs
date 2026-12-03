@@ -1105,7 +1105,18 @@ impl Workspace {
         });
         let blocker = self.agents.start_blocker();
         let Some((intent, mut items, titles, stats, turn, launches)) = data else {
-            return empty_state(IconName::Info, None, "Intention introuvable", "Elle n’est ni en mémoire ni dans le journal de ce projet.").into_any_element();
+            return empty_state(IconName::Info, None, "Intention introuvable", "Elle n’est ni en mémoire ni dans le journal de ce projet.")
+                .child(
+                    div().pt(u(sp::S6)).flex().gap(u(sp::S4)).child(
+                        ui::button("missing-back", "Revenir", ButtonKind::Secondary, None, false)
+                            .on_click(cx.listener(|this, _, w, cx| this.run(zyvro_core::Action::Back, w, cx))),
+                    )
+                    .child(
+                        ui::button("missing-now", "Aller à Maintenant", ButtonKind::Ghost, None, false)
+                            .on_click(cx.listener(|this, _, w, cx| this.run(zyvro_core::Action::Navigate(zyvro_core::Destination::Atelier), w, cx))),
+                    ),
+                )
+                .into_any_element();
         };
         let manager = agents.iter().find(|a| a.kind == AgentKind::Manager && a.target == id.to_string()).cloned();
         let sessions: BTreeMap<String, AgentInfo> =
@@ -1987,11 +1998,8 @@ impl Workspace {
                 ui::icon_button(SharedString::from(format!("quote-{intent}-{}", m.at)), IconName::Message, "Citer dans ta réponse").on_click(cx.listener(
                     move |this, _, w, cx| {
                         let cited: String = text.chars().take(QUOTE_MAX).collect();
-                        let cited = cited.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("
-");
-                        this.insert_in_composer(&format!("{cited}
-
-"), w, cx);
+                        let cited = cited.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
+                        this.insert_in_composer(&format!("{cited}\n\n"), w, cx);
                     },
                 )),
             )

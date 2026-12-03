@@ -4,7 +4,7 @@
 use std::path::MAIN_SEPARATOR as SEP;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, FontWeight, SharedString, div, relative};
+use gpui_kit::{AnyElement, Context, Div, FontWeight, SharedString, div};
 use serde_json::{Value, json};
 use zyvro_core::cost::Provider;
 use zyvro_core::models::{Effort, ModelTier};
@@ -12,79 +12,24 @@ use zyvro_core::policy::Policy;
 use zyvro_core::{Action, Actor, IconName, tools};
 
 use super::{Page, info, rows_card, section, setting};
-use crate::theme::{self, Tone, leading, radius, sp, text, u};
+use crate::theme::{self, Tone, radius, sp, text, u};
 use crate::ui::{self, ButtonKind};
 use crate::workspace::Workspace;
+
+/// « Enregistré » reste ce temps à côté des onglets après un changement.
+const SAVED_SHOWN: std::time::Duration = std::time::Duration::from_millis(2500);
 
 /// Les seuils de pause proposés.
 const PAUSES: [u8; 4] = [80, 90, 95, 100];
 /// La valeur du zoom (« 125 % ») ne fait pas bouger les boutons voisins.
 const ZOOM_VALUE_W: f32 = 52.;
-/// Une colonne de raccourcis ne se serre pas sous cette largeur : deux colonnes à 100 %.
-const SHORTCUT_COL_MIN_W: f32 = 360.;
 
 /// Les commandes autorisées passent à la ligne au-delà.
 const CHIPS_MAX_W: f32 = 560.;
 
-/// « puis » entre deux touches : un accord à deux temps (« G puis M »).
-const THEN: &str = "puis";
-
-/// Tous les raccourcis de l'app, par famille : ce qu'ils font, puis leurs touches.
-/// Un raccourci : ce qu'il fait, puis ses touches.
-type Shortcut = (&'static str, &'static [&'static str]);
-
-const SHORTCUTS: [(&str, &[Shortcut]); 4] = [
-    (
-        "Aller",
-        &[
-            ("Palette de commandes", &["Ctrl", "K"]),
-            ("Nouvelle intention", &["Ctrl", "N"]),
-            ("Maintenant", &["G", THEN, "N"]),
-            ("Feuille de route", &["G", THEN, "F"]),
-            ("Mémoire", &["G", THEN, "M"]),
-            ("Coûts", &["G", THEN, "C"]),
-            ("Réglages", &["Ctrl", ","]),
-            ("Intention précédente, suivante", &["↑", "↓"]),
-            ("Menu de l’application", &["Alt"]),
-        ],
-    ),
-    (
-        "Décider et écrire",
-        &[
-            ("Répondre à la décision ouverte", &["A", "R", "1", "2"]),
-            ("Voir le diff d’une revue", &["O"]),
-            ("Envoyer au manager", &["Entrée"]),
-            ("Aller à la ligne", &["Maj", "Entrée"]),
-            ("Chercher dans la Mémoire", &["Ctrl", "F"]),
-            ("Fermer, quitter un champ", &["Échap"]),
-        ],
-    ),
-    (
-        "Projets",
-        &[
-            ("Ouvrir un projet", &["Ctrl", "O"]),
-            ("Projet suivant", &["Contrôle", "Tab"]),
-            ("Projet précédent", &["Contrôle", "Maj", "Tab"]),
-            ("Aller au projet n", &["Ctrl", "1…8"]),
-        ],
-    ),
-    ("Apparence", &[("Agrandir", &["Ctrl", "+"]), ("Réduire", &["Ctrl", "−"]), ("Taille normale", &["Ctrl", "0"])]),
-];
-
 /// Une valeur d'information : texte courant, qui passe à la ligne.
 fn plain(t: impl Into<SharedString>) -> Div {
     div().child(t.into())
-}
-
-/// Les touches d'un raccourci : « Ctrl K », « G puis M ».
-fn keys(keys: &'static [&'static str]) -> Div {
-    div().flex().flex_none().items_center().gap(u(sp::S2)).children(keys.iter().map(|k| {
-        if *k == THEN {
-            div().px(u(sp::S1)).text_size(u(text::XS)).text_color(theme::text_disabled()).child(*k).into_any_element()
-        } else {
-            ui::kbd(k.to_string()).into_any_element()
-        }
-    }))
 }
 
 /// Les onglets des Réglages : une famille de réglages chacun, plutôt qu'une
@@ -151,6 +96,7 @@ impl SettingsTab {
 impl Workspace {
     pub(crate) fn render_settings(&mut self, cx: &mut Context<Self>) -> Page {
         let current = self.settings_tab;
+        let saved = self.settings_saved_at.is_some_and(|at| at.elapsed() < SAVED_SHOWN);
         let tabs = div().flex().items_end().gap(u(sp::S9)).border_b_1().border_color(theme::edge_light()).children(SettingsTab::ALL.map(|tab| {
             ui::tab(tab.id(), tab.label(), current == tab, None).on_click(cx.listener(move |this, _, _, cx| {
                 this.settings_tab = tab;
@@ -158,6 +104,9 @@ impl Workspace {
                 cx.notify();
             }))
         }));
+        let tabs = tabs.child(div().flex_1()).when(saved, |t| {
+            t.child(div().flex().items_center().gap(u(sp::S2)).pb(u(sp::S3)).text_size(u(text::XS)).text_color(Tone::Success.text()).child(ui::icon(IconName::Check, 12., Tone::Success.solid())).child("Enregistré"))
+        });
         let body = div().flex().flex_col().gap(u(sp::S11));
         let body = match current {
             SettingsTab::Agents => body.child(self.render_policy(SettingsTab::Agents, cx)),
@@ -171,8 +120,17 @@ impl Workspace {
 
     fn set_policy(&mut self, input: Value, cx: &mut Context<Self>) {
         match self.engine.call(&Actor::Human, tools::POLICY_SET, input) {
-            Ok(_) => self.notify("Réglages enregistrés", "Atlas Editor les applique dès maintenant.", cx),
-            Err(e) => self.notify("Réglages refusés", &e.to_string(), cx),
+            // Le réglage change sous tes yeux : un « Enregistré » discret suffit, pas un toast.
+            Ok(_) => {
+                self.settings_saved_at = Some(std::time::Instant::now());
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(SAVED_SHOWN).await;
+                    this.update(cx, |_, cx| cx.notify()).ok();
+                })
+                .detach();
+                cx.notify();
+            }
+            Err(e) => self.notify_error("Réglages refusés", &e.to_string(), cx),
         }
     }
 
@@ -556,9 +514,9 @@ impl Workspace {
                 ui::button_disabled("update-check", "Vérifier maintenant", ButtonKind::Secondary, true).into_any_element()
             }
             _ => ui::button("update-check", "Vérifier maintenant", ButtonKind::Secondary, None, true)
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|_, _, _, cx| {
                     crate::updater::check_now();
-                    this.notify("Vérification lancée", "Atlas Editor regarde la dernière release sur GitHub.", cx);
+                    cx.notify();
                 }))
                 .into_any_element(),
         };
@@ -634,38 +592,10 @@ impl Workspace {
 
 /// « Raccourcis clavier » : tous les raccourcis de l'app, en deux colonnes.
 fn shortcuts() -> Div {
-    let group = |title: &'static str, items: &'static [Shortcut]| {
-        div()
-            .flex()
-            .flex_col()
-            .gap(u(sp::S2))
-            .flex_1()
-            .min_w(u(SHORTCUT_COL_MIN_W))
-            .child(div().pb(u(sp::S3)).child(ui::label(title)))
-            .children(items.iter().map(|(what, k)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(u(sp::S6))
-                    .min_h(u(theme::size::CONTROL_SM + sp::S2))
-                    .child(div().min_w_0().text_size(u(text::SM)).line_height(relative(leading::NORMAL)).text_color(theme::text_secondary()).child(*what))
-                    .child(keys(k))
-            }))
-    };
-    let [a, b, c, d] = SHORTCUTS;
     section(
         "Raccourcis clavier",
         None,
-        Some("Les lettres d’une décision ne répondent que hors d’un champ de saisie".into()),
-        ui::card()
-            .flex()
-            .flex_wrap()
-            .gap_x(u(sp::S12))
-            .gap_y(u(sp::S9))
-            .px(u(sp::S9))
-            .py(u(sp::S8))
-            .child(div().flex().flex_col().gap(u(sp::S9)).flex_1().min_w(u(SHORTCUT_COL_MIN_W)).child(group(a.0, a.1)).child(group(c.0, c.1)))
-            .child(div().flex().flex_col().gap(u(sp::S9)).flex_1().min_w(u(SHORTCUT_COL_MIN_W)).child(group(b.0, b.1)).child(group(d.0, d.1))),
+        Some("Les lettres d’une décision ne répondent que hors d’un champ de saisie ; « ? » les montre partout".into()),
+        ui::card().px(u(sp::S9)).py(u(sp::S8)).child(crate::shortcuts::columns()),
     )
 }

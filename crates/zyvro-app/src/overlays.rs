@@ -34,6 +34,7 @@ const MENU: &[Option<&str>] = &[
     None,
     Some("zyvro_go_settings"),
     Some("zyvro_notifications_toggle"),
+    Some("zyvro_shortcuts"),
     None,
     Some("zyvro_quit"),
 ];
@@ -545,6 +546,49 @@ impl Workspace {
 }
 
 impl Workspace {
+    /// « ? » : tous les raccourcis, sur un voile ; Échap ou un clic à côté referme.
+    pub(crate) fn render_shortcuts(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("shortcuts-scrim")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(theme::bg_overlay())
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.shortcuts_open = false;
+                cx.notify();
+            }))
+            .child(ui::fade_in(
+                "shortcuts-fade",
+                div()
+                    .id("shortcuts")
+                    .w(u(820.))
+                    .max_h(relative(0.9))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(u(sp::S8))
+                    .p(u(sp::S9))
+                    .rounded(u(radius::XL))
+                    .bg(theme::bg_raised())
+                    .shadow(theme::shadow(3))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(ui::display("Raccourcis clavier", text::LG))
+                            .child(ui::kbd_group(&["Échap"])),
+                    )
+                    .child(crate::shortcuts::columns()),
+            ))
+            .into_any_element()
+    }
+
     /// Quitter pendant que des agents travaillent : ils s'arrêtent, on demande.
     pub(crate) fn render_confirm_quit(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let working: usize = (0..self.slots.len()).map(|i| self.agents_in(i)).sum();

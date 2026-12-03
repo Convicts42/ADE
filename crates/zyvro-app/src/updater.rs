@@ -73,9 +73,12 @@ struct Book {
     news: Option<String>,
     /// « Vérifier maintenant » a été demandé.
     wake: bool,
+    /// Une vérification demandée à la main : son verdict (à jour, échec) est annoncé.
+    asked: bool,
+    verdict: Option<UpdateState>,
 }
 
-static BOOK: Mutex<Book> = Mutex::new(Book { state: UpdateState::Checking, staged: None, news: None, wake: false });
+static BOOK: Mutex<Book> = Mutex::new(Book { state: UpdateState::Checking, staged: None, news: None, wake: false, asked: false, verdict: None });
 static WAKE: Condvar = Condvar::new();
 
 fn book() -> std::sync::MutexGuard<'static, Book> {
@@ -83,7 +86,20 @@ fn book() -> std::sync::MutexGuard<'static, Book> {
 }
 
 fn set_state(state: UpdateState) {
-    book().state = state;
+    let mut book = book();
+    if book.asked && matches!(state, UpdateState::UpToDate | UpdateState::Failed(_) | UpdateState::Ready(_) | UpdateState::Off(_)) {
+        book.asked = false;
+        // Prête : l'annonce de la nouvelle version suffit.
+        if !matches!(state, UpdateState::Ready(_)) {
+            book.verdict = Some(state.clone());
+        }
+    }
+    book.state = state;
+}
+
+/// Le verdict d'une vérification demandée à la main, une fois.
+pub(crate) fn take_verdict() -> Option<UpdateState> {
+    book().verdict.take()
 }
 
 pub(crate) fn state() -> UpdateState {
@@ -97,6 +113,7 @@ pub(crate) fn take_news() -> Option<String> {
 
 /// Vérifie tout de suite, sans attendre les 6 heures.
 pub(crate) fn check_now() {
+    book().asked = true;
     book().wake = true;
     WAKE.notify_all();
 }

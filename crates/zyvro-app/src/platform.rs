@@ -93,7 +93,13 @@ pub(crate) fn adopt_login_environment() {
 /// Le dossier courant ne peut pas servir de projet : l'app a été lancée
 /// depuis le Finder (dossier courant `/`) sans projet retenu.
 pub(crate) fn launched_without_folder() -> bool {
-    cfg!(target_os = "macos") && std::env::current_dir().is_ok_and(|d| d.parent().is_none())
+    let Ok(cwd) = std::env::current_dir() else { return true };
+    if cfg!(target_os = "macos") {
+        return cwd.parent().is_none();
+    }
+    // Windows : lancé du menu Démarrer, le dossier courant est celui de l'app (ou System32).
+    let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
+    exe_dir.is_some_and(|d| crate::projects::same(&d, &cwd)) || cwd.ends_with("System32") || cwd.ends_with("system32")
 }
 
 /// Demande le dossier d'un projet, avant que la fenêtre n'existe (premier
@@ -108,8 +114,30 @@ pub(crate) fn choose_project_folder() -> Option<PathBuf> {
         let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
         (out.status.success() && !path.is_empty()).then(|| PathBuf::from(path))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Le sélecteur de dossiers de Windows, par PowerShell : rien à embarquer pour un premier lancement.
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Choisis le dossier d’un projet à ouvrir dans Atlas Editor'; $d.UseDescriptionForTitle = $true; if ($d.ShowDialog() -eq 'OK') { [Console]::OutputEncoding = [Text.Encoding]::UTF8; $d.SelectedPath }";
+        let out = std::process::Command::new("powershell").args(["-NoProfile", "-STA", "-Command", script]).creation_flags(0x0800_0000).output().ok()?;
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        (out.status.success() && !path.is_empty()).then(|| PathBuf::from(path))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     None
+}
+
+/// Une erreur qui empêche Atlas Editor de démarrer : une boîte de message
+/// (l'app n'a pas de console sous Windows), sinon la sortie d'erreur.
+pub(crate) fn fatal(title: &str, text: &str) {
+    eprintln!("{title} : {text}");
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (t, b) = (wide(title), wide(text));
+        unsafe { MessageBoxW(std::ptr::null_mut(), b.as_ptr(), t.as_ptr(), MB_OK | MB_ICONERROR) };
+    }
 }
 
 /// Le chemin d'une URL `file://` (« /Users/moi/Mes%20projets/x/ »), décodé.

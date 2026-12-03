@@ -52,6 +52,9 @@ L'interface est en français.
   pilote automatique mène les jalons de la feuille de route dans le budget que tu lui donnes. À ton
   retour, « Pendant ton absence » résume ce qui a été livré, ce qui s'est arrêté et ce que ça a
   coûté.
+- **Sans mauvaise surprise.** Rien de destructif sans confirmation, des brouillons qui ne se
+  perdent pas, chaque attente expliquée, une tâche qui s'arrête et se relance d'un clic. « ? »
+  montre tous les raccourcis.
 - **Sobre.** Une app native de quelques dizaines de Mo : la mémoire va aux agents, pas à l'interface.
 
 ## Installer

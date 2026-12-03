@@ -1455,6 +1455,9 @@ impl Inner {
             }
         }
         self.start_git_upkeep();
+        // Les vieux journaux d'agents ne s'accumulent pas sans fin.
+        let root = self.engine.root().to_path_buf();
+        tokio::task::spawn_blocking(move || purge_old_logs(&root, LOGS_KEPT));
         // Les réponses déjà données avant ce démarrage ne sont pas rejouées.
         let resolved: Vec<DecisionId> = self.engine.read(|s| {
             s.decisions.values().filter(|d| d.requested_by == Actor::System && !d.is_open()).map(|d| d.id).collect()
@@ -4053,6 +4056,22 @@ fn roadmap_fact(s: &ProjectState, intent: &Intent) -> Option<String> {
     Some(lines.join("\n"))
 }
 
+/// Les journaux d'agents gardés sur le disque : au-delà, ils partent au démarrage.
+const LOGS_KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+
+/// Retire les journaux d'agents (`.zyvro/logs`) plus vieux que `max_age` ;
+/// le journal du projet, lui, garde tout. Rend le nombre de fichiers retirés.
+fn purge_old_logs(root: &Path, max_age: std::time::Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(root.join(DATA_DIR).join("logs")) else { return 0 };
+    let now = std::time::SystemTime::now();
+    entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| e.metadata().and_then(|m| m.modified()).ok().and_then(|m| now.duration_since(m).ok()).is_some_and(|age| age > max_age))
+        .filter(|e| std::fs::remove_file(e.path()).is_ok())
+        .count()
+}
+
 fn log_path(root: &Path, name: &str) -> PathBuf {
     root.join(DATA_DIR).join("logs").join(format!("{name}-{}.jsonl", now_ms()))
 }
@@ -5329,6 +5348,19 @@ Trois lacunes, feuille de route en 2 incréments." }));
         let (dropped, open) = dropped_leftovers(&s);
         assert!(dropped.contains(&IntentId(1)));
         assert_eq!(open.len(), 1, "l'échec de sa tâche n'attend plus personne");
+    }
+
+    #[test]
+    fn old_agent_logs_are_purged_and_recent_ones_kept() {
+        let root = std::env::temp_dir().join(format!("zyvro-purge-{}", std::process::id()));
+        let logs = root.join(DATA_DIR).join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("session-T-1-1.jsonl"), "{}").unwrap();
+        assert_eq!(purge_old_logs(&root, std::time::Duration::from_secs(3600)), 0, "récent : gardé");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(purge_old_logs(&root, std::time::Duration::from_millis(1)), 1, "plus vieux que la limite : retiré");
+        assert_eq!(purge_old_logs(&root.join("absent"), LOGS_KEPT), 0);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

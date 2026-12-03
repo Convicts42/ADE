@@ -35,6 +35,10 @@ pub enum Action {
     NextDecision,
     /// Filtrer les intentions de la barre latérale.
     FilterIntents,
+    /// Montrer tous les raccourcis clavier.
+    ShowShortcuts,
+    /// Chercher une nouvelle version d'Atlas Editor tout de suite.
+    CheckUpdates,
     /// Revenir à la vue d'avant, ou repartir vers celle qu'on vient de quitter.
     Back,
     Forward,
@@ -140,7 +144,7 @@ pub fn registry() -> Vec<Command> {
         Command::new(
             "zyvro_project_reopen",
             Work,
-            "Rouvrir le dernier projet fermé",
+            "Rouvrir un projet fermé",
             "son journal a tout gardé",
             IconName::Undo,
             &["Ctrl", "Maj", "T"],
@@ -200,6 +204,7 @@ pub fn registry() -> Vec<Command> {
             &["Alt", "↓"],
             NextIntent,
         ),
+        Command::new("zyvro_shortcuts", Navigation, "Raccourcis clavier", "tous, d’un coup d’œil", IconName::Info, &["?"], ShowShortcuts),
         Command::new("zyvro_intents_filter", Navigation, "Filtrer les intentions", "par un mot du titre, du texte ou I-12", IconName::Search, &["Ctrl", "Maj", "F"], FilterIntents),
         Command::new("zyvro_back", Navigation, "Revenir", "à la vue d’avant", IconName::Undo, &["Alt", "←"], Back),
         Command::new("zyvro_forward", Navigation, "Repartir", "vers la vue quittée", IconName::ChevronRight, &["Alt", "→"], Forward),
@@ -299,6 +304,7 @@ pub fn registry() -> Vec<Command> {
             &["Ctrl", "Q"],
             Quit,
         ),
+        Command::new("zyvro_updates_check", Window, "Vérifier les mises à jour", "la dernière version publiée", IconName::Sparkle, &[], CheckUpdates),
     ]);
     all
 }

@@ -233,6 +233,21 @@ impl Shells {
         }
     }
 
+    /// Le shell terminé repart, dans le même dossier et sous le même nom, à sa place.
+    fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(old) = self.shown().filter(|s| s.exited).map(|s| (s.id, s.cwd.clone(), s.label.clone())) else { return };
+        let (id, cwd, label) = old;
+        let at = self.list.iter().position(|s| s.id == id);
+        self.list.retain(|s| s.id != id);
+        self.open(cwd, label, window, cx);
+        // Le nouveau reprend la place de l'ancien parmi les onglets.
+        if let Some(at) = at
+            && let Some(new) = self.list.pop()
+        {
+            self.list.insert(at.min(self.list.len()), new);
+        }
+    }
+
     fn close(&mut self, id: u64, cx: &mut Context<Self>) {
         self.list.retain(|s| s.id != id);
         if self.active.get(&self.project) == Some(&id) {
@@ -792,7 +807,11 @@ impl Render for Shells {
                         .text_color(theme::text_tertiary())
                         .border_t_1()
                         .border_color(theme::hairline())
-                        .child("Le shell s’est terminé. « + » en ouvre un autre."),
+                        .flex()
+                        .items_center()
+                        .gap(u(sp::S4))
+                        .child("Le shell s’est terminé.")
+                        .child(ui::button("shell-restart", "Relancer ici", ui::ButtonKind::Secondary, None, true).on_click(cx.listener(|this, _, w, cx| this.restart(w, cx)))),
                 )
             })
     }

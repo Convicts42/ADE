@@ -34,7 +34,6 @@ actions!(
         GoKnowledge,
         GoRoadmap,
         GoSettings,
-        FocusSearch,
         NextProject,
         PrevProject,
         Project1,

@@ -323,6 +323,10 @@ pub struct Workspace {
     pub(crate) seen_replies: HashMap<IntentId, usize>,
     /// Le titre de la fenêtre (barre des tâches, Alt Tab) : changé seulement s'il diffère.
     window_title: String,
+    /// La fenêtre des raccourcis clavier (« ? ») est ouverte.
+    pub(crate) shortcuts_open: bool,
+    /// Le dernier réglage enregistré : « Enregistré » s'affiche un instant.
+    pub(crate) settings_saved_at: Option<std::time::Instant>,
 }
 
 /// Vues retenues pour « Revenir », au plus.
@@ -457,6 +461,8 @@ impl Workspace {
             sidebar_filter: None,
             seen_replies: HashMap::new(),
             window_title: String::new(),
+            shortcuts_open: false,
+            settings_saved_at: None,
         };
         ws.snapshot = ws.build_snapshot();
         // Tes préférences de la dernière fois, et la vue que montrait ce projet.
@@ -1127,7 +1133,9 @@ impl Workspace {
                 self.menu_open = !self.menu_open;
             }
             Action::Dismiss => {
-                if self.confirm_quit {
+                if self.shortcuts_open {
+                    self.shortcuts_open = false;
+                } else if self.confirm_quit {
                     self.confirm_quit = false;
                 } else if self.confirm_close.is_some() {
                     self.confirm_close = None;
@@ -1174,6 +1182,14 @@ impl Workspace {
                 crate::projects::change(|d| d.prefs.dnd = dnd);
             }
             Action::FilterIntents => self.open_sidebar_filter(window, cx),
+            Action::CheckUpdates => {
+                crate::updater::check_now();
+                self.notify("Vérification des mises à jour", "Le résultat arrive dans un instant.", cx);
+            }
+            Action::ShowShortcuts => {
+                self.shortcuts_open = !self.shortcuts_open;
+                window.focus(&self.focus, cx);
+            }
             Action::Back => self.navigate_history(true, window, cx),
             Action::Forward => self.navigate_history(false, window, cx),
             Action::ZoomIn => self.set_zoom(self.zoom.zoom_in(), window),
@@ -1465,6 +1481,17 @@ impl Workspace {
         cx.quit();
     }
 
+    /// Le verdict d'une vérification de mise à jour demandée à la main.
+    pub(crate) fn announce_check(&mut self, verdict: &crate::updater::UpdateState, cx: &mut Context<Self>) {
+        use crate::updater::UpdateState;
+        match verdict {
+            UpdateState::UpToDate => self.notify_success("Atlas Editor est à jour", &verdict.label(), cx),
+            UpdateState::Failed(_) | UpdateState::Off(_) => self.notify_error("Vérification impossible", &verdict.label(), cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
     /// « Redémarrer » : installe la version prête, la lance, et quitte. Les
     /// sessions coupées reprennent leur conversation au démarrage suivant.
     pub(crate) fn restart_for_update(&mut self, cx: &mut Context<Self>) {
@@ -1721,6 +1748,12 @@ impl Workspace {
             }
             return;
         }
+        // « ? » : tous les raccourcis.
+        if key == "?" || event.keystroke.key_char.as_deref() == Some("?") {
+            cx.stop_propagation();
+            self.run(Action::ShowShortcuts, window, cx);
+            return;
+        }
         // « / » ou Entrée : retour au champ, avec son brouillon.
         if (key == "/" || key == "enter") && matches!(self.view, View::Intent(_) | View::NewIntent) && self.composer.is_some() {
             cx.stop_propagation();
@@ -1787,6 +1820,7 @@ impl Workspace {
             || self.confirm_abandon.is_some()
             || self.confirm_answer.is_some()
             || self.confirm_quit
+            || self.shortcuts_open
             || self.confirm_revert.is_some()
             || self.composer.as_ref().is_some_and(|c| c.has_popup())
     }
@@ -1854,7 +1888,6 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &act::GoKnowledge, w, cx| this.run(go(Destination::Knowledge), w, cx)))
             .on_action(cx.listener(|this, _: &act::GoRoadmap, w, cx| this.run(go(Destination::Roadmap), w, cx)))
             .on_action(cx.listener(|this, _: &act::GoSettings, w, cx| this.run(go(Destination::Settings), w, cx)))
-            .on_action(cx.listener(|this, _: &act::FocusSearch, w, cx| this.focus_search(w, cx)))
             .on_action(cx.listener(|this, _: &act::NextProject, w, cx| this.cycle_project(1, w, cx)))
             .on_action(cx.listener(|this, _: &act::PrevProject, w, cx| this.cycle_project(-1, w, cx)))
             .on_action(cx.listener(|this, _: &act::Project1, w, cx| this.show_project(0, w, cx)))
@@ -1954,6 +1987,7 @@ impl Render for Workspace {
             .when(self.confirm_abandon.is_some(), |root| root.child(self.render_confirm_abandon(cx)))
             .when(self.confirm_answer.is_some(), |root| root.child(self.render_confirm_answer(cx)))
             .when(self.confirm_quit, |root| root.child(self.render_confirm_quit(cx)))
+            .when(self.shortcuts_open, |root| root.child(self.render_shortcuts(cx)))
             .child(crate::overlays::file_drop_hint())
     }
 }

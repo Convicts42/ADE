@@ -25,6 +25,7 @@ mod progress;
 mod projects;
 mod review;
 mod roadmap_view;
+mod shortcuts;
 mod screens;
 mod sidebar;
 mod terminal;
@@ -99,7 +100,7 @@ fn main() {
         }
     }
     if slots.is_empty() {
-        eprintln!("Atlas Editor ne peut ouvrir aucun projet : {}", refused.join(" ; "));
+        platform::fatal("Atlas Editor ne peut ouvrir aucun projet", &refused.join("\n"));
         std::process::exit(1);
     }
     for r in &refused {
@@ -222,6 +223,12 @@ fn main() {
                     if ticks.is_multiple_of(4) {
                         let _ = window_handle.update(cx, |_, window, cx| {
                             workspace.update(cx, |ws, cx| ws.note_presence(window, cx));
+                        });
+                    }
+                    // Une vérification demandée à la main : son verdict.
+                    if let Some(verdict) = updater::take_verdict() {
+                        let _ = window_handle.update(cx, |_, _, cx| {
+                            workspace.update(cx, |ws, cx| ws.announce_check(&verdict, cx));
                         });
                     }
                     // Une mise à jour vient d'être téléchargée : on l'annonce une fois.

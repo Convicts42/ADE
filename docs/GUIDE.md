@@ -658,14 +658,21 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
 - **La barre latérale** range les intentions par ce qu'elles attendent : « T'attend » (une
   décision est ouverte dans leur fil : plan à lancer, question, livraison, permission…, avec leur
   nombre), « En cours » (le manager répond, plan proposé, tâches fusionnées et en cours),
-  « Terminées ». En haut, « Nouvelle intention » (Ctrl N) ; en bas, l'Atelier, le Projet, les Coûts
-  et les Réglages. À l'ouverture, Atlas Editor montre ce qui t'attend, sinon ce qui avance.
+  « Terminées ». En haut, « Nouvelle intention » (Ctrl N) et « Maintenant » ; en bas, la Feuille
+  de route, la Mémoire, les Coûts et les Réglages. Les fils qui bougent en dernier passent devant ;
+  un point bleu marque une réponse du manager pas encore vue, un crayon un brouillon. La loupe
+  (Ctrl Maj F) filtre les intentions par un mot ou leur identifiant. À l'ouverture, chaque projet
+  rouvre la vue qu'il montrait.
 - **Le fil d'une intention** : tes messages et ceux du manager, ses questions (réponses en un
   clic), chaque plan avec ses tâches en direct (proposée, prête, session au travail avec ses
   jetons, vérification et relecture, fusionnée, et le compte rendu de la session), la barre
   « Plan à lancer », la livraison à valider, et les décisions déjà tranchées en une ligne. Le
-  manager au travail s'y voit aussi. En bas, le champ pour lui écrire (Ctrl ⏎ envoie, Échap
-  quitte le champ) ; une suite sur une intention terminée rouvre la discussion. Un clic sur une
+  manager au travail s'y voit aussi, avec « Arrêter ». En bas, le champ pour lui écrire (Entrée
+  envoie, Maj Entrée va à la ligne, Échap quitte le champ sans rien effacer, « / » y revient) ;
+  un brouillon reste d'un fil à l'autre, d'un projet à l'autre et d'un lancement à l'autre. Un
+  fichier déposé sur le champ s'y joint. « Citer » reprend un message en citation ; l'heure exacte
+  s'affiche au survol ; un repère marque chaque nouveau jour. Une suite sur une intention terminée
+  rouvre la discussion. Un clic sur une
   tâche ouvre sa revue **à côté du fil**, qui reste lisible (la tâche y est surlignée) : compte
   rendu de la session, où elle en est, brief, vérifications, tours de relecture, diff. Une tâche
   fusionnée montre ce que sa fusion a apporté (le commit « Fusionne T-n », sa branche étant
@@ -680,7 +687,7 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
   notification. Un clic dessus ouvre Atlas Editor sur le fil concerné. « Ne pas déranger » (barre
   d'état, palette) les tait. Elles passent par l'icône de la zone de notification : rien à
   installer, rien de plus qui tourne.
-- **L'Atelier** : les agents au travail (manager, sessions, relecteurs ; jetons, depuis quand), les
+- **Maintenant** (G N) : les agents au travail (manager, sessions, relecteurs ; jetons, depuis quand), les
   décisions qui ne relèvent d'aucune intention, et ce qu'Atlas Editor a fait seul (vérifications
   adoptées, pause d'un abonnement, fusion annulée…).
 - **La Feuille de route** (G F) : les jalons proposés par le manager (Garder, Écarter), puis
@@ -692,7 +699,7 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
   la roadmap du dépôt ou de la demander au manager. Dans un fil, une puce dit le jalon servi et
   permet d'en changer ; « Maintenant » montre le prochain jalon qu'Atlas Editor ouvrira si le réglage
   est activé.
-- **Le Projet**, ce qui dure au-delà des intentions, en trois onglets :
+- **La Mémoire** (G M), ce qui dure au-delà des intentions, en trois onglets :
   - **Histoire** (d'abord) : quatre chiffres pour tout le projet (intentions livrées, tâches
     fusionnées, jetons et coût, début), puis les intentions livrées, validées, annulées ou
     abandonnées, jour par jour (« Aujourd'hui », « Hier », « lun. 30 nov. »). Chacune dit en
@@ -714,18 +721,57 @@ Une barre latérale et un fil, plutôt qu'une console de supervision :
   du projet (un champ par commande ; « Proposer d'après le dépôt » remplit les champs sans
   enregistrer). Pendant la saisie, les raccourcis à lettres se taisent.
 
+## Garde-fous et gestes du quotidien
+
+- **Rien de destructif par accident.** Abandonner une intention ou annuler ses fusions se confirme,
+  à la touche comme au clic. Une touche pressée juste après une réponse ne répond pas à la décision
+  suivante. Quitter (Ctrl Q) demande confirmation si des agents travaillent ; fermer la fenêtre les
+  laisse travailler en arrière-plan.
+- **Arrêter, relancer.** Une tâche s'arrête d'un clic (revue, avancement, Maintenant) et ne repart
+  pas seule, même après un redémarrage ; « Relancer », dans sa revue, la reprend. « Tout arrêter »
+  suspend les lancements et arrête les agents au travail ; la pause tient après un redémarrage et
+  se voit dans la barre d'état. « Livrer ce qui est fait » (menu du fil) clôt une intention à moitié
+  faite. Une intention abandonnée arrête vraiment ses agents.
+- **Savoir pourquoi ça attend.** Une tâche prête dit ce qui la retient (dépendance, même zone
+  qu'une autre, plafond, pause, échec) ; le manager en attente dit pourquoi ; « Vérifs en file » et
+  « À fusionner » distinguent l'attente du travail. Un outil manquant (Claude Code, Codex) est vu
+  au démarrage, avec comment l'installer.
+- **Décider vite.** Une croix retire une tâche d'un plan avant son lancement ; « Ajouter une
+  précision » nuance la réponse à une question ; approuver une revue ouvre la suivante ; [ et ]
+  parcourent les décisions de la carte « Ton tour ».
+- **Retrouver.** Alt ← / Alt → (et les boutons latéraux de la souris) reviennent et repartent ; la
+  palette trouve une intention par son identifiant ou son texte, et « T-3 » ouvre la revue d'une
+  tâche ; les projets fermés se rouvrent (menu de l'app, Ctrl Maj T). Le zoom, « Ne pas déranger »
+  et l'onglet des Réglages sont retenus. Le titre de la fenêtre dit ce qui t'attend.
+- **Copier.** Identifiants, branches et sorties de vérification se copient d'un clic ; une erreur
+  reste affichée jusqu'à ce que tu la fermes, avec « Copier ».
+
 ## Raccourcis
 
-| Touches            | Action                                                |
-| ------------------ | ----------------------------------------------------- |
-| Ctrl N             | Nouvelle intention (Ctrl Entrée pour envoyer)         |
-| Ctrl Entrée        | Envoyer au manager, dans le fil                       |
-| Ctrl K             | Palette de commandes                                  |
-| G puis N/F/M/C     | Maintenant, Feuille de route, Mémoire, Coûts          |
-| Ctrl ,             | Réglages                                              |
-| Ctrl + / - / 0     | Zoom                                                  |
-| Alt                | Menu de l'app                                         |
-| Échap              | Fermer menu, palette ou fenêtre                       |
+« ? » les montre tous, partout dans l'app (aussi dans Réglages › Apparence).
+
+| Touches              | Action                                                |
+| -------------------- | ----------------------------------------------------- |
+| Ctrl N               | Nouvelle intention                                    |
+| Entrée / Maj Entrée  | Envoyer au manager / aller à la ligne                 |
+| Ctrl K               | Palette de commandes                                  |
+| Ctrl J               | Ton tour : la décision suivante                       |
+| G puis N/F/M/C       | Maintenant, Feuille de route, Mémoire, Coûts          |
+| Ctrl ,               | Réglages                                              |
+| Alt ↑ / Alt ↓        | Intention précédente, suivante                        |
+| Alt ← / Alt →        | Revenir, repartir                                     |
+| Ctrl Maj F           | Filtrer les intentions                                |
+| [ / ]                | Décision précédente, suivante                         |
+| Ctrl F               | Chercher dans le fil ou la Mémoire                    |
+| F2                   | Renommer l'intention                                  |
+| Ctrl O / Ctrl Maj T  | Ouvrir un projet / rouvrir le dernier fermé           |
+| Ctrl Tab, Ctrl 1…9   | Projet suivant, projet n                              |
+| Ctrl `               | Shells du projet                                      |
+| Ctrl + / - / 0       | Zoom                                                  |
+| Ctrl Q               | Quitter (les agents s'arrêtent)                       |
+| Alt                  | Menu de l'app                                         |
+| Échap                | Fermer menu, palette ou panneau ; quitter un champ    |
+| ?                    | Tous les raccourcis                                   |
 
 ## Prochaines étapes
 
