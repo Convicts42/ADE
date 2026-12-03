@@ -1206,7 +1206,7 @@ mod tests {
     }
 
     fn agent(kind: AgentKind, target: &str) -> AgentInfo {
-        AgentInfo { kind, provider: zyvro_core::cost::Provider::Claude, choice: None, name: "a".into(), target: target.into(), title: String::new(), started_at: 0, tokens: 0, steps: Vec::new() }
+        AgentInfo { kind, provider: zyvro_core::cost::Provider::Claude, choice: None, name: "a".into(), target: target.into(), title: String::new(), started_at: 0, tokens: 0, steps: Vec::new(), last_output: 0 }
     }
 
     #[test]
